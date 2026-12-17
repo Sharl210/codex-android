@@ -1,0 +1,378 @@
+(() => {
+  "use strict";
+
+  const COPY = {
+    en: {
+      files: "Files", breadcrumb: "File path", loading: "Loading…", empty: "Empty folder",
+      failed: "Could not load", retry: "Retry", binary: "Text preview unavailable",
+      truncated: "Preview truncated", more: "Some entries are not shown", close: "Close preview"
+    },
+    zh: {
+      files: "文件", breadcrumb: "文件路径", loading: "加载中…", empty: "空文件夹",
+      failed: "加载失败", retry: "重试", binary: "无法预览此文件",
+      truncated: "预览已截断", more: "部分条目未显示", close: "关闭预览"
+    },
+    ar: {
+      files: "الملفات", breadcrumb: "مسار الملف", loading: "جارٍ التحميل…", empty: "مجلد فارغ",
+      failed: "تعذّر التحميل", retry: "إعادة المحاولة", binary: "لا تتوفر معاينة نصية",
+      truncated: "تم اقتطاع المعاينة", more: "بعض العناصر غير معروضة", close: "إغلاق المعاينة"
+    }
+  };
+  const ICONS = {
+    chevron: "m9 6 6 6-6 6",
+    folder: "M3 8V5h6l2 3h10v11H3z",
+    open: "M3 18V5h6l2 3h9v2M3 18l3-8h15l-3 8z",
+    file: "M6 3h7l5 5v13H6zM13 3v5h5M9 12h6M9 16h6",
+    close: "m6 6 12 12M18 6 6 18"
+  };
+  const SVG = "http://www.w3.org/2000/svg";
+
+  function element(tag, className, label) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (label != null) node.textContent = label;
+    return node;
+  }
+
+  function icon(name) {
+    const glyph = document.createElementNS(SVG, "svg");
+    glyph.setAttribute("viewBox", "0 0 24 24");
+    glyph.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(SVG, "path");
+    path.setAttribute("d", ICONS[name]);
+    glyph.append(path);
+    return glyph;
+  }
+
+  function button(className, label, action) {
+    const node = element("button", className, label);
+    node.type = "button";
+    node.addEventListener("click", action);
+    return node;
+  }
+
+  function parentOf(path) {
+    return path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+  }
+
+  function nameOf(path) {
+    return path.split("/").filter(Boolean).pop();
+  }
+
+  function createFileExplorer({ container, request, workspace, locale }) {
+    const language = String(locale || "").split(/[-_]/)[0].toLowerCase();
+    const copy = COPY[language] || COPY.en;
+    const explorer = element("div", "ce-fx");
+    const top = element("div", "ce-fx-top");
+    const breadcrumb = element("nav", "ce-fx-breadcrumb");
+    breadcrumb.setAttribute("aria-label", copy.breadcrumb);
+    const closePreview = button("ce-fx-close", null, () => jump(parentOf(selected || "")));
+    closePreview.setAttribute("aria-label", copy.close);
+    closePreview.title = copy.close;
+    closePreview.append(icon("close"));
+    top.append(breadcrumb, closePreview);
+    const tree = element("div", "ce-fx-tree");
+    tree.setAttribute("role", "tree");
+    tree.setAttribute("aria-label", copy.files);
+    const preview = element("section", "ce-fx-preview");
+    explorer.append(top, tree, preview);
+    container.append(explorer);
+
+    const expanded = new Set();
+    const directories = new Map();
+    const visibleItems = new Map();
+    const loadingDirectories = new Map();
+    let initialized = false;
+    let generation = 0;
+    let previewRequest = 0;
+    let focused = null;
+    let selected = null;
+    let breadcrumbPath = "";
+    let file = null;
+    let enteringBranch = null;
+
+    function route(kind, path) {
+      return kind + "?path=" + encodeURIComponent(path);
+    }
+
+    function status(message, action) {
+      const row = element("div", "ce-fx-status", message);
+      row.setAttribute("role", "presentation");
+      if (action) row.append(button("ce-fx-retry", copy.retry, action));
+      return row;
+    }
+
+    function renderBreadcrumb() {
+      const root = button("ce-fx-crumb", null, () => jump(""));
+      root.title = workspace || copy.files;
+      const rootLabel = element("bdi", null, nameOf(workspace || "") || copy.files);
+      root.append(icon("folder"), rootLabel);
+      if (!breadcrumbPath) root.setAttribute("aria-current", "location");
+      const nodes = [root];
+      const segments = breadcrumbPath ? breadcrumbPath.split("/") : [];
+      segments.forEach((name, index) => {
+        const separator = icon("chevron");
+        separator.classList.add("ce-fx-chevron");
+        nodes.push(separator);
+        if (index === segments.length - 1) {
+          const current = element("bdi", "ce-fx-crumb ce-fx-current", name);
+          current.setAttribute("aria-current", "location");
+          nodes.push(current);
+        } else {
+          const path = segments.slice(0, index + 1).join("/");
+          const link = button("ce-fx-crumb", null, () => jump(path));
+          link.append(element("bdi", null, name));
+          nodes.push(link);
+        }
+      });
+      breadcrumb.replaceChildren(...nodes);
+      const current = breadcrumb.lastElementChild;
+      if (segments.length && current && breadcrumb.scrollWidth > breadcrumb.clientWidth) {
+        if (getComputedStyle(explorer).direction === "rtl") {
+          breadcrumb.scrollLeft = -breadcrumb.scrollWidth;
+        } else {
+          breadcrumb.scrollLeft = breadcrumb.scrollWidth;
+        }
+      }
+    }
+
+    function renderPreview() {
+      explorer.classList.toggle("ce-fx-has-preview", selected !== null);
+      preview.hidden = !selected;
+      closePreview.hidden = !selected;
+      preview.removeAttribute("aria-busy");
+      preview.replaceChildren();
+      if (!selected) return;
+      preview.setAttribute("aria-label", nameOf(selected));
+      if (!file) {
+        preview.setAttribute("aria-busy", "true");
+        preview.append(status(copy.loading));
+        return;
+      }
+      if (file.failed) {
+        preview.append(status(copy.failed, () => openFile(selected)));
+        return;
+      }
+      if (file.binary) {
+        preview.append(status(copy.binary));
+        return;
+      }
+      const text = (file.text || "").replace(/\r\n?/g, "\n");
+      const length = text.split("\n").length;
+      const editor = element("div", "ce-fx-editor");
+      editor.dir = "ltr";
+      editor.tabIndex = 0;
+      const numbers = element("pre", "ce-fx-numbers",
+        Array.from({ length }, (_, index) => index + 1).join("\n"));
+      numbers.setAttribute("aria-hidden", "true");
+      editor.append(numbers, element("pre", "ce-fx-code", text + "\n"));
+      preview.append(editor);
+      if (file.truncated) {
+        const note = status(copy.truncated);
+        note.classList.add("ce-fx-preview-note");
+        preview.append(note);
+      }
+    }
+
+    function renderTree() {
+      const hadFocus = tree.contains(document.activeElement);
+      visibleItems.clear();
+      const content = renderDirectory("");
+      tree.replaceChildren(content);
+      if (!visibleItems.has(focused)) focused = visibleItems.keys().next().value ?? null;
+      const active = visibleItems.get(focused);
+      if (active) {
+        active.item.tabIndex = 0;
+        if (hadFocus) active.item.focus({ preventScroll: true });
+      }
+      enteringBranch = null;
+    }
+
+    function renderDirectory(path) {
+      const group = element("div", path ? "ce-fx-branch" : "ce-fx-root");
+      group.setAttribute("role", path ? "group" : "presentation");
+      if (path && path === enteringBranch) group.classList.add("ce-fx-enter");
+      const directory = directories.get(path);
+      if (!directory) {
+        group.append(status(copy.loading));
+        return group;
+      }
+      if (directory.failed) {
+        group.append(status(copy.failed, () => loadDirectory(path, true)));
+        return group;
+      }
+      for (const entry of directory.entries) {
+        const isDirectory = entry.type === "directory";
+        const isOpen = isDirectory && expanded.has(entry.path);
+        const item = element("div", "ce-fx-item");
+        item.setAttribute("role", "treeitem");
+        item.setAttribute("aria-label", entry.name);
+        if (isDirectory) item.setAttribute("aria-expanded", String(isOpen));
+        else item.setAttribute("aria-selected", String(selected === entry.path));
+        item.tabIndex = -1;
+        item.dataset.path = entry.path;
+        const row = element("div", "ce-fx-row");
+        row.addEventListener("click", () => {
+          focusItem(entry.path);
+          if (isDirectory) toggleDirectory(entry.path);
+          else openFile(entry.path);
+        });
+        row.title = entry.name;
+        const arrow = isDirectory ? icon("chevron") : element("span", "ce-fx-placeholder");
+        arrow.classList.add("ce-fx-chevron");
+        const glyph = icon(isDirectory ? (isOpen ? "open" : "folder") : "file");
+        glyph.classList.add(isDirectory ? "ce-fx-folder-icon" : "ce-fx-file-icon");
+        row.append(arrow, glyph, element("bdi", "ce-fx-name", entry.name));
+        visibleItems.set(entry.path, { item, row, entry });
+        item.append(row);
+        if (isOpen) item.append(renderDirectory(entry.path));
+        group.append(item);
+      }
+      if (!directory.entries.length) group.append(status(copy.empty));
+      if (directory.truncated) group.append(status(copy.more));
+      return group;
+    }
+
+    function focusItem(path) {
+      const next = visibleItems.get(path);
+      if (!next) return;
+      const previous = visibleItems.get(focused);
+      if (previous) previous.item.tabIndex = -1;
+      focused = path;
+      next.item.tabIndex = 0;
+      next.item.focus({ preventScroll: true });
+      next.row.scrollIntoView({ block: "nearest" });
+    }
+
+    async function loadDirectory(path, force = false) {
+      if (loadingDirectories.has(path) || (!force && directories.has(path))) return;
+      const stamp = generation;
+      loadingDirectories.set(path, stamp);
+      try {
+        const result = await request(route("files", path));
+        if (stamp !== generation) return;
+        directories.set(path, {
+          entries: result.entries.filter(entry => entry.path && parentOf(entry.path) === path),
+          truncated: result.truncated
+        });
+      } catch (_) {
+        if (stamp !== generation) return;
+        directories.set(path, { failed: true });
+      } finally {
+        if (loadingDirectories.get(path) === stamp) loadingDirectories.delete(path);
+      }
+      if (expanded.has(path)) enteringBranch = path;
+      renderTree();
+    }
+
+    function toggleDirectory(path) {
+      if (expanded.has(path)) {
+        expanded.delete(path);
+        if (!selected && (breadcrumbPath === path || breadcrumbPath.startsWith(path + "/"))) {
+          breadcrumbPath = parentOf(path);
+        }
+      } else {
+        expanded.add(path);
+        enteringBranch = path;
+        if (!selected) breadcrumbPath = path;
+        void loadDirectory(path);
+      }
+      renderBreadcrumb();
+      renderTree();
+    }
+
+    async function openFile(path) {
+      selected = path;
+      file = null;
+      breadcrumbPath = path;
+      renderBreadcrumb();
+      renderTree();
+      renderPreview();
+      const stamp = ++previewRequest;
+      let result;
+      try {
+        result = await request(route("file", path));
+      } catch (_) {
+        result = { failed: true };
+      }
+      if (stamp !== previewRequest || selected !== path) return;
+      file = result;
+      renderPreview();
+    }
+
+    function jump(path) {
+      selected = null;
+      previewRequest++;
+      breadcrumbPath = path;
+      if (path) {
+        const segments = path.split("/");
+        for (let index = 1; index <= segments.length; index++) {
+          const ancestor = segments.slice(0, index).join("/");
+          expanded.add(ancestor);
+          void loadDirectory(ancestor);
+        }
+      }
+      renderBreadcrumb();
+      renderTree();
+      renderPreview();
+      focusItem(path || visibleItems.keys().next().value);
+    }
+
+    tree.addEventListener("keydown", event => {
+      const item = event.target.closest(".ce-fx-item");
+      const path = item?.dataset.path;
+      const target = visibleItems.get(path);
+      if (!target || event.target !== target.item || event.altKey || event.ctrlKey || event.metaKey) return;
+      const order = Array.from(visibleItems.keys());
+      const index = order.indexOf(path);
+      const rtl = getComputedStyle(explorer).direction === "rtl";
+      const open = rtl ? "ArrowLeft" : "ArrowRight";
+      const close = rtl ? "ArrowRight" : "ArrowLeft";
+      if (event.key === "ArrowDown") focusItem(order[index + 1]);
+      else if (event.key === "ArrowUp") focusItem(order[index - 1]);
+      else if (event.key === "Home") focusItem(order[0]);
+      else if (event.key === "End") focusItem(order.at(-1));
+      else if (event.key === "Enter" || event.key === " ") target.row.click();
+      else if (event.key === open && target.entry.type === "directory") {
+        if (!expanded.has(path)) toggleDirectory(path);
+        else if (parentOf(order[index + 1] || "") === path) focusItem(order[index + 1]);
+      } else if (event.key === close) {
+        if (expanded.has(path)) toggleDirectory(path);
+        else focusItem(parentOf(path));
+      } else return;
+      event.preventDefault();
+    });
+
+    function refresh() {
+      initialized = true;
+      generation++;
+      const open = Array.from(expanded);
+      loadingDirectories.clear();
+      renderTree();
+      const requests = [loadDirectory("", true), ...open.map(path => loadDirectory(path, true))];
+      if (selected) requests.push(openFile(selected));
+      return Promise.all(requests);
+    }
+
+    function setWorkspace(path) {
+      if (path === workspace) return;
+      workspace = path;
+      expanded.clear();
+      directories.clear();
+      focused = null;
+      selected = null;
+      previewRequest++;
+      breadcrumbPath = "";
+      file = null;
+      renderBreadcrumb();
+      renderPreview();
+      if (initialized) return refresh();
+    }
+
+    renderBreadcrumb();
+    renderPreview();
+    return { setWorkspace, refresh };
+  }
+
+  window.__ceCreateFileExplorer = createFileExplorer;
+})();

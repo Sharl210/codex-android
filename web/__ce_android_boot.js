@@ -5,6 +5,7 @@
   window.__CE_ANDROID_BOOTED__ = true;
 
   var IS_SUBPANEL = Boolean(window.__CE_IS_SUBPANEL__);
+  var WORKBENCH_ENABLED = window.__CE_WORKBENCH_ENABLED__ !== false;
   var BRIDGE_TOKEN = window.__CE_BRIDGE_TOKEN__ || "";
   try {
     delete window.__CE_BRIDGE_TOKEN__;
@@ -20,6 +21,7 @@
   var langCode = currentLocale.split(/[-_]/)[0].toLowerCase();
   var isAr = langCode === "ar";
   var isEs = langCode === "es";
+  var isZh = langCode === "zh";
   var isRtl = /^(ar|he|iw|fa|ur|ps|sd|ug|yi)$/i.test(langCode);
 
   var currentWorkspace = normalizeWsPath(window.__CE_INITIAL_WORKSPACE__ || "/storage/emulated/0/Documents/Codex");
@@ -27,6 +29,7 @@
   var cbCounter = 0;
   var suppressPopStateCount = 0;
   var overlayHistoryDepth = 0;
+  var workbench = null;
 
   var STRINGS = {
     timedOut: { es: "Tiempo de espera agotado", en: "Timed out", ar: "انتهت مهلة الانتظار" },
@@ -40,28 +43,34 @@
     folderCreateErr: { es: "Error al crear la carpeta", en: "Failed to create folder", ar: "تعذّر إنشاء المجلد" },
     chooseFolder: { es: "Elegir carpeta…", en: "Choose folder…", ar: "اختيار مجلد…" },
     selectFolderTitle: { es: "Seleccionar carpeta", en: "Select folder", ar: "اختيار مجلد" },
-    mktTitle: { es: "Nativos para Android (ARM64)", en: "Built for Android (ARM64)", ar: "مُصمّم لأندرويد (ARM64)" },
+    mktTitle: { zh: "Android 原生插件 (ARM64)", es: "Nativos para Android (ARM64)", en: "Built for Android (ARM64)", ar: "مُصمّم لأندرويد (ARM64)" },
     mktSub: {
+      zh: "在 Android 上本地运行的 ARM64 MCP 服务与技能",
       es: "Herramientas MCP y habilidades compiladas localmente para ARM64 sin contenedores",
       en: "Native ARM64 MCP servers and skills running locally without containers",
       ar: "خوادم MCP ومهارات أصلية لمعمارية ARM64 تعمل محليًا بدون حاويات"
     },
     mktBusy: {
+      zh: "正在下载并安装 ARM64 软件包…",
       es: "Descargando e instalando paquete ARM64…",
       en: "Downloading & installing ARM64 package…",
       ar: "جارٍ تنزيل وتثبيت حزمة ARM64…"
     },
-    installedBadge: { es: " · Instalado", en: " · Installed", ar: " · مُثبّت" },
-    uninstall: { es: "Desinstalar", en: "Uninstall", ar: "إلغاء التثبيت" },
-    bridgeUnavailable: { es: "Puente nativo no disponible", en: "Native bridge unavailable", ar: "الجسر الأصلي غير متاح" },
-    enabledSuffix: { es: " activado", en: " enabled", ar: " مُفعّل" },
-    disabledSuffix: { es: " desactivado", en: " disabled", ar: " مُعطّل" },
-    uninstalledSuffix: { es: " desinstalado", en: " uninstalled", ar: " تم إلغاء تثبيته" },
-    installErr: { es: "Error al instalar", en: "Install failed", ar: "فشل التثبيت" },
-    pluginUpdateErr: { es: "Error al actualizar complemento", en: "Plugin update failed", ar: "فشل تحديث الإضافة" },
-    uninstallErr: { es: "Error al desinstalar", en: "Uninstall failed", ar: "فشل إلغاء التثبيت" },
-    close: { es: "Cerrar", en: "Close", ar: "إغلاق" },
-    back: { es: "Atrás", en: "Back", ar: "رجوع" },
+    mktLoading: { zh: "正在加载插件…", en: "Loading plugins…", es: "Cargando complementos…", ar: "جارٍ تحميل الإضافات…" },
+    mktLoadError: { zh: "无法加载插件列表", en: "Could not load plugins", es: "No se pudieron cargar los complementos", ar: "تعذّر تحميل الإضافات" },
+    mktEmpty: { zh: "没有可用插件", en: "No plugins available", es: "No hay complementos disponibles", ar: "لا توجد إضافات متاحة" },
+    mktRetry: { zh: "重试", en: "Retry", es: "Reintentar", ar: "إعادة المحاولة" },
+    installedBadge: { zh: " · 已安装", es: " · Instalado", en: " · Installed", ar: " · مُثبّت" },
+    uninstall: { zh: "卸载", es: "Desinstalar", en: "Uninstall", ar: "إلغاء التثبيت" },
+    bridgeUnavailable: { zh: "Android 桥接不可用", es: "Puente nativo no disponible", en: "Native bridge unavailable", ar: "الجسر الأصلي غير متاح" },
+    enabledSuffix: { zh: " 已启用", es: " activado", en: " enabled", ar: " مُفعّل" },
+    disabledSuffix: { zh: " 已停用", es: " desactivado", en: " disabled", ar: " مُعطّل" },
+    uninstalledSuffix: { zh: " 已卸载", es: " desinstalado", en: " uninstalled", ar: " تم إلغاء تثبيته" },
+    installErr: { zh: "安装失败", es: "Error al instalar", en: "Install failed", ar: "فشل التثبيت" },
+    pluginUpdateErr: { zh: "更新插件失败", es: "Error al actualizar complemento", en: "Plugin update failed", ar: "فشل تحديث الإضافة" },
+    uninstallErr: { zh: "卸载失败", es: "Error al desinstalar", en: "Uninstall failed", ar: "فشل إلغاء التثبيت" },
+    close: { zh: "关闭", es: "Cerrar", en: "Close", ar: "إغلاق" },
+    back: { zh: "返回", es: "Atrás", en: "Back", ar: "رجوع" },
     androidPicker: { es: "Selector nativo de Android", en: "Android System Picker", ar: "منتقي ملفات أندرويد" },
     pickerUnavailable: { es: "Selector no disponible", en: "Picker unavailable", ar: "المنتقي غير متاح" },
     useFolder: { es: "Usar esta carpeta", en: "Use folder", ar: "استخدام هذا المجلد" },
@@ -87,6 +96,7 @@
   function t(key) {
     var entry = STRINGS[key];
     if (!entry) return key;
+    if (isZh && entry.zh) return entry.zh;
     if (isAr && entry.ar) return entry.ar;
     if (isEs && entry.es) return entry.es;
     return entry.en || entry.es || key;
@@ -285,6 +295,7 @@
     document.body.classList.remove("vscode-dark", "vscode-light");
     document.body.classList.add(currentTheme === "light" ? "vscode-light" : "vscode-dark");
     if (!IS_SUBPANEL) {
+      if (workbench) workbench.applyTheme(currentTheme);
       var b = getBridge();
       if (b && typeof b.onVisualThemeChanged === "function") {
         try { b.onVisualThemeChanged(currentTheme); } catch (_) {}
@@ -399,7 +410,7 @@
     st.id = "ce-native-styles";
     st.textContent = [
       /* Pure Official Codex Edge-to-Edge */
-      "#root { position: fixed !important; inset: 0 !important; width: 100% !important; height: 100% !important; }",
+      "body > #root { position: fixed; inset: 0; width: 100%; height: 100%; }",
 
       /* 1. Native Composer Workspace Pill (44px accessible hit area via ::after while keeping native compact row height) */
       ".ce-composer-ws-slot { display: inline-flex; align-items: center; gap: 5px; min-width: 0; flex-shrink: 1; }",
@@ -517,6 +528,7 @@
 
   function setWorkspaceState(ws) {
     if (ws) currentWorkspace = normalizeWsPath(ws);
+    if (workbench) workbench.setWorkspace(currentWorkspace);
     var labels = document.querySelectorAll(".ce-cmp-ws-lbl");
     for (var i = 0; i < labels.length; i++) {
       labels[i].textContent = basename(currentWorkspace);
@@ -835,28 +847,14 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 2. Native ARM64 Marketplace inside Codex Settings (Subpanel Only!)
+  // 2. Native ARM64 Marketplace in the workbench and Codex MCP settings
   // ---------------------------------------------------------------------------
   var marketSectionEl = null;
   var marketLoading = false;
+  var marketLoadFailed = false;
   var marketCatalogCache = null;
   var expandedCards = Object.create(null);
   var busyPlugins = Object.create(null);
-
-  var MCP_HEADING_SET = {
-    "Servidores MCP": 1,
-    "MCP servers": 1,
-    "MCP Servers": 1,
-    "Complementos": 1,
-    "Plugins": 1,
-    "خوادم MCP": 1,
-    "تكوين خوادم MCP": 1,
-    "الإضافات": 1,
-    "المكونات الإضافية": 1,
-    "Serveurs MCP": 1,
-    "MCP-Server": 1,
-    "Servidores de MCP": 1
-  };
 
   function resolveScrollableSettingsBox(el, root, excludeId) {
     var box = el.parentElement;
@@ -877,74 +875,64 @@
     return null;
   }
 
-  function findSettingsContentHost() {
-    if (!IS_SUBPANEL) return null;
-    var root = document.getElementById("root");
-    if (!root) return null;
-
-    var locPath = (window.location.pathname || "") + (window.location.hash || "");
-    var isMcpRoute = /settings\/(mcp-settings|plugins)\b/i.test(locPath);
-
-    var candidates = root.querySelectorAll("h1, h2, h3, [role='heading'], div, span");
-    for (var i = 0; i < candidates.length; i++) {
-      var el = candidates[i];
-      if (el.children.length > 0) continue;
-      var txt = (el.textContent || "").trim();
-      var matchedByHeading = Boolean(MCP_HEADING_SET[txt]) || (isMcpRoute && txt.indexOf("MCP") !== -1);
-      if (!matchedByHeading && !isMcpRoute) continue;
-      if (el.closest("button, a, nav, aside, [role='tablist'], article, [data-message-author-role], #ce-arm64-market-section")) {
-        continue;
-      }
-      var fst = window.getComputedStyle(el);
-      if (parseFloat(fst.fontSize || "0") < 17) {
-        continue;
-      }
-      var resolved = resolveScrollableSettingsBox(el, root, "ce-arm64-market-section");
-      if (resolved) return resolved;
+  function ensureMarketplaceSection() {
+    if (!marketSectionEl) {
+      marketSectionEl = document.createElement("section");
+      marketSectionEl.id = "ce-arm64-market-section";
+      marketSectionEl.setAttribute("aria-label", t("mktTitle"));
     }
-    return null;
+    return marketSectionEl;
   }
 
   function syncNativeArm64Marketplace() {
     if (!IS_SUBPANEL) return;
-    var host = findSettingsContentHost();
+    var root = document.getElementById("root");
+    // The bundled settings UI only exposes this anchor on the MCP settings view
+    // and on the MCP tab in Plugins settings. Its value is not localized.
+    var host = root && root.querySelector('[data-settings-search-entry="mcp-server-manager"]');
     if (!host) {
-      if (marketSectionEl && marketSectionEl.parentNode) {
-        marketSectionEl.parentNode.removeChild(marketSectionEl);
-      }
+      if (marketSectionEl && marketSectionEl.parentNode) marketSectionEl.remove();
       return;
     }
-
-    if (!marketSectionEl) {
-      marketSectionEl = document.createElement("section");
-      marketSectionEl.id = "ce-arm64-market-section";
-    }
-
-    if (marketSectionEl.parentNode !== host) {
-      host.appendChild(marketSectionEl);
-      loadAndRenderArm64Marketplace();
-    }
+    var section = ensureMarketplaceSection();
+    if (section.parentNode === host) return;
+    host.appendChild(section);
+    loadAndRenderArm64Marketplace();
   }
+
+  window.__ceOpenAndroidPlugins = function () {
+    if (IS_SUBPANEL) return;
+    openDialog(t("mktTitle"), function (container) {
+      container.appendChild(ensureMarketplaceSection());
+      loadAndRenderArm64Marketplace();
+    }, null, 620);
+  };
 
   function loadAndRenderArm64Marketplace() {
     if (marketLoading) return;
     marketLoading = true;
+    marketLoadFailed = false;
+    if (!marketCatalogCache) renderArm64Cards();
     apiGet("/api/plugins").then(function (data) {
-      marketLoading = false;
-      marketCatalogCache = (data && data.plugins) || [];
-      renderArm64Cards();
+      if (!data || !Array.isArray(data.plugins)) throw new Error("Invalid plugin catalog");
+      marketCatalogCache = data.plugins;
     }).catch(function () {
+      marketLoadFailed = true;
+    }).then(function () {
       marketLoading = false;
+      renderArm64Cards();
     });
   }
 
   function pickPluginShortText(pl) {
+    if (isZh && pl.shortZh) return pl.shortZh;
     if (isAr && pl.shortAr) return pl.shortAr;
     if (isEs && pl.shortEs) return pl.shortEs;
     return pl.shortEn || pl.description || pl.shortEs || "";
   }
 
   function pickPluginFullDesc(pl) {
+    if (isZh && pl.descriptionZh) return pl.descriptionZh;
     if (isAr && pl.descriptionAr) return pl.descriptionAr;
     if (isEs && pl.descriptionEs) return pl.descriptionEs;
     return pl.description || pl.shortEn || pl.descriptionEs || "";
@@ -968,6 +956,22 @@
     sub.className = "ce-mkt-sub";
     sub.textContent = t("mktSub");
     marketSectionEl.appendChild(sub);
+
+    if (marketLoadFailed || !list.length) {
+      var status = document.createElement("p");
+      status.className = "ce-mkt-sub";
+      status.setAttribute("role", "status");
+      status.textContent = t(marketLoading ? "mktLoading" : marketLoadFailed ? "mktLoadError" : "mktEmpty");
+      marketSectionEl.appendChild(status);
+      if (marketLoadFailed) {
+        var retry = document.createElement("button");
+        retry.type = "button";
+        retry.className = "ce-btn";
+        retry.textContent = t("mktRetry");
+        retry.onclick = loadAndRenderArm64Marketplace;
+        marketSectionEl.appendChild(retry);
+      }
+    }
 
     var grid = document.createElement("div");
     grid.className = "ce-mkt-grid";
@@ -1714,6 +1718,7 @@
     } else {
       ensureComposerWorkspaceSlot();
     }
+    if (workbench) workbench.sync();
   }
 
   window.addEventListener("popstate", function () {
@@ -1725,13 +1730,18 @@
     closeWorkspacePopover();
     if (backdropEl && backdropEl.classList.contains("open")) closeDialog(true);
     else if (subSheetEl && subSheetEl.classList.contains("open")) closeSubPanelSheet(true);
+    else if (workbench && !workbench.onBack()) workbench.onRoute(location.pathname + location.search + location.hash);
   });
 
   window.addEventListener("ce:host-event", function (ev) {
     if (IS_SUBPANEL) return;
     var pkt = (ev && ev.detail) || {};
     var kind = pkt.__ce_host_event;
-    if (kind === "open_external" && pkt.url) {
+    if (kind === "workspace_changed" && pkt.workspace) {
+      setWorkspaceState(pkt.workspace);
+    } else if (kind === "panel_disposed" && pkt.panelId && pkt.panelId !== activeSubPanelId) {
+      if (workbench) workbench.panelDisposed(pkt.panelId);
+    } else if (kind === "open_external" && pkt.url) {
       var rpc = getHostRpc();
       if (rpc) rpc.openUrl(pkt.url);
     } else if (kind === "toast" && pkt.text) {
@@ -1766,7 +1776,10 @@
       if (typeof orig !== "function") return;
       window.history[fnName] = function () {
         var res = orig.apply(this, arguments);
-        syncDomIntegrations();
+        if (workbench && arguments[2] && !(arguments[0] && arguments[0].__ceOverlay)) {
+          var route = new URL(arguments[2], location.href);
+          workbench.onRoute(route.pathname + route.search + route.hash);
+        }
         return res;
       };
     });
@@ -1776,6 +1789,26 @@
     applyDocumentDirection();
     injectStyles();
     applyResolvedTheme(INITIAL_THEME);
+    if (WORKBENCH_ENABLED && typeof window.__ceMountWorkbench === "function") {
+      workbench = window.__ceMountWorkbench({
+        locale: currentLocale,
+        workspace: currentWorkspace,
+        theme: function () { return currentTheme; },
+        pushBack: function () { pushOverlayHistory("workbench"); },
+        popBack: popOverlayHistory,
+        openPlugins: function () {
+          if (typeof window.__ceOpenAndroidPlugins === "function") window.__ceOpenAndroidPlugins();
+          else showToast(t("bridgeUnavailable"));
+        },
+        openTerminal: function (workspace) {
+          var bridge = getBridge();
+          try {
+            return Boolean(BRIDGE_TOKEN && bridge && typeof bridge.openNativeTerminal === "function" &&
+              bridge.openNativeTerminal(BRIDGE_TOKEN, workspace));
+          } catch (_) { return false; }
+        }
+      });
+    }
     installHistoryRouteHook();
     syncDomIntegrations();
 
@@ -1789,7 +1822,8 @@
         syncDomIntegrations();
       }, 120);
     });
-    obs.observe(rootNode, { childList: true, subtree: true });
+    obs.observe(rootNode, { childList: true, subtree: true, attributes: true,
+      attributeFilter: ["data-conversation-id", "data-ce-active-thread", "aria-hidden", "inert"] });
 
     if (!IS_SUBPANEL) {
       apiGet("/api/info").then(function (info) {

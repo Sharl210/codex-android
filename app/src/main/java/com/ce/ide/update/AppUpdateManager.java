@@ -20,6 +20,7 @@ import android.util.Log;
 import android.webkit.WebView;
 import android.widget.Toast;
 
+import com.ce.ide.BuildConfig;
 import com.ce.ide.runtime.RuntimeConfig;
 import com.ce.ide.shell.RishLocator;
 import com.ce.ide.shell.ShizukuBridge;
@@ -50,7 +51,7 @@ import java.util.Set;
 
 /**
  * Native in-app auto-updater for Codex for Android.
- * Checks GitHub Releases (Yhoanes/codex-android), downloads newer APKs
+ * Checks the fork's GitHub Releases and downloads newer APKs
  * in the background with live progress, and installs silently via
  * Shizuku (pm install -r -d) or via Android's standard PackageInstaller.
  */
@@ -64,8 +65,9 @@ public final class AppUpdateManager {
     public static final String STATE_DOWNLOADING = "downloading";
     public static final String STATE_READY = "ready";
 
+    private static final String RELEASE_REPOSITORY = "Sharl210/codex-android";
     private static final String RELEASES_LATEST_URL =
-            "https://api.github.com/repos/Yhoanes/codex-android/releases/latest";
+            "https://api.github.com/repos/" + RELEASE_REPOSITORY + "/releases/latest";
     private static final String USER_AGENT = "Codex-Android-Updater/" + RuntimeConfig.CORE_VERSION;
     private static final long MIN_AUTO_CHECK_GAP_MS = 45_000L;
     private static final String UPDATES_CHANNEL_ID = "ce_updates_channel";
@@ -542,22 +544,16 @@ public final class AppUpdateManager {
         if (assets == null || assets.length() == 0) {
             return null;
         }
-        JSONObject fallbackApk = null;
+        String prefix = BuildConfig.DEBUG ? "Codex-Dev-v" : "Codex-v";
         for (int i = 0; i < assets.length(); i++) {
             JSONObject a = assets.optJSONObject(i);
             if (a == null) continue;
             String name = a.optString("name", "");
-            String lower = name.toLowerCase();
-            if (lower.endsWith(".apk")) {
-                if (lower.startsWith("codex")) {
-                    return a;
-                }
-                if (fallbackApk == null) {
-                    fallbackApk = a;
-                }
+            if (name.startsWith(prefix) && name.endsWith(".apk")) {
+                return a;
             }
         }
-        return fallbackApk;
+        return null;
     }
 
     private static boolean isAllowedOtaUrl(URL url) {
@@ -571,10 +567,10 @@ public final class AppUpdateManager {
         String lower = host.trim().toLowerCase(Locale.ROOT);
         String path = url.getPath() != null ? url.getPath() : "";
         if ("api.github.com".equals(lower)) {
-            return path.startsWith("/repos/Yhoanes/codex-android/");
+            return path.startsWith("/repos/" + RELEASE_REPOSITORY + "/releases/");
         }
         if ("github.com".equals(lower)) {
-            return path.startsWith("/Yhoanes/codex-android/");
+            return path.startsWith("/" + RELEASE_REPOSITORY + "/releases/download/");
         }
         return "objects.githubusercontent.com".equals(lower)
                 || "release-assets.githubusercontent.com".equals(lower);

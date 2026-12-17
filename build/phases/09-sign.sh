@@ -10,7 +10,19 @@ SIGN_ALIAS="$KEY_ALIAS"
 SIGN_STORE_PASS="$STORE_PASS"
 SIGN_KEY_PASS="$KEY_PASS"
 
-if [ "${DEV_MODE:-0}" -eq 0 ]; then
+if [ "$FORK_SIGNED" -eq 1 ]; then
+    SIGN_KS="$CE_FORK_SIGNING_KEYSTORE"
+    SIGN_ALIAS=androiddebugkey
+    SIGN_STORE_PASS=android
+    SIGN_KEY_PASS=android
+    log "  Signing with the fork's pinned test certificate"
+elif [ "$LOCAL_SIGNED" -eq 1 ]; then
+    SIGN_KS="$(native_path "${HOME:-.}/.android/debug.keystore")"
+    SIGN_ALIAS=androiddebugkey
+    SIGN_STORE_PASS=android
+    SIGN_KEY_PASS=android
+    log "  Signing local test APK with the debug certificate"
+elif [ "${DEV_MODE:-0}" -eq 0 ]; then
     REL_ENV="${CE_RELEASE_KEYSTORE_ENV:-${SIGNING_ENV:-}}"
     if [ -z "$REL_ENV" ] && [ -f "$(dirname "$PROJECT")/.codex-keystore/keystore.env" ]; then
         REL_ENV="$(dirname "$PROJECT")/.codex-keystore/keystore.env"
@@ -37,13 +49,14 @@ if [ "${DEV_MODE:-0}" -eq 0 ]; then
         SIGN_KEY_PASS="${KEY_PASS:-$STORE_PASS}"
         log "  Signing RELEASE APK with production keystore ($SIGN_ALIAS)"
     else
-        log "  Signing APK with local fallback keystore ($SIGN_ALIAS)"
+        die "Production signing key unavailable. Use --local-signed for a local APK with package ID $PKG."
     fi
 else
     log "  Signing DEV APK with debug keystore ($SIGN_ALIAS)"
 fi
 
 if [ ! -f "$SIGN_KS" ]; then
+    [ "$FORK_SIGNED" -eq 0 ] || die "Fork signing keystore is missing"
     if [ "$SIGN_ALIAS" = "androiddebugkey" ]; then
         mkdir -p "$(dirname "$SIGN_KS")"
         keytool -genkeypair \
@@ -72,3 +85,9 @@ run_apksigner sign \
     --key-pass "pass:$SIGN_KEY_PASS" \
     --out "$OUT_APK" \
     "$BUILD_DIR/aligned.apk"
+
+if [ "$FORK_SIGNED" -eq 1 ]; then
+    signer="$(run_apksigner verify --print-certs "$OUT_APK" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ { print $NF }')"
+    [ "$signer" = "$(tr -d '\r\n' < "$CONFIG_DIR/fork-signing.sha256")" ] \
+        || die "APK signer differs from the pinned fork certificate"
+fi

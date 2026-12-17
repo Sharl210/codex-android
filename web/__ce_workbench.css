@@ -1,0 +1,172 @@
+/* Add compact controls to the extension's existing titlebar slots. */
+.ce-wb-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+.ce-wb-actions button {
+  display: grid;
+  place-items: center;
+  inline-size: 32px;
+  block-size: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-text-secondary, var(--ce-fg-primary));
+  transition: background-color 130ms ease, color 130ms ease;
+}
+.ce-wb-actions button:is(:hover, [aria-expanded="true"]) {
+  background: var(--ce-bg-hover);
+  color: var(--ce-fg-primary);
+}
+.ce-wb-actions button:focus-visible { outline: 2px solid var(--vscode-focusBorder, #3678da); }
+.ce-wb-actions svg { inline-size: 17px; block-size: 17px; }
+.ce-wb[hidden], .ce-wb [hidden] { display: none !important; }
+.ce-wb {
+  box-sizing: border-box;
+  color: var(--ce-fg-primary);
+  background: var(--ce-bg-secondary);
+  font: 14px/1.4 var(--vscode-font-family, sans-serif);
+}
+.ce-wb *, .ce-wb *::before, .ce-wb *::after { box-sizing: border-box; }
+.ce-wb button {
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.ce-wb button:hover, .ce-wb button[aria-pressed="true"], .ce-wb button[aria-current="true"] {
+  background: var(--ce-bg-active);
+}
+.ce-wb button:focus-visible, .ce-wb iframe:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder, #3678da);
+  outline-offset: -2px;
+}
+.ce-wb button:disabled { opacity: .5; cursor: default; }
+.ce-wb button svg { width: 18px; height: 18px; flex: none; }
+.ce-wb-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--ce-bg-active);
+}
+.ce-wb .ce-wb-icon { display: inline-grid; flex: none; place-items: center; width: 42px; height: 42px; padding: 0; }
+.ce-wb-head strong { min-width: 0; flex: 1; padding-inline-start: 8px; }
+.ce-wb-panel {
+  position: fixed;
+  inset-block: 0;
+  z-index: 8601;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  width: min(390px, calc(100% - 26px));
+  border-inline: 1px solid var(--ce-border, var(--ce-bg-active));
+  box-shadow: 0 12px 40px #0003;
+  pointer-events: none;
+  visibility: hidden;
+  transform: translateX(calc(var(--ce-wb-slide) * 100%));
+  transition: transform 220ms cubic-bezier(.22,.68,.24,1), visibility 0s 220ms;
+}
+.ce-wb-left { inset-inline-start: 0; --ce-wb-slide: -1; }
+.ce-wb-right { inset-inline-end: 0; --ce-wb-slide: 1; }
+html[dir="rtl"] .ce-wb-left { --ce-wb-slide: 1; }
+html[dir="rtl"] .ce-wb-right { --ce-wb-slide: -1; }
+.ce-wb-panel.ce-wb-visible {
+  visibility: visible;
+  transform: translateX(0);
+  pointer-events: auto;
+  transition-delay: 0s;
+}
+.ce-wb-scrim {
+  position: fixed;
+  z-index: 8600;
+  inset: 0;
+  background: #0006;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 200ms ease, visibility 0s 200ms;
+}
+.ce-wb-scrim.ce-wb-visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition-delay: 0s;
+}
+.ce-wb-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 9px; }
+.ce-wb-file-body { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.ce-wb .ce-wb-action, .ce-wb .ce-wb-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 42px;
+  padding: 7px 9px;
+  text-align: start;
+}
+.ce-wb .ce-wb-action { font-weight: 600; }
+.ce-wb-section h3 {
+  margin: 17px 8px 5px;
+  color: var(--ce-fg-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+.ce-wb-line { display: flex; align-items: center; min-width: 0; }
+.ce-wb-line .ce-wb-row { flex: 1; min-width: 0; }
+.ce-wb-line .ce-wb-icon { width: 38px; }
+.ce-wb-ellip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ce-wb-project-threads { margin-inline-start: 12px; border-inline-start: 1px solid var(--ce-bg-active); }
+.ce-wb-note { margin: 6px 9px 13px; color: var(--ce-fg-secondary); overflow-wrap: anywhere; }
+.ce-wb-tools { display: flex; gap: 3px; padding: 6px 8px; border-block-end: 1px solid var(--ce-border); }
+.ce-wb .ce-wb-tool {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 12px;
+}
+.ce-wb .ce-wb-tool svg { inline-size: 15px; block-size: 15px; }
+.ce-wb-chat { display: flex; flex: 1; min-height: 0; flex-direction: column; padding: 3px 0 0; }
+.ce-wb-chat iframe { border: 0; width: 100%; flex: 1; min-height: 0; background: var(--ce-bg-primary); }
+.ce-wb-agent-state { margin-inline-start: auto; color: var(--ce-fg-secondary); font-size: 12px; white-space: nowrap; }
+.ce-wb-agent-state[data-status="running"] { color: var(--vscode-textLink-foreground, #346acb); }
+.ce-wb-agent-state[data-status="failed"] { color: var(--vscode-errorForeground, #c33030); }
+.ce-wb-toast { position: fixed; z-index: 8950; inset-inline: 12px; bottom: 18px; margin: auto; width: fit-content; max-width: calc(100% - 24px); padding: 10px 15px; border-radius: 9px; box-shadow: 0 2px 16px #0003; }
+@media (min-width: 840px) {
+  body.ce-wb-mounted {
+    display: grid;
+    grid-template-areas: "left main right";
+    grid-template-columns: var(--ce-wb-left-width, 0px) minmax(0, 1fr) var(--ce-wb-right-width, 0px);
+    grid-template-rows: minmax(0, 1fr);
+    transition: grid-template-columns 220ms cubic-bezier(.22,.68,.24,1);
+  }
+  body.ce-wb-mounted > #root {
+    position: relative !important;
+    inset: auto !important;
+    grid-area: main;
+    min-width: 0;
+    min-height: 0;
+    isolation: isolate;
+  }
+  body.ce-wb-left-open { --ce-wb-left-width: clamp(180px, 21vw, 248px); }
+  body.ce-wb-right-open { --ce-wb-right-width: clamp(258px, 29vw, 380px); }
+  .ce-wb-panel { position: relative; width: 100%; min-height: 0; box-shadow: none; overflow: hidden; }
+  .ce-wb-left { grid-area: left; }
+  .ce-wb-right { grid-area: right; }
+  .ce-wb-scrim { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.ce-wb-mounted, .ce-wb-panel, .ce-wb-scrim, .ce-wb-actions button { transition: none; }
+}

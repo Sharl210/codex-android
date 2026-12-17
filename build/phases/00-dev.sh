@@ -12,6 +12,10 @@ else
     OUT_APK_ALIAS="$DIST_DIR/codex.apk"
     log "  Edition: RELEASE (package=$PKG, label='$APP_NAME', port=$PORT)"
 fi
+if [ "$LOCAL_SIGNED" -eq 1 ]; then
+    OUT_APK="$DIST_DIR/Codex-Local-v${VERSION_NAME}.apk"
+    OUT_APK_ALIAS="$DIST_DIR/codex-local.apk"
+fi
 export OUT_APK OUT_APK_ALIAS
 
 [ -d "$RES_DIR" ] || die "res dir not found: $RES_DIR"

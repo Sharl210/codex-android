@@ -117,6 +117,14 @@ public final class AndroidBridge {
         ui.setActivity(activity);
     }
 
+    /** Opens the native terminal prompt. Shell input is accepted only by that activity. */
+    @JavascriptInterface
+    public boolean openNativeTerminal(String token, String workspacePath) {
+        if (!isAuthorized(token) || workspacePath == null || workspacePath.length() > 4096
+                || workspacePath.indexOf('\0') >= 0) return false;
+        return ui.openNativeTerminal(workspacePath);
+    }
+
     @JavascriptInterface
     public void onUiReady() {
         if (!coreOriginActive) return;

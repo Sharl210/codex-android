@@ -11,6 +11,16 @@ for tool in "$TOOLS_SRC_DIR"/*; do
 done
 
 cp -r "$HOST_SRC_DIR/." "$RT/host/"
+if [ -n "${CE_RUNTIME_CANDIDATE:-}" ]; then
+    candidate_host="$CE_RUNTIME_CANDIDATE/host"
+    cp -f "$candidate_host/"{extension.js,package.json,webview-index.json,LICENSE.md} "$RT/host/"
+    for subdir in resources webview; do
+        if [ -d "$candidate_host/$subdir" ]; then
+            mkdir -p "$RT/host/$subdir"
+            cp -r "$candidate_host/$subdir/." "$RT/host/$subdir/"
+        fi
+    done
+fi
 cp -r "$SKILLS_SRC_DIR/." "$RT/bundled-skills/"
 cp -f "$CERTS_DIR"/* "$RT/certs/"
 cp -f "$SEED_DIR"/* "$RT/seed/"

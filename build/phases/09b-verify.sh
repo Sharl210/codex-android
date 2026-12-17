@@ -5,10 +5,31 @@
 log "[11/11] apksigner verify + payload integrity check"
 run_apksigner verify --min-sdk-version 21 --verbose "$OUT_APK"
 
-"$PYTHON_BIN" - "$OUT_APK" <<'PY'
-import hashlib, json, sys, tarfile, zipfile
+"$PYTHON_BIN" - "$OUT_APK" "$PROJECT" <<'PY'
+import hashlib, json, pathlib, sys, tarfile, zipfile
 
-apk = sys.argv[1]
+apk, project = sys.argv[1], pathlib.Path(sys.argv[2])
+runtime_prefix = "assets/runtime/"
+runtime_manifest = runtime_prefix + "manifest.json"
+
+
+def sha256(stream):
+    digest = hashlib.sha256()
+    for block in iter(lambda: stream.read(1 << 20), b""):
+        digest.update(block)
+    return digest.hexdigest()
+
+
+workbench_sources = {
+    "web/__ce_android_boot.js": "assets/web/__ce_android_boot.js",
+    "web/__ce_workbench.js": "assets/web/__ce_workbench.js",
+    "web/__ce_workbench.css": "assets/web/__ce_workbench.css",
+    "web/__ce_plugins_catalog.json": "assets/web/__ce_plugins_catalog.json",
+    **{
+        f"core/host/{name}": runtime_prefix + "host/" + name
+        for name in ("codex-serve.cjs", "workbench-agents.cjs", "workbench-sessions.cjs", "workbench-tools.cjs")
+    },
+}
 required = [
     "AndroidManifest.xml",
     "classes.dex",
@@ -21,7 +42,6 @@ required = [
     "assets/runtime/bin/node",
     "assets/runtime/bin/rish",
     "assets/runtime/bin/xdg-open",
-    "assets/runtime/host/codex-serve.cjs",
     "assets/runtime/host/vscode-shim.cjs",
     "assets/runtime/host/codex-theme.css",
     "assets/runtime/host/extension.js",
@@ -30,9 +50,8 @@ required = [
     "assets/runtime/certs/ca-certificates.crt",
     "assets/runtime/seed/AGENTS.md",
     "assets/runtime/seed/config.toml",
-    "assets/runtime/manifest.json",
-    "assets/web/__ce_android_boot.js",
-    "assets/web/__ce_plugins_catalog.json",
+    runtime_manifest,
+    *workbench_sources.values(),
     "assets/web/codex-icon.png",
     "assets/env/bootstrap/bootstrap.tar.gz",
     "assets/env/overlay/bin/ce-box",
@@ -40,10 +59,24 @@ required = [
 ]
 
 with zipfile.ZipFile(apk, "r") as z:
-    names = set(z.namelist())
+    entries = [entry.filename for entry in z.infolist() if not entry.is_dir()]
+    names = set(entries)
+    if len(names) != len(entries):
+        sys.exit("[verify] FAIL duplicate file entries in APK")
     missing = [r for r in required if r not in names]
     if missing:
         sys.exit("[verify] FAIL missing required APK entries: %r" % missing)
+
+    for source, entry in workbench_sources.items():
+        expected = (project / source).read_bytes().replace(b"\r\n", b"\n")
+        if z.read(entry) != expected:
+            sys.exit("[verify] FAIL packaged workbench file differs from source: " + entry)
+    if not any(
+        b"Lcom/ce/ide/ui/terminal/TerminalActivity;\0" in z.read(entry)
+        for entry in names if entry.startswith("classes") and entry.endswith(".dex")
+    ):
+        sys.exit("[verify] FAIL native terminal Activity is missing from DEX")
+    print("[verify] current workbench resources and native terminal Activity are packaged")
 
     for stored_asset in (
         "assets/env/bootstrap/bootstrap.tar.gz",
@@ -95,13 +128,43 @@ with zipfile.ZipFile(apk, "r") as z:
     print("[verify] codex-core.tar.gz ok (%.2f MB stored, codex.elf + codex-code-mode-host DNS-patched)" % (total / (1024 * 1024)))
 
     pak_info = z.getinfo("assets/core-archive/webview-bundle.pak")
+    pak_index = json.loads(z.read("assets/runtime/host/webview-index.json"))
+    if "index.html" not in pak_index:
+        sys.exit("[verify] FAIL WebView index is missing index.html")
+    expected_offset = 0
+    for offset, length, *_ in sorted(pak_index.values(), key=lambda entry: entry[0]):
+        if offset != expected_offset or length < 0:
+            sys.exit("[verify] FAIL WebView index has invalid or overlapping ranges")
+        expected_offset += length
+    if expected_offset != pak_info.file_size:
+        sys.exit("[verify] FAIL WebView index does not match the archived asset size")
     print("[verify] webview-bundle.pak ok (%.2f MB stored)" % (pak_info.file_size / (1024 * 1024)))
 
     catalog = json.loads(z.read("assets/web/__ce_plugins_catalog.json").decode("utf-8"))
     print("[verify] __ce_plugins_catalog.json ok (%d ARM64 plugins)" % len(catalog.get("plugins", [])))
 
-    manifest = json.loads(z.read("assets/runtime/manifest.json").decode("utf-8"))
-    print("[verify] runtime/manifest.json ok (%d files verified)" % len(manifest["files"]))
+    manifest = json.loads(z.read(runtime_manifest))["files"]
+    packaged_runtime = {name.removeprefix(runtime_prefix) for name in names
+                        if name.startswith(runtime_prefix) and name != runtime_manifest}
+    if manifest.keys() != packaged_runtime:
+        sys.exit("[verify] FAIL runtime manifest and APK have different file sets")
+    for relpath, expected in manifest.items():
+        with z.open(runtime_prefix + relpath) as asset:
+            actual = sha256(asset)
+        if actual != expected:
+            sys.exit("[verify] FAIL runtime manifest hash mismatch: " + relpath)
+    print("[verify] runtime/manifest.json ok (%d file hashes verified)" % len(manifest))
+
+    terminal_programs = {"bin/script", "bin/bash"}
+    with z.open("assets/env/bootstrap/bootstrap.tar.gz") as bootstrap:
+        with tarfile.open(fileobj=bootstrap, mode="r|gz") as tar:
+            for member in tar:
+                name = member.name.removeprefix("./")
+                if name in terminal_programs and member.isfile() and (member.mode & 0o100):
+                    terminal_programs.remove(name)
+    if terminal_programs:
+        sys.exit("[verify] FAIL terminal bootstrap is missing executable files: %r" % sorted(terminal_programs))
+    print("[verify] terminal bootstrap includes executable script and bash")
 
     crlf_hits = []
     for entry in sorted(names):

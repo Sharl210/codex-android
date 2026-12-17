@@ -1,0 +1,79 @@
+:root {
+  color-scheme: dark;
+  --surface: #131417;
+  --chrome: #191a1e;
+  --text: #eef0f2;
+  --muted: #a5a8b0;
+  --line: #2d3037;
+  --button: #25272d;
+  --selected: #2f4365;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --surface: #fff;
+  --chrome: #f8f8f9;
+  --text: #25262b;
+  --muted: #666973;
+  --line: #e0e1e6;
+  --button: #eceef1;
+  --selected: #dce8fa;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body {
+  display: grid;
+  grid-template-rows: 46px minmax(0, 1fr) auto;
+  background: var(--surface);
+  color: var(--text);
+  font: 14px system-ui, sans-serif;
+}
+header, footer {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  background: var(--chrome);
+  border-color: var(--line);
+  border-style: solid;
+  border-width: 0;
+}
+header { padding: 0 8px 0 14px; border-bottom-width: 1px; }
+.identity { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
+h1 { margin: 0; font-size: 13px; font-weight: 650; }
+#workspace { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 12px; }
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  border-radius: 7px;
+  touch-action: manipulation;
+  background: var(--button);
+}
+button:focus-visible { outline: 2px solid #6691d2; outline-offset: 1px; }
+button:disabled { opacity: .45; }
+button[aria-pressed="true"] { background: var(--selected); }
+#close { flex: none; width: 40px; height: 40px; font-size: 22px; background: transparent; }
+#screen { position: relative; padding: 7px 10px; min-height: 0; }
+#terminal { position: relative; height: 100%; overflow: hidden; }
+#status {
+  position: absolute;
+  inset-inline: 12px;
+  inset-block-end: 8px;
+  margin: 0;
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  color: var(--text);
+  background: var(--chrome);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 10px;
+  pointer-events: none;
+}
+#status:empty { display: none; }
+footer {
+  border-top-width: 1px;
+  gap: 5px;
+  padding: 5px 8px calc(5px + env(safe-area-inset-bottom, 0px));
+  overflow-x: auto;
+}
+footer button { flex: 1 0 auto; min-width: 33px; height: 38px; padding-inline: 7px; font: 12px ui-monospace, monospace; }
+@media (min-width: 680px) { footer button { flex: 0 1 auto; min-width: 48px; } }

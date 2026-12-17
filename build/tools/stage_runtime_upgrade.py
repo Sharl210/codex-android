@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Stage a pinned Codex Android runtime without changing the checkout."""
+
+import argparse
+import gzip
+import hashlib
+import json
+import shutil
+import stat
+import tarfile
+import tempfile
+from pathlib import Path, PurePosixPath
+from zipfile import ZipFile
+
+from patch_musl_resolv import patch_elf
+from patch_workbench_webview import WORKBENCH_ASSETS, patch_asset
+
+
+CLI_VERSION = "0.178.0"
+EXTENSION_VERSION = "26.51212.42035"
+CLI_RELEASE = "https://github.com/openai/codex/releases/tag/rust-v0.178.0"
+EXTENSION_SOURCE = (
+    "https://openai.gallerycdn.vsassets.io/extensions/openai/chatgpt/"
+    "26.51212.42035/1797407955424/Microsoft.VisualStudio.Services.VSIXPackage"
+)
+PINNED_INPUTS = {
+    "codex-aarch64-unknown-linux-musl.tar.gz": (
+        "bb12c2b70cfbdddf9a3026799980a02657e91bf295a94a1490b54f760b869dea"
+    ),
+    "codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz": (
+        "44d094d45a2d73605ff7fce26c67b6b38499194a7585e3eebadc2f2fd26e1518"
+    ),
+    "extension-edge.vsix": "2d840337e17bdf90e9bf0a79b9c21454d66a0a4c63cec364a08965b2e509ff65",
+}
+PATCHED_DIGESTS = {
+    "codex.elf": "0bf515d118c1d060557378711ab154c4115dffe89421dfdd024c9dfea7837096",
+    "codex-code-mode-host": "f5c9775039625a0c98a1218e386406c97488effc27ca483ef53d8152af511ab1",
+}
+MIME_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".avif": "image/avif",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+    ".ttf": "font/ttf",
+    ".wav": "audio/wav",
+    ".ogg": "audio/ogg",
+    ".mp4": "video/mp4",
+    ".wasm": "application/wasm",
+    ".glb": "model/gltf-binary",
+    ".pdf": "application/pdf",
+}
+COMPRESS_EXTENSIONS = {".html", ".js", ".mjs", ".css", ".json", ".txt", ".svg", ".wasm"}
+
+
+def sha256(filename):
+    with filename.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def check_sha256(filename, expected):
+    actual = sha256(filename)
+    if actual != expected:
+        raise ValueError(f"{filename}: expected SHA-256 {expected}, got {actual}")
+    return actual
+
+
+def put_bytes(target, data):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+
+
+def put_json(target, data):
+    put_bytes(target, (json.dumps(data, sort_keys=True, indent=2) + "\n").encode("utf-8"))
+
+
+def normalized_archive_path(name):
+    if "\\" in name or ":" in name:
+        raise ValueError(f"Unsafe archive path: {name!r}")
+    relative = PurePosixPath(name)
+    if relative.is_absolute() or ".." in relative.parts or relative.as_posix() != name:
+        raise ValueError(f"Unsafe archive path: {name!r}")
+    return relative
+
+
+def stage_cli(downloads, temporary):
+    result = {}
+    for stem, name in (
+        ("codex", "codex.elf"),
+        ("codex-code-mode-host", "codex-code-mode-host"),
+    ):
+        source_member = f"{stem}-aarch64-unknown-linux-musl"
+        target = temporary / name
+        cached = downloads / name
+        cached_digest = PATCHED_DIGESTS[name]
+        if cached.is_file() and sha256(cached) == cached_digest:
+            target = cached
+        else:
+            with tarfile.open(downloads / f"{source_member}.tar.gz", "r:gz") as archive:
+                member = archive.getmember(source_member)
+                if not member.isfile():
+                    raise ValueError(f"Upstream executable {source_member} is not a regular file")
+                with archive.extractfile(member) as source, target.open("wb") as output:
+                    shutil.copyfileobj(source, output, 1 << 20)
+            patch_elf(str(target))
+            check_sha256(target, cached_digest)
+        result[f"bin/{name}"] = target
+    return result
+
+
+def stage_core(baseline, replacements, target):
+    found = set()
+    with (
+        tarfile.open(baseline, "r|gz") as old_tar,
+        target.open("wb") as output,
+        gzip.GzipFile(filename="", fileobj=output, mode="wb", compresslevel=6, mtime=0) as compressed,
+        tarfile.open(fileobj=compressed, mode="w|") as new_tar,
+    ):
+        for member in old_tar:
+            if member.name in replacements:
+                if not member.isfile() or member.name in found:
+                    raise ValueError(f"Invalid replacement entry in baseline: {member.name}")
+                found.add(member.name)
+                replacement = replacements[member.name]
+                member.size = replacement.stat().st_size
+                with replacement.open("rb") as source:
+                    new_tar.addfile(member, source)
+            elif member.isfile():
+                with old_tar.extractfile(member) as source:
+                    new_tar.addfile(member, source)
+            else:
+                new_tar.addfile(member)
+    if found != replacements.keys():
+        raise ValueError(f"Missing baseline entries: {replacements.keys() - found}")
+
+
+def stage_extension(vsix, target):
+    module_prefix = "extension/webview/"
+    host = target / "host"
+    with ZipFile(vsix) as archive:
+        package = json.loads(archive.read("extension/package.json"))
+        if (package.get("publisher"), package.get("name"), package.get("version")) != (
+            "openai", "chatgpt", EXTENSION_VERSION,
+        ):
+            raise ValueError("Unexpected extension publisher, name, or version")
+        main = normalized_archive_path(package["main"].removeprefix("./"))
+        for original, staged in (
+            (f"extension/{main.as_posix()}", "extension.js"),
+            ("extension/package.json", "package.json"),
+            ("extension/LICENSE.md", "LICENSE.md"),
+            ("extension/webview/index.html", "webview/index.html"),
+        ):
+            put_bytes(host / staged, archive.read(original))
+        modules = {}
+        for entry in archive.infolist():
+            if entry.is_dir():
+                continue
+            if entry.filename.startswith(("extension/resources/", module_prefix)):
+                relative = normalized_archive_path(entry.filename.removeprefix("extension/"))
+                if stat.S_ISLNK(entry.external_attr >> 16):
+                    raise ValueError(f"Unexpected symlink in VSIX: {entry.filename}")
+                if entry.filename.startswith("extension/resources/"):
+                    put_bytes(host / relative, archive.read(entry))
+                else:
+                    key = entry.filename.removeprefix(module_prefix)
+                    if key in modules:
+                        raise ValueError(f"Duplicate WebView asset: {key}")
+                    modules[key] = entry
+
+        if not all(asset in modules for asset in WORKBENCH_ASSETS):
+            raise ValueError("The pinned extension is missing workbench integration assets")
+        index = {}
+        with (target / "webview-bundle.pak").open("wb") as pak:
+            for key in sorted(modules, key=lambda key: (key != "index.html", key)):
+                original = patch_asset(key, archive.read(modules[key]))
+                suffix = PurePosixPath(key).suffix.lower()
+                compressed = gzip.compress(original, compresslevel=6, mtime=0) if suffix in COMPRESS_EXTENSIONS else original
+                use_compressed = len(compressed) < len(original)
+                payload = compressed if use_compressed else original
+                index[key] = [
+                    pak.tell(), len(payload), int(use_compressed),
+                    MIME_TYPES.get(suffix, "application/octet-stream"), len(original),
+                ]
+                pak.write(payload)
+        put_bytes(host / "webview-index.json", json.dumps(index, separators=(",", ":")).encode("utf-8"))
+        return len(index)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--downloads", required=True, type=Path, help="Directory holding the pinned input archives")
+    parser.add_argument("--baseline", required=True, type=Path, help="Existing core archive supplying Android Node and libraries")
+    parser.add_argument("--output", required=True, type=Path, help="New staging directory (must not already exist)")
+    args = parser.parse_args()
+    if args.output.exists() or not args.output.parent.is_dir():
+        parser.error("--output must not exist, and its parent must be a directory")
+    baseline_digest_path = args.baseline.with_name(args.baseline.name + ".sha256")
+    baseline_digest = baseline_digest_path.read_text(encoding="utf-8").split()[0]
+    input_hashes = {name: check_sha256(args.downloads / name, sha) for name, sha in PINNED_INPUTS.items()}
+    input_hashes["baselineCoreArchive"] = check_sha256(args.baseline, baseline_digest)
+
+    with tempfile.TemporaryDirectory(prefix="stage-runtime-", dir=args.output.parent) as scratch:
+        temporary = Path(scratch)
+        staged = temporary / "candidate"
+        staged.mkdir()
+        replacements = stage_cli(args.downloads, temporary)
+        print("Staging Codex CLI and Android runtime archive", flush=True)
+        stage_core(args.baseline, replacements, staged / "codex-core.tar.gz")
+        print("Packing the VSIX WebView and extension files", flush=True)
+        asset_count = stage_extension(args.downloads / "extension-edge.vsix", staged)
+        artifacts = {}
+        for artifact in ("codex-core.tar.gz", "webview-bundle.pak"):
+            digest = sha256(staged / artifact)
+            put_bytes(staged / (artifact + ".sha256"), f"{digest}  {artifact}\n".encode("ascii"))
+            artifacts[artifact] = digest
+        for artifact in ("extension.js", "package.json", "LICENSE.md", "webview/index.html", "webview-index.json"):
+            artifacts[f"host/{artifact}"] = sha256(staged / "host" / artifact)
+        put_json(staged / "versions.json", {
+            "cliVersion": CLI_VERSION,
+            "extensionVersion": EXTENSION_VERSION,
+            "cliRelease": CLI_RELEASE,
+            "extensionSource": EXTENSION_SOURCE,
+            "inputs": input_hashes,
+            "artifacts": artifacts,
+            "webviewAssets": asset_count,
+        })
+        staged.rename(args.output)
+    print(f"Staged CLI {CLI_VERSION}, extension {EXTENSION_VERSION}, {asset_count} WebView assets -> {args.output}")
+
+
+if __name__ == "__main__":
+    main()

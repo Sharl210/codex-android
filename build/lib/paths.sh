@@ -133,6 +133,11 @@ setup_paths() {
     CERTS_DIR="$(resolve_proj_path "${CORE_CERTS_DIR:-core/certs}")"
     SEED_DIR="$(resolve_proj_path "${CORE_SEED_DIR:-core/seed}")"
     TOOLS_SRC_DIR="$(resolve_proj_path "${CORE_TOOLS_DIR:-core/tools}")"
+    if [ -n "${CE_RUNTIME_CANDIDATE:-}" ]; then
+        CE_RUNTIME_CANDIDATE="$(resolve_proj_path "$CE_RUNTIME_CANDIDATE")"
+        CORE_ARCHIVE_SRC="$CE_RUNTIME_CANDIDATE/codex-core.tar.gz"
+        WEBVIEW_PAK_SRC="$CE_RUNTIME_CANDIDATE/webview-bundle.pak"
+    fi
 
     WEB_DIR="$(resolve_proj_path "${WEB_DIR:-web}")"
     BUS_DIR="$PROJECT/bus"

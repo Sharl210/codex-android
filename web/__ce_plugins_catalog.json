@@ -279,7 +279,7 @@
       "descriptionEs": "Automatización nativa de Chromium headless en Android ARM64, inspección de DOM y red, capturas de pantalla y auditoría Web Vitals mediante Chrome DevTools Protocol.",
       "description": "Native Android ARM64 headless Chromium automation, DOM/network inspection, screenshots & Web Vitals debugging via CDP.",
       "descriptionAr": "أتمتة متصفح Chromium الأصلي على أندرويد ARM64 وفحص عناصر الصفحة وطلبات الشبكة والتقاط الشاشة وتدقيق الأداء عبر بروتوكول CDP.",
-      "archiveUrl": "https://raw.githubusercontent.com/Yhoanes/antigravity-android-plugins/main/plugins/chrome-devtools-plugin/chrome-devtools-plugin.zip",
+      "archiveUrl": "https://raw.githubusercontent.com/Yhoanes/antigravity-android-plugins/7d03fde9863c3d7dba340b72914fe5681a385057/plugins/chrome-devtools-plugin/chrome-devtools-plugin.zip",
       "mcp": {
         "command": "/system/bin/sh",
         "args": ["$HOME/.codex/plugins-hub/chrome-devtools-plugin/mcp/bin/start-mcp.sh"]

@@ -1,0 +1,92 @@
+name: Build or publish fork APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the signed APK (requires redistribution rights for bundled components)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codex-android-fork-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'Sharl210/codex-android' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Android build tools
+        run: sdkmanager 'build-tools;34.0.0'
+      - name: Stage the pinned runtime
+        shell: bash
+        run: |
+          staging="$RUNNER_TEMP/codex-runtime"
+          mkdir -p "$staging/downloads"
+          cat core/codex-core.tar.gz.part-* > core/codex-core.tar.gz
+          gh release download rust-v0.178.0 --repo openai/codex \
+            --pattern codex-aarch64-unknown-linux-musl.tar.gz \
+            --pattern codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz \
+            --dir "$staging/downloads"
+          curl --fail --location --retry 3 \
+            'https://openai.gallerycdn.vsassets.io/extensions/openai/chatgpt/26.51212.42035/1797407955424/Microsoft.VisualStudio.Services.VSIXPackage' \
+            --output "$staging/downloads/extension-edge.vsix"
+          python3 build/tools/stage_runtime_upgrade.py --downloads "$staging/downloads" \
+            --baseline core/codex-core.tar.gz --output "$staging/staged"
+          printf 'CE_RUNTIME_CANDIDATE=%s\n' "$staging/staged" >> "$GITHUB_ENV"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Build and verify the signed APK
+        id: apk
+        shell: bash
+        env:
+          CE_FORK_SIGNING_KEYSTORE_B64: ${{ secrets.CE_FORK_SIGNING_KEYSTORE_B64 }}
+        run: |
+          : "${CE_FORK_SIGNING_KEYSTORE_B64:?Configure the fork signing secret}"
+          umask 077
+          export CE_FORK_SIGNING_KEYSTORE="$RUNNER_TEMP/codex-fork-signing.keystore"
+          trap 'rm -f -- "$CE_FORK_SIGNING_KEYSTORE"' EXIT
+          printf '%s' "$CE_FORK_SIGNING_KEYSTORE_B64" | base64 --decode > "$CE_FORK_SIGNING_KEYSTORE"
+          unset CE_FORK_SIGNING_KEYSTORE_B64
+          bash build.sh --fork-signed
+          shopt -s nullglob
+          apks=(dist/Codex-v*.apk)
+          if [[ ${#apks[@]} -ne 1 ]]; then
+            echo 'Expected exactly one verified fork APK' >&2
+            exit 1
+          fi
+          apk="${apks[0]}"
+          filename="${apk##*/}"
+          tag="${filename#Codex-}"
+          tag="${tag%.apk}"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          aapt="$ANDROID_HOME/build-tools/34.0.0/aapt"
+          badging="$("$aapt" dump badging "$apk")"
+          [[ "$badging" == "package: name='com.ce.ide' "*" versionName='${tag#v}' "* ]]
+          (cd dist && sha256sum "$filename" > "$filename.sha256")
+          printf 'path=%s\ntag=%s\n' "$apk" "$tag" >> "$GITHUB_OUTPUT"
+          printf '### Signed package\n\n```text\n' >> "$GITHUB_STEP_SUMMARY"
+          cat "$apk.sha256" >> "$GITHUB_STEP_SUMMARY"
+          printf '```\n' >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish to GitHub Releases
+        if: inputs.publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK_PATH: ${{ steps.apk.outputs.path }}
+          APK_TAG: ${{ steps.apk.outputs.tag }}
+        run: |
+          notes="docs/releases/${APK_TAG}.md"
+          [[ -s "$notes" ]]
+          gh release create "$APK_TAG" "$APK_PATH" "$APK_PATH.sha256" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Codex Android ${APK_TAG#v}" --notes-file "$notes" --latest

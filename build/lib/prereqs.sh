@@ -29,6 +29,38 @@ check_tools() {
     [ -f "$MANIFEST_XML" ]                     || die "AndroidManifest.xml not found: $MANIFEST_XML"
     [ -d "$WEB_DIR" ]                          || die "web/ directory not found: $WEB_DIR"
     [ -f "$GEN_ANDROID_CONFIG" ]               || die "gen_android_config.py not found: $GEN_ANDROID_CONFIG"
+    if [ "$FORK_SIGNED" -eq 1 ]; then
+        need keytool
+        [ -n "${CE_RUNTIME_CANDIDATE:-}" ] || die "--fork-signed requires the staged fork runtime (CE_RUNTIME_CANDIDATE)"
+        [ "$PKG" = com.ce.ide ] || die "--fork-signed requires application ID com.ce.ide"
+        CE_FORK_SIGNING_KEYSTORE="$(native_path "${CE_FORK_SIGNING_KEYSTORE:-${HOME:-.}/.android/debug.keystore}")"
+        [ -r "$CE_FORK_SIGNING_KEYSTORE" ] || die "Fork signing keystore is missing"
+        export CE_FORK_SIGNING_KEYSTORE
+        local fingerprint
+        fingerprint="$(keytool -exportcert -keystore "$CE_FORK_SIGNING_KEYSTORE" \
+            -storepass android -alias androiddebugkey | sha256sum)" || die "Cannot read fork signing certificate"
+        fingerprint="${fingerprint%% *}"
+        [ "$fingerprint" = "$(tr -d '\r\n' < "$CONFIG_DIR/fork-signing.sha256")" ] \
+            || die "Fork signing certificate differs from the installed test build"
+    fi
+    if [ -n "${CE_RUNTIME_CANDIDATE:-}" ]; then
+        local file
+        for file in codex-core.tar.gz codex-core.tar.gz.sha256 webview-bundle.pak webview-bundle.pak.sha256 \
+                host/extension.js host/package.json host/webview-index.json host/webview/index.html host/LICENSE.md; do
+            [ -f "$CE_RUNTIME_CANDIDATE/$file" ] || die "candidate is missing $file"
+        done
+        "$PYTHON_BIN" - "$CE_RUNTIME_CANDIDATE/host/package.json" <<'PY' || die "unexpected extension in candidate"
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    package = json.load(f)
+if (package["publisher"], package["name"], package["version"]) != ("openai", "chatgpt", "26.51212.42035"):
+    sys.exit("unexpected Marketplace package identity")
+PY
+        CORE_VERSION=26.51212.42035
+        VERSION_CODE=265121202
+        VERSION_NAME=26.51212.2
+        export CORE_VERSION VERSION_CODE VERSION_NAME
+    fi
 }
 
 clean_build() {

@@ -1,8 +1,10 @@
 package com.ce.ide.bridge;
 
+import android.content.Intent;
 import android.util.Log;
 
 import com.ce.ide.ui.MainActivity;
+import com.ce.ide.ui.terminal.TerminalActivity;
 
 /**
  * Routes UI-ready/error callbacks from JS to the host activity. addJavascriptInterface
@@ -16,6 +18,18 @@ public final class UiBridge {
 
     public void setActivity(MainActivity activity) {
         this.activity = activity;
+    }
+
+    public boolean openNativeTerminal(String workspacePath) {
+        final MainActivity host = activity;
+        if (host == null) return false;
+        host.runOnUiThread(() -> {
+            if (host != activity || host.isFinishing() || host.isDestroyed() || !host.hasWindowFocus()) return;
+            Intent intent = new Intent(host, TerminalActivity.class);
+            intent.putExtra(TerminalActivity.EXTRA_WORKSPACE, workspacePath);
+            host.startActivity(intent);
+        });
+        return true;
     }
 
     public void onUiReady() {

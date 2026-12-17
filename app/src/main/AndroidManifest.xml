@@ -80,6 +80,13 @@
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity
+            android:name="com.ce.ide.ui.terminal.TerminalActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density"
+            android:windowSoftInputMode="adjustResize|stateAlwaysHidden" />
+
         <!-- No deep-link intent-filter: the core's OAuth success URL is left
              untouched and the app never intercepts the browser handoff, so the
              original login flow runs unmodified. -->

@@ -21,6 +21,9 @@ const { promisify } = require("util");
 
 const gunzipAsync = promisify(zlib.gunzip);
 const { createVSCodeShim } = require("./vscode-shim.cjs");
+const { createWorkbenchSessions } = require("./workbench-sessions.cjs");
+const { createWorkbenchAgents } = require("./workbench-agents.cjs");
+const { createWorkbenchTools } = require("./workbench-tools.cjs");
 
 // -----------------------------------------------------------------------------
 // CLI Arguments, Per-Boot Secret & Core Paths
@@ -57,6 +60,7 @@ const WEB_DIR = path.join(HOME_DIR, "web");
 const CODEX_DIR = process.env.CODEX_HOME || path.join(HOME_DIR, ".codex");
 const HOST_STORAGE_DIR = path.join(CODEX_DIR, "android-host");
 const DEFAULT_WORKSPACE = "/storage/emulated/0/Documents/Codex";
+const WORKBENCH_THREAD_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 process.env.HOME = HOME_DIR;
 process.env.CODEX_HOME = CODEX_DIR;
@@ -656,6 +660,27 @@ function broadcastHostEvent(eventType, payload = {}) {
   }
 }
 
+const workbenchSessions = createWorkbenchSessions({
+  codexDir: CODEX_DIR,
+  storageDir: HOST_STORAGE_DIR,
+  normalizeWorkspace: canonicalizeExplicitPath,
+  isAllowedWorkspace: isAllowedWorkspacePath,
+});
+const workbenchAgents = createWorkbenchAgents({
+  listHistory: (id) => workbenchSessions.listChildren(id),
+});
+const workbenchTools = createWorkbenchTools({
+  getWorkspace: () => shim.getWorkspaceDirectory(),
+  isAllowedWorkspace: isAllowedWorkspacePath,
+});
+let sideChatCapture = null;
+let sideChatRequest = null;
+
+function announcePanel(payload) {
+  if (payload.kind === "subpanel" && sideChatCapture?.id === payload.panelId) return;
+  broadcastHostEvent("open_preview", payload);
+}
+
 const shim = createVSCodeShim({
   port: args.port,
   extensionPath: EXTENSION_DIR,
@@ -666,8 +691,12 @@ const shim = createVSCodeShim({
   log: (...a) => console.log(...a),
   onPanelCreated(panel) {
     if (panel && panel.isSubPanel) {
+      if (sideChatCapture && !sideChatCapture.id && panel.viewType === "chatgpt.conversationEditor") {
+        sideChatCapture.id = panel.id;
+        return;
+      }
       setImmediate(() => {
-        broadcastHostEvent("open_preview", {
+        announcePanel({
           kind: "subpanel",
           panelId: panel.id,
           title: panel.title || "Codex",
@@ -679,6 +708,9 @@ const shim = createVSCodeShim({
     broadcastHostEvent("panel_disposed", { panelId });
   },
   onPanelMessage(panelId, message) {
+    if (panelId === "sidebar" || shim.getPanels().get(panelId)?.viewType === "chatgpt.conversationEditor") {
+      workbenchAgents.observePanelMessage(message);
+    }
     for (const c of uiClients) {
       if (c.panelId === panelId) {
         c.ws.sendJson({ __ce_panel_msg: true, panelId, message });
@@ -696,7 +728,7 @@ const shim = createVSCodeShim({
     broadcastHostEvent("toast", { level, text: String(text || "") });
   },
   onOpenPreview(previewPayload) {
-    broadcastHostEvent("open_preview", previewPayload);
+    announcePanel(previewPayload);
   },
   onShowOpenDialog(options = {}) {
     if (uiClients.size === 0) return Promise.resolve([]);
@@ -767,7 +799,28 @@ function switchActiveWorkspace(targetPath) {
     wsRegistry.workspaces.unshift(resolved);
   }
   saveWorkspacesRegistry(wsRegistry);
+  broadcastHostEvent("workspace_changed", { workspace: resolved });
   return resolved;
+}
+
+function createSideChat() {
+  if (sideChatRequest) return sideChatRequest;
+  const capture = { id: null };
+  sideChatCapture = capture;
+  sideChatRequest = (async () => {
+    try {
+      await shim.vscodeApi.commands.executeCommand("chatgpt.newCodexPanel");
+      if (!capture.id) throw Object.assign(new Error("Side chat is unavailable"), { statusCode: 503 });
+      return capture.id;
+    } catch (err) {
+      shim.getPanels().get(capture.id)?.dispose();
+      throw err;
+    } finally {
+      sideChatCapture = null;
+      sideChatRequest = null;
+    }
+  })();
+  return sideChatRequest;
 }
 
 async function bootExtensionHost() {
@@ -863,7 +916,7 @@ function isRtlLocale(localeTag) {
   return /^(ar|he|iw|fa|ur|ps|sd|ug|yi)(?:-|$)/i.test(String(localeTag || "").trim());
 }
 
-function renderPanelHtml(panel, themeHint, isSubPanelView, localeHint) {
+function renderPanelHtml(panel, themeHint, isSubPanelView, localeHint, embeddedSideChat) {
   const panelId = String(panel.id || "sidebar");
   let html = panel.webview.html || "";
   const auth = readAuthSummary();
@@ -908,7 +961,13 @@ function renderPanelHtml(panel, themeHint, isSubPanelView, localeHint) {
   });
   html = html.replace(/<body([^>]*)>/i, `<body$1 class="${bodyClass}">`);
 
-  const bootTag = `\n    <script src="/__ce_android_boot.js" defer></script>`;
+  const bootTag = `
+    <link rel="stylesheet" href="/__ce_workbench.css">
+    <link rel="stylesheet" href="/__ce_file_explorer.css">
+    <script src="/__ce_file_explorer.js" defer></script>
+    <script src="/__ce_thread_menu.js" defer></script>
+    <script src="/__ce_workbench.js" defer></script>
+    <script src="/__ce_android_boot.js" defer></script>`;
 
   const bridgeScript = `
     <link rel="stylesheet" href="/ext/codex-theme.css">
@@ -917,6 +976,8 @@ function renderPanelHtml(panel, themeHint, isSubPanelView, localeHint) {
         var PANEL_ID = ${safeInlineJson(panelId)};
         window.__CE_PANEL_ID__ = PANEL_ID;
         window.__CE_IS_SUBPANEL__ = ${Boolean(isSubPanelView)};
+        window.__CE_WORKBENCH_ENABLED__ = ${!isSubPanelView ||
+          (!embeddedSideChat && panel.viewType === "chatgpt.conversationEditor")};
         window.__CE_HOST_THEME__ = ${safeInlineJson(resolvedTheme)};
         window.__CE_HOST_LOCALE__ = ${safeInlineJson(resolvedLocale)};
         window.__CE_INITIAL_WORKSPACE__ = ${safeInlineJson(canonicalizeAndroidPath(shim.getWorkspaceDirectory()))};
@@ -1427,7 +1488,8 @@ const server = http.createServer(async (req, res) => {
         res.end("Panel not found");
         return;
       }
-      const html = renderPanelHtml(panel, themeHint, isSubPanel, localeHint);
+      const html = renderPanelHtml(panel, themeHint, isSubPanel, localeHint,
+        parsed.searchParams.get("ceSideChat") === "1");
       const buf = Buffer.from(html, "utf8");
       res.writeHead(200, {
         "Content-Type": "text/html; charset=utf-8",
@@ -1483,6 +1545,11 @@ const server = http.createServer(async (req, res) => {
     // 4. Android Mobile UI Assets (`/__ce_android_boot.js`, `/__ce_plugins_catalog.json`, `/codex-icon.png`)
     if (
       pathname === "/__ce_android_boot.js" ||
+      pathname === "/__ce_workbench.js" ||
+      pathname === "/__ce_workbench.css" ||
+      pathname === "/__ce_file_explorer.js" ||
+      pathname === "/__ce_file_explorer.css" ||
+      pathname === "/__ce_thread_menu.js" ||
       pathname === "/__ce_plugins_catalog.json" ||
       pathname === "/codex-icon.png"
     ) {
@@ -1540,6 +1607,77 @@ const server = http.createServer(async (req, res) => {
     if (pathname === "/api/sessions/new" && req.method === "POST") {
       await shim.vscodeApi.commands.executeCommand("chatgpt.newChat");
       return sendJson(res, 200, { ok: true });
+    }
+
+    if (pathname.startsWith("/api/workbench/")) {
+      if (req.method === "POST" && (!isAllowedOrigin(req, true) ||
+          req.headers.origin !== `http://${req.headers.host}`)) {
+        return sendJson(res, 403, { ok: false, error: "Forbidden origin" });
+      }
+      const route = pathname.slice("/api/workbench/".length);
+      if (req.method === "GET") {
+        if (route === "sessions") return sendJson(res, 200, await workbenchSessions.list());
+        if (route === "session") {
+          const id = parsed.searchParams.get("id") || "";
+          if (!WORKBENCH_THREAD_ID.test(id)) return sendJson(res, 400, { error: "Invalid thread ID" });
+          const session = await workbenchSessions.get(id);
+          return session
+            ? sendJson(res, 200, session)
+            : sendJson(res, 404, { error: "Session not found" });
+        }
+        if (route === "agents") {
+          const id = parsed.searchParams.get("threadId") || "";
+          if (!WORKBENCH_THREAD_ID.test(id)) return sendJson(res, 400, { error: "Invalid thread ID" });
+          return sendJson(res, 200, await workbenchAgents.list(id));
+        }
+        const relative = parsed.searchParams.get("path") || "";
+        if (route === "files") return sendJson(res, 200, await workbenchTools.listFiles(relative));
+        if (route === "file") return sendJson(res, 200, await workbenchTools.readFile(relative));
+      }
+      if (req.method === "POST" && ["pin", "focus", "open", "new", "side-chat"].includes(route)) {
+        const body = await readJsonBody(req);
+        if (!body || typeof body !== "object" || Array.isArray(body)) {
+          return sendJson(res, 400, { error: "Invalid request" });
+        }
+        if (route === "side-chat") return sendJson(res, 200, { panelId: await createSideChat() });
+        if (route === "pin") return sendJson(res, 200, await workbenchSessions.setPinned(body.id, body.pinned));
+        if (route === "focus") {
+          if (typeof body.id !== "string" || !WORKBENCH_THREAD_ID.test(body.id)) {
+            return sendJson(res, 400, { error: "Invalid thread ID" });
+          }
+          const session = await workbenchSessions.get(body.id);
+          if (session?.workspace && session.workspace !== shim.getWorkspaceDirectory()) {
+            switchActiveWorkspace(session.workspace);
+          }
+          return sendJson(res, 200, { workspace: shim.getWorkspaceDirectory() });
+        }
+        if (route === "open") {
+          if (typeof body.id !== "string" || !WORKBENCH_THREAD_ID.test(body.id)) {
+            return sendJson(res, 400, { error: "Invalid thread ID" });
+          }
+          const session = await workbenchSessions.get(body.id);
+          // A just-started child can be known to the live event stream before its rollout appears.
+          if (!session) {
+            const parent = typeof body.parentId === "string" && WORKBENCH_THREAD_ID.test(body.parentId)
+              ? await workbenchAgents.list(body.parentId) : null;
+            if (!parent?.agents.some((agent) => agent.id === body.id)) {
+              return sendJson(res, 404, { error: "Session not found" });
+            }
+          }
+          if (session?.workspace) switchActiveWorkspace(session.workspace);
+          await shim.dispatchUri(`vscode://openai.chatgpt/local/${body.id}`);
+          return sendJson(res, 200, { ok: true, workspace: shim.getWorkspaceDirectory() });
+        }
+        if (body.workspace !== undefined) {
+          if (typeof body.workspace !== "string" || !isAllowedWorkspacePath(body.workspace)) {
+            return sendJson(res, 400, { error: "Invalid workspace" });
+          }
+          switchActiveWorkspace(body.workspace);
+        }
+        await shim.vscodeApi.commands.executeCommand("chatgpt.newChat");
+        return sendJson(res, 200, { ok: true, workspace: shim.getWorkspaceDirectory() });
+      }
+      return sendJson(res, 404, { error: "Workbench route not found" });
     }
 
     // 6. Sandboxed File Preview, Editor & Attachment API

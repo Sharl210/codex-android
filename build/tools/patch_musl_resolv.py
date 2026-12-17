@@ -78,11 +78,29 @@ def patch_elf(path: str) -> None:
                 return s["vaddr"] + (foff - s["offset"])
         return None
 
-    str_off = data.find(OLD_STR)
-    if str_off == -1:
-        raise RuntimeError(f"{path}: {OLD_STR!r} not found")
-    if data.find(OLD_STR, str_off + 1) != -1:
-        raise RuntimeError(f"{path}: multiple occurrences of {OLD_STR!r}; refusing ambiguous patch")
+    offsets = []
+    cursor = 0
+    while (offset := data.find(OLD_STR, cursor)) != -1:
+        if off_to_va(offset) is not None:
+            offsets.append(offset)
+        cursor = offset + len(OLD_STR)
+
+    if not offsets:
+        raise RuntimeError(f"{path}: no mapped {OLD_STR!r} found")
+    if len(offsets) != 1:
+        # The Rust application can also embed this string. Musl places its
+        # resolver-option names immediately after its own copy in .rodata.
+        offsets = [
+            offset for offset in offsets
+            if data[offset + len(OLD_STR):offset + len(OLD_STR) + 64]
+            .lstrip(b"\x00").startswith(b"ndots:\x00")
+            and b"attempts:\x00" in data[offset:offset + 64]
+            and b"timeout:\x00" in data[offset:offset + 64]
+        ]
+        if len(offsets) != 1:
+            raise RuntimeError(f"{path}: could not uniquely identify the musl resolver string")
+
+    str_off = offsets[0]
 
     target_va = off_to_va(str_off)
     if target_va is None:
