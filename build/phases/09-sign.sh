@@ -88,6 +88,9 @@ run_apksigner sign \
 
 if [ "$FORK_SIGNED" -eq 1 ]; then
     signer="$(run_apksigner verify --print-certs "$OUT_APK" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ { print $NF; exit }')"
-    [ "$signer" = "$(tr -d '\r\n' < "$CONFIG_DIR/fork-signing.sha256")" ] \
+    expected_signer="$(tr -d '\r\n' < "$CONFIG_DIR/fork-signing.sha256")"
+    log "  APK signer SHA-256: ${signer:-missing}"
+    log "  Expected signer SHA-256: $expected_signer"
+    [ "$signer" = "$expected_signer" ] \
         || die "APK signer differs from the pinned fork certificate"
 fi
