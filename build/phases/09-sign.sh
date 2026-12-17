@@ -87,7 +87,7 @@ run_apksigner sign \
     "$BUILD_DIR/aligned.apk"
 
 if [ "$FORK_SIGNED" -eq 1 ]; then
-    signer="$(run_apksigner verify --print-certs "$OUT_APK" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ { print $NF }')"
+    signer="$(run_apksigner verify --print-certs "$OUT_APK" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ { print $NF; exit }')"
     [ "$signer" = "$(tr -d '\r\n' < "$CONFIG_DIR/fork-signing.sha256")" ] \
         || die "APK signer differs from the pinned fork certificate"
 fi
