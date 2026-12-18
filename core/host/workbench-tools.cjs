@@ -3,6 +3,7 @@
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const path = require("node:path");
+const crypto = require("node:crypto");
 
 const MAX_ENTRIES = 500;
 const MAX_SCANNED = 2000;
@@ -73,7 +74,7 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace } = {}) {
 
   // Walk pinned parent directory handles on Android. No workspace-relative operation
   // follows a symbolic link, including one inserted between the checks and open.
-  async function withEntry(input, type, use) {
+  async function withEntry(input, type, use, writable = false) {
     const parts = segments(input);
     if (type === "file" && !parts.length) throw error(400, "Select a file to preview.");
     const root = await workspace();
@@ -99,7 +100,8 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace } = {}) {
         }
 
         if (wantFile || HAS_FD_PATHS) {
-          const handle = await fsp.open(candidate, wantFile ? FILE_FLAGS : DIR_FLAGS);
+          const flags = writable ? FILE_FLAGS | fs.constants.O_RDWR : FILE_FLAGS;
+          const handle = await fsp.open(candidate, wantFile ? flags : DIR_FLAGS);
           handles.push(handle);
           const actual = await handle.stat();
           if (stat.dev !== actual.dev || stat.ino !== actual.ino || (wantFile && (!actual.isFile() || actual.nlink > 1))) {
@@ -143,6 +145,10 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace } = {}) {
     });
   }
 
+  function digest(data) {
+    return crypto.createHash("sha256").update(data).digest("hex");
+  }
+
   async function readFile(relativePath) {
     return withEntry(relativePath, "file", async (_absolute, handle, displayPath) => {
       const stat = await handle.stat();
@@ -163,11 +169,41 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace } = {}) {
       } catch (_err) {
         binary = true;
       }
-      return { path: displayPath, text: binary ? "" : text, size: Math.max(stat.size, length), truncated, binary };
+      return { path: displayPath, text: binary ? "" : text, size: Math.max(stat.size, length), truncated, binary,
+        workspace: getWorkspace(), revision: binary || truncated ? null : digest(preview) };
     });
   }
 
-  return { listFiles, readFile };
+  const saving = new Set();
+  async function saveFile({ workspace: expected, path: relative, text, revision }) {
+    if (!expected || expected !== getWorkspace() || saving.has(relative)) throw error(409, "Workspace or file changed.");
+    if (typeof text !== "string" || typeof revision !== "string" || text.includes("\0")) throw error(400, "Invalid edit.");
+    saving.add(relative);
+    try {
+      return await withEntry(relative, "file", async (_, handle) => {
+        if ((await handle.stat()).size > MAX_PREVIEW_BYTES) throw error(409, "File changed.");
+        const before = await handle.readFile();
+        if (digest(before) !== revision || expected !== getWorkspace()) throw error(409, "File changed.");
+        const bom = before.subarray(0, 3).equals(Buffer.from([239,187,191])) ? "\ufeff" : "";
+        const data = Buffer.from(bom + text);
+        if (data.length > MAX_PREVIEW_BYTES) throw error(413, "File too large.");
+        async function replace(buffer) {
+          let offset = 0;
+          while (offset < buffer.length) {
+            const { bytesWritten } = await handle.write(buffer, offset, buffer.length - offset, offset);
+            if (!bytesWritten) throw error(503, "Write failed.");
+            offset += bytesWritten;
+          }
+          await handle.truncate(offset);
+          await handle.sync();
+        }
+        try { await replace(data); }
+        catch (err) { await replace(before); throw err; }
+        return { revision: digest(data) };
+      }, true);
+    } finally { saving.delete(relative); }
+  }
+  return { listFiles, readFile, saveFile };
 }
 
 module.exports = { createWorkbenchTools };

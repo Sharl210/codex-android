@@ -70,6 +70,16 @@
   font-size: 12px;
 }
 .ce-wb .ce-fx-edit:hover { background: var(--ce-bg-hover); }
+.ce-wb .ce-fx .ce-fx-save { background: #000; color: #fff; border: 0; border-radius: 16px; padding-inline: 14px; }
+.ce-wb .ce-fx .ce-fx-save:disabled { background: transparent; color: var(--ce-fg-secondary); opacity: .45; }
+.ce-wb .ce-fx .ce-fx-editing { overflow: hidden; }
+.ce-wb .ce-fx .ce-fx-editing .ce-fx-numbers { align-self: stretch; overflow: hidden; font-size: 13px; }
+.ce-wb .ce-fx-source {
+  flex: 1; min-width: 0; resize: none; padding: 10px 12px 14px; margin: 0;
+  font: 13px/1.7 var(--vscode-editor-font-family, monospace); tab-size: 4;
+  color: var(--ce-fg-primary); background: transparent; border: 0; outline: none;
+  white-space: pre; overflow: auto; overscroll-behavior: contain;
+}
 
 .ce-wb .ce-fx-crumb bdi,
 .ce-wb .ce-fx-current,

@@ -5,17 +5,17 @@
     en: {
       files: "Files", breadcrumb: "File path", loading: "Loading…", empty: "Empty folder",
       failed: "Could not load", retry: "Retry", binary: "Text preview unavailable",
-      truncated: "Preview truncated", more: "Some entries are not shown", close: "Back to files", edit: "Edit and save"
+      truncated: "Preview truncated", more: "Some entries are not shown", close: "Back to files", edit: "Save"
     },
     zh: {
       files: "文件", breadcrumb: "文件路径", loading: "加载中…", empty: "空文件夹",
       failed: "加载失败", retry: "重试", binary: "无法预览此文件",
-      truncated: "预览已截断", more: "部分条目未显示", close: "返回文件列表", edit: "编辑并保存"
+      truncated: "预览已截断", more: "部分条目未显示", close: "返回文件列表", edit: "保存"
     },
     ar: {
       files: "الملفات", breadcrumb: "مسار الملف", loading: "جارٍ التحميل…", empty: "مجلد فارغ",
       failed: "تعذّر التحميل", retry: "إعادة المحاولة", binary: "لا تتوفر معاينة نصية",
-      truncated: "تم اقتطاع المعاينة", more: "بعض العناصر غير معروضة", close: "العودة إلى الملفات", edit: "تحرير وحفظ"
+      truncated: "تم اقتطاع المعاينة", more: "بعض العناصر غير معروضة", close: "العودة إلى الملفات", edit: "حفظ"
     }
   };
   const ICONS = {
@@ -66,7 +66,7 @@
     return path.split("/").filter(Boolean).pop();
   }
 
-  function createFileExplorer({ container, request, workspace, locale, openEditor, chooseViewer }) {
+  function createFileExplorer({ container, request, workspace, locale, chooseViewer }) {
     const language = String(locale || "").split(/[-_]/)[0].toLowerCase();
     const copy = COPY[language] || COPY.en;
     const explorer = element("div", "ce-fx");
@@ -77,10 +77,41 @@
     closePreview.setAttribute("aria-label", copy.close);
     closePreview.title = copy.close;
     closePreview.append(icon("close"));
-    const editFile = button("ce-fx-edit", null, () => {
-      if (selected && file && !file.binary && !file.truncated) openEditor?.(workspace, selected, file.text || "");
-    });
-    editFile.textContent = copy.edit;
+    const editFile = button("ce-fx-edit ce-fx-save", copy.edit, save);
+    let editorInput = null;
+    const drafts = new Map();
+    const normalize = text => text.replace(/\r\n?/g, "\n");
+    function track() {
+      const dirty = editorInput && editorInput.value !== normalize(file.text);
+      editFile.disabled = !dirty || file.saving;
+      if (dirty) drafts.set(file.workspace + "/" + selected, {file, text:editorInput.value});
+      else if (file) drafts.delete(file.workspace + "/" + selected);
+    }
+    async function save() {
+      if (!editorInput || editFile.disabled) return;
+      const source = file;
+      const path = selected;
+      const input = editorInput;
+      const text = input.value.replace(/\n/g, source.text.match(/\r\n?|\n/)?.[0] || "\n");
+      source.saving = true;
+      input.readOnly = editFile.disabled = true;
+      try {
+        const result = await request("save", {path, text, workspace: source.workspace, revision: source.revision});
+        source.text = text;
+        source.revision = result.revision;
+        drafts.delete(source.workspace + "/" + path);
+      } catch (err) {
+        const conflict = err.message === "HTTP 409";
+        window.alert(language === "zh" ? (conflict ? "原文件已更改，未覆盖。请先复制保留修改。" : "保存失败，修改已保留。") :
+          (conflict ? "File changed. Copy your edits before reloading." : "Save failed. Edits retained."));
+      } finally {
+        source.saving = false;
+        if (file === source && editorInput) {
+          editorInput.readOnly = false;
+          track();
+        }
+      }
+    }
     const viewer = button("ce-fx-edit", language === "zh" ? "打开方式" : language === "ar" ? "فتح باستخدام" : "Open with",
       () => chooseViewer(workspace, selected));
     top.append(breadcrumb, viewer, editFile, closePreview);
@@ -154,7 +185,9 @@
       preview.hidden = !selected;
       closePreview.hidden = !selected;
       viewer.hidden = !selected || !file || file.failed || !chooseViewer;
-      editFile.hidden = !selected || !file || file.failed || file.binary || file.truncated || typeof openEditor !== "function";
+      editorInput = null;
+      editFile.disabled = true;
+      editFile.hidden = !selected || !file?.revision;
       preview.removeAttribute("aria-busy");
       preview.replaceChildren();
       if (!selected) return;
@@ -180,7 +213,34 @@
       const numbers = element("pre", "ce-fx-numbers",
         Array.from({ length }, (_, index) => index + 1).join("\n"));
       numbers.setAttribute("aria-hidden", "true");
-      editor.append(numbers, element("pre", "ce-fx-code", text + "\n"));
+      if (file.revision) {
+        const input = editorInput = element("textarea", "ce-fx-source");
+        input.setAttribute("aria-label", nameOf(selected));
+        input.wrap = "off";
+        input.autocapitalize = "off";
+        input.spellcheck = false;
+        input.readOnly = !!file.saving;
+        input.value = drafts.get(file.workspace + "/" + selected)?.text ?? text;
+        const update = () => {
+          track();
+          const lines = input.value.split("\n").length;
+          if (numbers.dataset.count !== String(lines)) {
+            numbers.textContent = Array.from({length:lines}, (_, i) => i + 1).join("\n");
+            numbers.dataset.count = lines;
+          }
+        };
+        input.addEventListener("input", update);
+        input.addEventListener("scroll", () => { numbers.scrollTop = input.scrollTop; });
+        input.addEventListener("keydown", event => {
+          if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+            event.preventDefault();
+            void save();
+          }
+        });
+        editor.classList.add("ce-fx-editing");
+        editor.append(numbers, input);
+        update();
+      } else editor.append(numbers, element("pre", "ce-fx-code", text + "\n"));
       preview.append(editor);
       if (file.truncated) {
         const note = status(copy.truncated);
@@ -339,7 +399,7 @@
       const stamp = ++previewRequest;
       let result;
       try {
-        result = await request(route("file", path));
+        result = drafts.get(workspace + "/" + path)?.file || await request(route("file", path));
       } catch (_) {
         result = { failed: true };
       }
@@ -400,7 +460,7 @@
       loadingDirectories.clear();
       renderTree();
       const requests = Array.from(paths, path => loadDirectory(path, true));
-      if (selected) requests.push(openFile(selected));
+      if (selected && !editorInput) requests.push(openFile(selected));
       return Promise.all(requests);
     }
 
@@ -421,7 +481,11 @@
 
     renderBreadcrumb();
     renderPreview();
-    return { setWorkspace, refresh };
+    return { setWorkspace, refresh, back() {
+      if (!selected) return false;
+      jump(parentOf(selected));
+      return true;
+    }};
   }
 
   window.__ceCreateFileExplorer = createFileExplorer;

@@ -1,7 +1,11 @@
 """Wire Android actions into the pinned extension's existing React menu."""
 
 
-WORKBENCH_ASSETS = ("assets/async/381003.69acfc58ce.js",)
+HISTORY_BUTTONS = {
+    "assets/async/360989.507d282ccf.js": b'"aria-label":W,children:[w,b]',
+    "assets/async/258045.daaf7e163e.js": b'"aria-label":H,children:[y,w]',
+}
+WORKBENCH_ASSETS = ("assets/async/381003.69acfc58ce.js", *HISTORY_BUTTONS)
 ROUTER_ANCHOR = b"let eB=k;eC[11]!==S"
 ROUTER_REPLACEMENT = b"""let eB=k;
 (0,f.useEffect)(() => {
@@ -27,7 +31,14 @@ THREAD_MENU_REPLACEMENT = b"""let nO=async (...args) => {
 def patch_asset(name, original):
     if name not in WORKBENCH_ASSETS:
         return original
+    if name in HISTORY_BUTTONS:
+        anchor = b'color:"ghost",size:"icon",className:"relative",' + HISTORY_BUTTONS[name]
+        if original.count(anchor) != 1:
+            raise ValueError(f"Missing history button in {name}")
+        return original.replace(anchor, b'"data-ce-history":"",' + anchor)
+    settings = b'color:"ghost",size:"icon","aria-label":q,children:n'
     for anchor, replacement in (
+        (settings, b'"data-ce-settings":"",' + settings),
         (ROUTER_ANCHOR, ROUTER_REPLACEMENT),
         (THREAD_MENU_ANCHOR, THREAD_MENU_REPLACEMENT),
     ):

@@ -275,6 +275,12 @@ function ensureAndroidCodexConfig() {
     toml = toml.replace(/^(\s*\[features\]\s*\r?\n)/m, "$1code_mode_host = true\n");
     changed = true;
   }
+  if (!/^\s*\[mcp_servers\.android_terminal\]/m.test(toml)) {
+    toml = toml.trimEnd() + "\n\n[mcp_servers.android_terminal]\n" +
+      "command = " + JSON.stringify(path.join(RUNTIME_DIR, "bin", "node")) + "\n" +
+      "args = [" + JSON.stringify(path.join(EXTENSION_DIR, "terminal.cjs")) + ', "--mcp"]\n';
+    changed = true;
+  }
   if (changed) {
     try {
       const tmp = configTomlPath + ".tmp";
@@ -673,11 +679,7 @@ const workbenchTools = createWorkbenchTools({
   getWorkspace: () => shim.getWorkspaceDirectory(),
   isAllowedWorkspace: isAllowedWorkspacePath,
 });
-let sideChatCapture = null;
-let sideChatRequest = null;
-
 function announcePanel(payload) {
-  if (payload.kind === "subpanel" && sideChatCapture?.id === payload.panelId) return;
   broadcastHostEvent("open_preview", payload);
 }
 
@@ -691,10 +693,6 @@ const shim = createVSCodeShim({
   log: (...a) => console.log(...a),
   onPanelCreated(panel) {
     if (panel && panel.isSubPanel) {
-      if (sideChatCapture && !sideChatCapture.id && panel.viewType === "chatgpt.conversationEditor") {
-        sideChatCapture.id = panel.id;
-        return;
-      }
       setImmediate(() => {
         announcePanel({
           kind: "subpanel",
@@ -803,34 +801,6 @@ function switchActiveWorkspace(targetPath) {
   return resolved;
 }
 
-function createSideChat() {
-  if (sideChatRequest) return sideChatRequest;
-  const capture = { id: null };
-  sideChatCapture = capture;
-  sideChatRequest = (async () => {
-    try {
-      await shim.vscodeApi.commands.executeCommand("chatgpt.newCodexPanel");
-      if (!capture.id) throw Object.assign(new Error("Side chat is unavailable"), { statusCode: 503 });
-      // The extension command starts asynchronous WebView initialization.
-      const deadline = Date.now() + 15000;
-      while (!shim.getPanels().get(capture.id)?.webview.html?.trim()) {
-        if (!shim.getPanels().has(capture.id) || Date.now() >= deadline) {
-          throw Object.assign(new Error("Side chat initialization failed"), { statusCode: 503 });
-        }
-        await new Promise(resolve => setTimeout(resolve, 50));
-      }
-      return capture.id;
-    } catch (err) {
-      shim.getPanels().get(capture.id)?.dispose();
-      throw err;
-    } finally {
-      sideChatCapture = null;
-      sideChatRequest = null;
-    }
-  })();
-  return sideChatRequest;
-}
-
 async function bootExtensionHost() {
   try {
     extModuleRef = require(path.join(EXTENSION_DIR, "extension.js"));
@@ -924,7 +894,7 @@ function isRtlLocale(localeTag) {
   return /^(ar|he|iw|fa|ur|ps|sd|ug|yi)(?:-|$)/i.test(String(localeTag || "").trim());
 }
 
-function renderPanelHtml(panel, themeHint, isSubPanelView, localeHint, embeddedSideChat) {
+function renderPanelHtml(panel, themeHint, isSubPanelView, localeHint) {
   const panelId = String(panel.id || "sidebar");
   let html = panel.webview.html || "";
   const auth = readAuthSummary();
@@ -985,7 +955,7 @@ function renderPanelHtml(panel, themeHint, isSubPanelView, localeHint, embeddedS
         window.__CE_PANEL_ID__ = PANEL_ID;
         window.__CE_IS_SUBPANEL__ = ${Boolean(isSubPanelView)};
         window.__CE_WORKBENCH_ENABLED__ = ${!isSubPanelView ||
-          (!embeddedSideChat && panel.viewType === "chatgpt.conversationEditor")};
+          panel.viewType === "chatgpt.conversationEditor"};
         window.__CE_HOST_THEME__ = ${safeInlineJson(resolvedTheme)};
         window.__CE_HOST_LOCALE__ = ${safeInlineJson(resolvedLocale)};
         window.__CE_INITIAL_WORKSPACE__ = ${safeInlineJson(canonicalizeAndroidPath(shim.getWorkspaceDirectory()))};
@@ -1496,8 +1466,7 @@ const server = http.createServer(async (req, res) => {
         res.end("Panel not found");
         return;
       }
-      const html = renderPanelHtml(panel, themeHint, isSubPanel, localeHint,
-        parsed.searchParams.get("ceSideChat") === "1");
+      const html = renderPanelHtml(panel, themeHint, isSubPanel, localeHint);
       const buf = Buffer.from(html, "utf8");
       res.writeHead(200, {
         "Content-Type": "text/html; charset=utf-8",
@@ -1642,12 +1611,17 @@ const server = http.createServer(async (req, res) => {
         if (route === "files") return sendJson(res, 200, await workbenchTools.listFiles(relative));
         if (route === "file") return sendJson(res, 200, await workbenchTools.readFile(relative));
       }
-      if (req.method === "POST" && ["pin", "open", "new", "side-chat"].includes(route)) {
+      if (req.method === "POST" && ["pin", "open", "new", "save"].includes(route)) {
         const body = await readJsonBody(req);
         if (!body || typeof body !== "object" || Array.isArray(body)) {
           return sendJson(res, 400, { error: "Invalid request" });
         }
-        if (route === "side-chat") return sendJson(res, 200, { panelId: await createSideChat() });
+        if (route === "save") {
+          if (typeof body.path !== "string" || isProtectedWritePath(path.resolve(shim.getWorkspaceDirectory(), body.path))) {
+            return sendJson(res, 403, { error: "Forbidden path" });
+          }
+          return sendJson(res, 200, await workbenchTools.saveFile(body));
+        }
         if (route === "pin") return sendJson(res, 200, await workbenchSessions.setPinned(body.id, body.pinned));
         if (route === "open") {
           if (typeof body.id !== "string" || !WORKBENCH_THREAD_ID.test(body.id)) {

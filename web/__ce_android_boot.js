@@ -295,7 +295,7 @@
     document.body.classList.remove("vscode-dark", "vscode-light");
     document.body.classList.add(currentTheme === "light" ? "vscode-light" : "vscode-dark");
     if (!IS_SUBPANEL) {
-      if (workbench) workbench.applyTheme(currentTheme);
+
       var b = getBridge();
       if (b && typeof b.onVisualThemeChanged === "function") {
         try { b.onVisualThemeChanged(currentTheme); } catch (_) {}
@@ -1739,8 +1739,6 @@
     var kind = pkt.__ce_host_event;
     if (kind === "workspace_changed" && pkt.workspace) {
       setWorkspaceState(pkt.workspace);
-    } else if (kind === "panel_disposed" && pkt.panelId && pkt.panelId !== activeSubPanelId) {
-      if (workbench) workbench.panelDisposed(pkt.panelId);
     } else if (kind === "open_external" && pkt.url) {
       var rpc = getHostRpc();
       if (rpc) rpc.openUrl(pkt.url);
@@ -1810,12 +1808,6 @@
         chooseViewer: function (workspace, path) {
           try { return getBridge().chooseViewer(BRIDGE_TOKEN, workspace.replace(/[/]+$/, "") + "/" + path); }
           catch (_) { return false; }
-        },
-        openEditor: function (workspace, relativePath, content) {
-          var filePath = String(workspace || "").replace(/[\\/]+$/, "") + "/" + String(relativePath || "");
-          if (filePath.indexOf("/") !== 0 || /(^|\/)\.\.(\/|$)/.test(filePath)) return false;
-          openFileEditorDialog(filePath, content, basename(filePath));
-          return true;
         }
       });
     }

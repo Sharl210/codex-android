@@ -102,17 +102,9 @@
     let lastAgentRender = "";
     let refreshTimer;
     let agentTimer;
-    let sidePanel = null;
-    let sidePending = null;
-    let sideFrame;
-    let sideLoadTimer;
     let toastTimer;
     const openProjects = new Set([workspace]);
 
-    const bar = element("header", "ce-wb-titlebar");
-    const title = element("strong", "ce-wb-ellip", labelFor(workspace));
-    bar.hidden = true;
-    root.before(bar);
     const leading = element("span", "ce-wb-actions");
     const trailing = element("span", "ce-wb-actions");
     const chatToggle = button(chats, () => activate("left"), "chats", "icon");
@@ -129,7 +121,7 @@
     const fileBody = element("div", "ce-wb-file-body");
     const explorer = window.__ceCreateFileExplorer({
       container: fileBody, request: api, workspace, locale,
-      openEditor: options.openEditor, chooseViewer: (ws, path) => options.chooseViewer(ws, path) || showError()
+      chooseViewer: (ws, path) => options.chooseViewer(ws, path) || showError()
     });
     const chatBody = element("div", "ce-wb-chat");
     const toolBody = element("div", "ce-wb-tools");
@@ -174,20 +166,27 @@
         if (composer) setThread(UUID.test(composer.dataset.conversationId)
           ? composer.dataset.conversationId.toLowerCase() : null);
       }
-      const selectors = ["[data-app-shell-main-titlebar]", "[data-app-shell-header-toolbar]", "[data-app-shell-titlebar]"];
-      const header = selectors.flatMap(selector => [...root.querySelectorAll(selector)])
-        .find(node => node.getClientRects().length && !node.closest('[inert],[aria-hidden="true"]'));
-      bar.hidden = Boolean(header);
-      document.body.classList.toggle("ce-wb-own-bar", !header);
+      const visible = node => node.getClientRects().length && !node.closest('[inert],[aria-hidden="true"]');
+      const anchor = [...root.querySelectorAll("[data-ce-history], [data-ce-settings]"),
+        ...[...root.querySelectorAll(".sr-only[aria-live=polite]")].map(el => el.closest("button")).filter(Boolean)]
+        .find(node => visible(node) && node.getBoundingClientRect().top < 80);
+      let row = anchor?.parentElement;
+      while (row && row !== root) {
+        const box = row.getBoundingClientRect();
+        if (box.height > 76) { row = null; break; }
+        if (box.width >= root.clientWidth * .7 && getComputedStyle(row).display.includes("flex")) break;
+        row = row.parentElement;
+      }
+      const header = (row !== root && row) || [...root.querySelectorAll("[data-app-shell-main-titlebar], [data-app-shell-header-toolbar], [data-app-shell-titlebar]")].find(visible);
       if (header) {
+        header.classList.add("ce-wb-embedded");
         const start = header.querySelector('[data-app-shell-header-slot="start"]') || header;
         const end = header.querySelector('[data-app-shell-header-slot="end"]') || header;
         if (leading.parentElement !== start) start.prepend(leading);
         if (trailing.parentElement !== end) end.append(trailing);
-      } else {
-        if (leading.parentElement !== bar || trailing.parentElement !== bar) {
-          bar.replaceChildren(leading, title, trailing);
-        }
+      } else if (anchor) {
+        if (leading.parentElement !== anchor.parentElement) anchor.before(leading);
+        if (trailing.parentElement !== anchor.parentElement) anchor.after(trailing);
       }
     }
 
@@ -288,7 +287,6 @@
     function updateWorkspace(path) {
       if (!path || path === workspace) return;
       workspace = path;
-      title.textContent = labelFor(path);
       openProjects.add(path);
       if (!left.outer.inert) loadSessions();
       explorer.setWorkspace(path);
@@ -297,6 +295,11 @@
     function setThread(id, followWorkspace = true) {
       if (id === threadId) return;
       threadId = id;
+      if (tool === "chat") {
+        chatBody.replaceChildren();
+        if (sideChats.has(id)) chatBody.append(sideChats.get(id).view);
+        else setTool(null);
+      }
       lastAgentRender = "";
       agentRequest = null;
       if (!left.outer.inert) renderSessions();
@@ -442,7 +445,7 @@
         folder.id = "ce-wb-project-" + group.childElementCount;
         folder.title = project.path;
         folder.setAttribute("aria-expanded", String(expanded));
-        if (project.path === workspace) folder.setAttribute("aria-current", "true");
+        if (project.path === workspace) folder.classList.add("ce-wb-current-project");
         line.append(folder, button(projectChat, () => createSession(project.path), "plus", "icon"));
         group.append(line);
         if (!expanded) continue;
@@ -524,65 +527,150 @@
       }
     }
 
-    async function disposeSideChat() {
-      const id = sidePanel;
-      sidePanel = null;
-      sideFrame = null;
-      clearTimeout(sideLoadTimer);
-      chatBody.replaceChildren();
-      if (id) await request("/api/subpanel/close", { panelId: id });
+    const sideChats = new Map();
+    const sideRequests = new Map();
+
+    function rpc(method, params) {
+      const id = "android-side-" + crypto.getRandomValues(new Uint32Array(4)).join("-");
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          sideRequests.delete(id);
+          reject(new Error(error));
+        }, 45000);
+        sideRequests.set(id, response => {
+          clearTimeout(timer);
+          sideRequests.delete(id);
+          if (response.error) reject(new Error(response.error.message || error));
+          else resolve(response.result);
+        });
+        window.__CE_VSCODE_API__.postMessage({type:"mcp-request", hostId:"local", request:{id, method, params}});
+      });
     }
 
-    function startSideChat() {
-      if (sidePanel || sidePending) return;
+    function sideEvent(msg) {
+      if (msg.type === "mcp-response") return sideRequests.get(String(msg.message?.id))?.(msg.message);
+      if (msg.type !== "mcp-notification") return;
+      const p = msg.params;
+      if (!p?.threadId) return;
+      const chat = [...sideChats.values()].find(c => c.id === p.threadId);
+      if (!chat) return;
+      if (msg.method === "item/agentMessage/delta") chat.answer(p.itemId, p.delta, true);
+      if (msg.method === "item/completed" && p.item?.type === "agentMessage") chat.answer(p.item.id, p.item.text, false);
+      if (msg.method === "turn/started") { chat.turn = p.turn?.id; chat.update(); }
+      if (msg.method === "turn/completed") chat.finish(p.turn?.error?.message);
+    }
+
+    async function startSideChat() {
+      const parentId = threadId;
+      const existing = sideChats.get(parentId);
+      if (existing) {
+        if (existing.view.parentNode !== chatBody) chatBody.replaceChildren(existing.view);
+        return;
+      }
       chatBody.replaceChildren();
-      note(chatBody, loading);
-      sidePending = whenWorkspaceReady(true).then(ready => {
-        if (!ready) throw new Error("Workspace unavailable");
-        return api("side-chat", {});
-      }).then(result => {
-        if (!result.panelId) throw new Error("Missing panel");
-        sidePanel = result.panelId;
-        sideFrame = element("iframe");
-        sideFrame.title = sideChat;
-        const frame = sideFrame;
-        frame.addEventListener("load", () => {
-          if (sideFrame !== frame) return;
-          const doc = frame.contentDocument;
-          if (!doc) return;
-          const observer = new MutationObserver(check);
-          function check() {
-            if (frame !== sideFrame) return observer.disconnect();
-            if (doc.querySelector('[data-composer-leading-controls], textarea[data-conversation-id], .ProseMirror[contenteditable]')) {
-              clearTimeout(sideLoadTimer);
-              chatBody.querySelectorAll(".ce-wb-recovery").forEach(node => node.remove());
-              observer.disconnect();
-            }
-          }
-          observer.observe(doc, { childList: true, subtree: true });
-          check();
+      if (!parentId) return note(chatBody, locale === "zh" ? "先打开一个本地会话，再从这里追问。" : openThread);
+      const view = element("div", "ce-side-view");
+      const chat = {view, id:null, turn:null};
+      sideChats.set(parentId, chat);
+      chatBody.append(view);
+      note(view, loading);
+      try {
+        if (!await whenWorkspaceReady(true) || sideChats.get(parentId) !== chat) throw Error(error);
+        const {thread} = await rpc("thread/fork", {
+          threadId: parentId, ephemeral:true, excludeTurns:true, threadSource:"side_chat",
+          developerInstructions:"This is a temporary side chat attached to the source conversation. Use its inherited context. Only answer the new side question. Do not continue work from the parent unless explicitly asked."
         });
-        sideFrame.src = "/?" + new URLSearchParams({
-          panel: sidePanel, subpanel: "1", ceSideChat: "1", theme: options.theme(), lang: options.locale
-        });
-        chatBody.replaceChildren(button(endSideChat, async () => {
-          try { await disposeSideChat(); } catch (_) { showError(); }
-          setTool(null);
-        }, "close"), sideFrame);
-        sideLoadTimer = setTimeout(() => {
-          if (sideFrame?.isConnected) {
-            const retry = button(refresh, async () => {
-              try { await disposeSideChat(); } catch (_) { showError(); }
-              startSideChat();
-            }, "refresh");
-            retry.classList.add("ce-wb-recovery");
-            chatBody.prepend(retry);
-          }
-        }, 20000);
-      }).catch(() => {
-        chatBody.replaceChildren(button(refresh, startSideChat, "refresh"));
-        note(chatBody, error);
-      }).finally(() => { sidePending = null; });
+        if (!thread?.id || thread.id === parentId || !thread.ephemeral) throw Error(error);
+        chat.id = thread.id;
+        if (sideChats.get(parentId) !== chat) {
+          await rpc("thread/unsubscribe", {threadId: chat.id});
+          return;
+        }
+      } catch (e) {
+        sideChats.delete(parentId);
+        view.replaceChildren(button(refresh, startSideChat, "refresh"));
+        note(view, e.message || error);
+        return;
+      }
+      const header = element("div", "ce-side-heading");
+      const title = sessions.find(s => s.id === parentId)?.title || sideChat;
+      const log = element("div", "ce-side-log");
+      log.setAttribute("role","log");
+      const status = element("div","ce-side-status");
+      status.setAttribute("role", "status");
+      const input = element("textarea", "ce-side-input");
+      input.rows = 2;
+      input.placeholder = locale === "zh" ? "在这里追问…" : "Ask a side question…";
+      const send = button(locale === "zh" ? "发送" : "Send", submit, null, "send");
+      send.disabled = true;
+      const stop = button(locale === "zh" ? "停止" : "Stop", interrupt, "close", "icon");
+      stop.hidden = true;
+      const composer = element("div","ce-side-composer");
+      composer.append(input, send, stop);
+      header.append(element("strong", "ce-wb-ellip", title), button(endSideChat, async () => {
+        if (chat.turn) await interrupt();
+        sideChats.delete(parentId);
+        rpc("thread/unsubscribe", {threadId:chat.id}).catch(showError);
+        if (threadId === parentId) { chatBody.replaceChildren(); setTool(null); }
+      }, "close", "icon"));
+      view.replaceChildren(header, log, status, composer);
+      const answers = new Map();
+      let busy = false;
+      function update() {
+        send.disabled = busy || !input.value.trim();
+        send.hidden = busy;
+        stop.hidden = !busy;
+        stop.disabled = !chat.turn;
+      }
+      chat.update = update;
+      input.addEventListener("input",update);
+      input.addEventListener("keydown", e => {
+        if (!e.isComposing && e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+          e.preventDefault();
+          submit();
+        }
+      });
+      chat.answer = (id, text, append) => {
+        if (!text) return;
+        if (!answers.has(id)) {
+          const message = element("div","ce-side-answer");
+          answers.set(id,message);
+          log.append(message);
+        }
+        const message = answers.get(id);
+        message.textContent = append ? message.textContent + text : text;
+        log.scrollTop = log.scrollHeight;
+      };
+      chat.finish = message => {
+        busy = false;
+        chat.turn = null;
+        status.textContent = message || "";
+        update();
+      };
+      async function interrupt() {
+        if (!chat.turn) return;
+        try { await rpc("turn/interrupt", {threadId:chat.id,turnId:chat.turn}); }
+        catch (e) { status.textContent = e.message; }
+      }
+      async function submit() {
+        const text = input.value.trim();
+        if (busy || !text || sideChats.get(parentId) !== chat || threadId !== parentId) return;
+        busy = true;
+        input.value = "";
+        update();
+        const question = element("div","ce-side-question", text);
+        log.append(question);
+        log.scrollTop = log.scrollHeight;
+        status.textContent = running;
+        try {
+          const {turn} = await rpc("turn/start", {threadId:chat.id, input:[{type:"text", text, text_elements:[]}]});
+          if (busy) { chat.turn = turn.id; update(); }
+        } catch (e) {
+          question.remove();
+          if (!input.value) input.value = text;
+          chat.finish(e.message);
+        }
+      }
     }
 
     function setTool(kind) {
@@ -599,6 +687,7 @@
       if (event.origin !== location.origin) return;
       const msg = event.data;
       if (!msg || typeof msg !== "object") return;
+      sideEvent(msg);
       if (msg.type === "navigate-to-route") onRoute(msg.path);
       if (msg.type === "mcp-notification" && msg.method === "thread/started") {
         clearTimeout(refreshTimer);
@@ -618,6 +707,12 @@
     if (wide.addEventListener) wide.addEventListener("change", onWidthChange);
     else if (wide.addListener) wide.addListener(onWidthChange);
     document.addEventListener("keydown", event => {
+      if (event.ctrlKey && event.altKey && event.code === "KeyS") {
+        event.preventDefault();
+        if (rightView !== "tools" || right.outer.inert) activate("tools");
+        setTool("chat");
+        return;
+      }
       if (event.key !== "Escape" || event.defaultPrevented || wide.matches || !drawer) return;
       closeDrawer();
       event.preventDefault();
@@ -633,20 +728,13 @@
       onRoute,
       onBack() {
         if (!backEntry) return false;
+        if (rightView === "tools" && tool === "files" && explorer.back()) {
+          options.pushBack();
+          return true;
+        }
         closeDrawer(null, true);
         return true;
       },
-      applyTheme(theme) {
-        try { sideFrame?.contentWindow?.__ceApplyThemeFromParent?.(theme); } catch (_) {}
-      },
-      panelDisposed(id) {
-        if (id !== sidePanel) return;
-        sidePanel = null;
-        sideFrame = null;
-        clearTimeout(sideLoadTimer);
-        chatBody.replaceChildren();
-        setTool(null);
-      }
     };
   }
 
