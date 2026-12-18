@@ -38,6 +38,7 @@ public final class CoreEnvironment {
         env.put("CE_AUTH_TOKEN", runtime.getCsrfToken());
         env.put("CE_CODEX_BIN", new File(bin, "codex").getAbsolutePath());
         env.put("CE_UI_LOCALE", resolveSystemLocaleTag());
+        env.put("TZ", java.util.TimeZone.getDefault().getID());
 
         File defaultWs = runtime.getDefaultWorkspaceDir();
         if (defaultWs != null && defaultWs.isDirectory()) {

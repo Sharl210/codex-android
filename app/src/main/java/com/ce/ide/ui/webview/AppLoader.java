@@ -44,9 +44,7 @@ public final class AppLoader {
                 String cookie = "ce_auth=" + hostToken + "; Path=/; HttpOnly; SameSite=Strict";
                 cm.setCookie("http://127.0.0.1:" + port, cookie);
                 cm.setCookie("http://localhost:" + port, cookie);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    cm.flush();
-                }
+                // Both session cookies are set synchronously and expire with the host process.
             }
         } catch (Exception e) {
             Log.w(TAG, "cookie setup warning: " + e.getMessage());

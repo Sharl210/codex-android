@@ -84,7 +84,7 @@ public final class CoreReadyProbe {
                 conn.disconnect();
             }
         }
-        ProcessUtils.sleep(120);
+        ProcessUtils.sleep(45);
         return false;
     }
 

@@ -25,11 +25,13 @@ workbench_sources = {
     "web/__ce_file_explorer.js": "assets/web/__ce_file_explorer.js",
     "web/__ce_file_explorer.css": "assets/web/__ce_file_explorer.css",
     "web/__ce_workbench.js": "assets/web/__ce_workbench.js",
+    "web/__ce_automations.js": "assets/web/__ce_automations.js",
     "web/__ce_workbench.css": "assets/web/__ce_workbench.css",
+    "web/__ce_automations.css": "assets/web/__ce_automations.css",
     "web/__ce_plugins_catalog.json": "assets/web/__ce_plugins_catalog.json",
     **{
         f"core/host/{name}": runtime_prefix + "host/" + name
-        for name in ("codex-serve.cjs", "workbench-agents.cjs", "workbench-sessions.cjs", "workbench-tools.cjs", "workbench-automations.cjs", "terminal.cjs")
+        for name in ("codex-serve.cjs", "workbench-agents.cjs", "workbench-sessions.cjs", "workbench-tools.cjs", "workbench-automations.cjs", "automation-mcp.cjs", "terminal.cjs")
     },
 }
 required = [
@@ -135,8 +137,8 @@ with zipfile.ZipFile(apk, "r") as z:
         sys.exit("[verify] FAIL WebView index is missing index.html")
     with z.open(pak_info) as pak:
         for asset, markers in {
-            "assets/async/381003.69acfc58ce.js": [b"window.__ceNavigate", b"data-ce-active-thread", b"window.__ceAttachFile"],
-            "assets/async/885943.e8ad8941e7.js": [b"window.__ceSideRequest", b"window.__ceSourceSettings", b"window.__ceSetTitle"],
+            "assets/async/381003.69acfc58ce.js": [b"window.__ceNavigate", b"data-ce-active-thread", b"window.__ceAttachFile",
+                b"window.__ceSideRequest", b"window.__ceSourceSettings", b"window.__ceSetTitle"],
             "assets/async/360989.507d282ccf.js": [b"window.__ceRenameConversation"],
             "assets/async/258045.daaf7e163e.js": [b"window.__ceRenameConversation"],
         }.items():

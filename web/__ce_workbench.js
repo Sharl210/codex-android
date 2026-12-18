@@ -21,6 +21,7 @@
     terminal: "M3 4h18v16H3z M7 8l4 4-4 4 M13 16h4",
     file: "M6 3h8l4 4v14H6z M14 3v5h4",
     chat: "M3 4h18v13H9l-5 4v-4H3z",
+    automation: "M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0 M12 6v6l4 2",
     plugins: "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M17 13v8 M13 17h8"
   };
 
@@ -491,7 +492,10 @@
         button(plugins, () => {
           if (!wide.matches) closeDrawer();
           options.openPlugins();
-        }, "plugins", "action")
+        }, "plugins", "action"),
+        button(locale === "zh" ? "自动化" : locale === "ar" ? "الأتمتة" : "Automations", () => {
+          options.openAutomations(threadId);
+        }, "automation", "action")
       );
       const pinned = sessions.filter(entry => entry.pinned);
       if (pinned.length) {
@@ -597,14 +601,14 @@
     }
 
     const sideChats = new Map();
-    // The request client belongs to the local connection, independent of the active route.
+    // Resolve the current scope at dispatch, including after an extension reconnect.
     async function rpc(method, params) {
-      if (!window.__ceSideRequest) throw Error(locale === "zh" ? "本地会话尚未连接，请稍后重试。" : "Local chat is not connected yet.");
+      if (!window.__ceSideRequest) throw Error(locale === "zh" ? "聊天页面尚未加载完成，请重新打开对话。" : "Open the conversation after it loads.");
       return window.__ceSideRequest(method, params);
     }
 
     function sideEvent(msg) {
-      if (msg.type !== "mcp-notification") return;
+      if (msg.type !== "mcp-notification" || msg.hostId !== "local") return;
       const p = msg.params;
       if (!p?.threadId) return;
       const chat = [...sideChats.values()].find(c => c.id === p.threadId);
@@ -685,21 +689,25 @@
       };
 
       try {
-        settings = window.__ceSourceSettings?.(parentId) || {};
-        title.textContent = settings.title || sessions.find(s => s.id === parentId)?.title || sideChat;
-        // Freeze the fork immediately, before any workspace selection or model-list round trip.
-        const params = {threadId:parentId, ephemeral:true, excludeTurns:true, threadSource:"side_chat",
-          model:settings.model || undefined, cwd:settings.cwd || undefined,
-          developerInstructions:"This is a temporary side chat. Answer the new side question using inherited context. Do not continue the parent task unless asked."};
+        title.textContent = sessions.find(s => s.id === parentId)?.title || sideChat;
+        // Snapshot immediately. Model selection is per turn, independent of the fork.
         const snapshot = rpc("thread/turns/list",{threadId:parentId,limit:2,sortDirection:"desc",itemsView:"full"})
           .then(r => r.data, () => null);
-        fork = await rpc("thread/fork", params);
+        const creating = rpc("thread/fork",{threadId:parentId, ephemeral:true, excludeTurns:true, threadSource:"side_chat",
+          developerInstructions:"This is a temporary side chat. Answer the new side question using inherited context. Do not continue the parent task unless asked."});
+        const sourceSettings = window.__ceSourceSettings?.(parentId)?.catch(() => null);
+        const initial = Promise.resolve(sourceSettings).then(value => {
+          if (value) settings = value;
+        });
+        fork = await creating;
         if (!fork.thread?.id || fork.thread.id === parentId || !fork.thread.ephemeral) {
           throw Error(tr("无法创建独立的临时会话。","Could not start a temporary chat.","تعذر بدء محادثة مؤقتة."));
         }
         chat.id = fork.thread.id;
         if (!current()) return release();
         // Reading the visible transcript is separate from inheriting model context.
+        settings ||= {};
+        if (settings.title) title.textContent = settings.title;
         boundary = settings.lastTurnId;
         chat.snapshot = snapshot.then(turns => {
           const latest = turns?.[0];
@@ -717,8 +725,8 @@
           save.title = e.message;
           status.textContent = e.message;
         });
-        const selected = settings.model || fork.model;
-        const selectedEffort = settings.effort || fork.reasoningEffort;
+        let selected = settings.model || fork.model;
+        let selectedEffort = settings.effort || fork.reasoningEffort;
         model.setAttribute("aria-label",tr("模型","Model","النموذج"));
         effort.setAttribute("aria-label",tr("推理强度","Reasoning","التفكير"));
         model.add(new Option(selected,selected));
@@ -731,8 +739,27 @@
           effort.hidden = !choices.size;
         }
         setEfforts([],selectedEffort);
+        const models = new Map();
+        const refreshEffort = value => {
+          const m = models.get(model.value);
+          setEfforts((m?.supportedReasoningEfforts || []).map(e => e.reasoningEffort), value || m?.defaultReasoningEffort);
+        };
+        let explicit = false;
+        effort.onchange = () => { explicit = true; };
+        model.onchange = () => {
+          explicit = true;
+          refreshEffort(model.value === selected ? selectedEffort : null);
+        };
+        initial.then(() => {
+          if (!current() || explicit || messages.length) return;
+          if (settings.title) title.textContent = settings.title;
+          selected = settings.model || selected;
+          selectedEffort = settings.effort || selectedEffort;
+          if (![...model.options].some(o => o.value === selected)) model.add(new Option(selected, selected));
+          model.value = selected;
+          refreshEffort(selectedEffort);
+        });
         async function loadModels() {
-          const models = new Map();
           let cursor;
           do {
             const page = await rpc("model/list",{cursor});
@@ -740,17 +767,13 @@
               const id = m.model || m.id;
               if (m.hidden || models.has(id)) continue;
               models.set(id,m);
-              if (id === selected) model.options[0].text = m.displayName || id;
+              const option = [...model.options].find(o => o.value === id);
+              if (option) option.text = m.displayName || id;
               else model.add(new Option(m.displayName || id,id));
             }
             cursor = page.nextCursor;
           } while (cursor && current());
-          const refreshEffort = value => {
-            const m = models.get(model.value);
-            setEfforts((m?.supportedReasoningEfforts || []).map(e => e.reasoningEffort), value || m?.defaultReasoningEffort);
-          };
-          refreshEffort(selectedEffort);
-          model.onchange = () => refreshEffort(model.value === selected ? selectedEffort : null);
+          refreshEffort(explicit ? effort.value : selectedEffort);
         }
         status.textContent = "";
         loadModels().catch(e => { status.textContent = e.message; });
@@ -766,7 +789,7 @@
       input.rows = 2;
       input.placeholder = tr("提出后续要求","Ask a follow-up","اطرح سؤالاً آخر");
       controls.append(attach,model,effort,send,stop);
-      composer.append(element("div","ce-side-project",labelFor(fork.cwd || workspace)), attachments, files, input, controls);
+      composer.append(element("div","ce-side-project",labelFor(settings.cwd || fork.cwd || workspace)), attachments, files, input, controls);
       view.append(composer);
       input.addEventListener("input", () => {
         input.style.height = "auto";
@@ -896,7 +919,7 @@
         status.textContent = loading;
         try {
           if (!savedId) {
-            const params = {model:model.value, cwd:fork.cwd, ephemeral:false, threadSource:"user"};
+            const params = {model:model.value, cwd:settings.cwd || fork.cwd, ephemeral:false, threadSource:"user"};
             const result = boundary
               ? await rpc("thread/fork",{...params,threadId:parentId,lastTurnId:boundary,excludeTurns:true})
               : await rpc("thread/start",params);

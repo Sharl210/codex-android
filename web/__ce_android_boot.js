@@ -907,81 +907,6 @@
     return el;
   }
 
-  function renderAutomations(host) {
-    const endpoint = "/api/workbench/automations";
-    const form = optionNode(host,"form");
-    const project = optionNode(form,"small");
-    const prompt = optionNode(form,"textarea");
-    prompt.placeholder = "输入任务，例如汇总最近的提交";
-    prompt.required = true;
-    const start = optionNode(optionNode(form,"label","首次运行"),"input");
-    start.type = "datetime-local";
-    start.required = true;
-    const date = new Date(Date.now() + 5 * 60000);
-    start.value = new Date(+date - date.getTimezoneOffset()*60000).toISOString().slice(0,16);
-    const repeat = optionNode(optionNode(form,"label","重复间隔（分钟，0 为单次）"),"input");
-    repeat.type = "number";
-    repeat.min = 0;
-    repeat.value = "0";
-    repeat.required = true;
-    optionNode(form,"small","使用当前账号以只读模式运行，会消耗额度。服务停止期间错过的任务会在恢复后补跑一次。");
-    const create = optionNode(form,"button","创建任务");
-    create.disabled = true;
-    const status = optionNode(host,"small");
-    status.setAttribute("role","status");
-    const list = optionNode(host,"div");
-    const refresh = optionNode(host,"button","刷新结果");
-    refresh.onclick = () => load();
-    let busy = false, cwd;
-    form.onsubmit = event => {
-      event.preventDefault();
-      load({action:"create",prompt:prompt.value,minutes:Number(repeat.value),next:Date.parse(start.value),cwd});
-    };
-    async function load(body) {
-      if (busy) return;
-      busy = true;
-      create.disabled = true;
-      status.textContent = "正在更新…";
-      try {
-        const data = await (body ? apiPost(endpoint,body) : apiGet(endpoint));
-        if (data.error) { status.textContent = data.error; return; }
-        cwd = data.cwd;
-        project.textContent = cwd;
-        if (body?.action === "create") prompt.value = "";
-        list.replaceChildren();
-        status.textContent = data.tasks.length ? "" : "暂无任务";
-        for (const t of data.tasks) {
-          const row = optionNode(list,"article");
-          optionNode(row,"strong",t.prompt);
-          optionNode(row,"small",t.cwd);
-          const state = {ready:"待运行",running:"运行中",interrupted:"已中断",failed:"失败",done:"完成"}[t.state];
-          optionNode(row,"small",state + (t.last ? " · " + new Date(t.last).toLocaleString() : ""));
-          if (t.next) optionNode(row,"small",(t.enabled ? "下次 " + new Date(t.next).toLocaleString() : "已暂停")
-              + (t.minutes ? " · 每 " + t.minutes + " 分钟" : " · 单次"));
-          if (t.result) {
-            const detail = optionNode(row,"details");
-            optionNode(detail,"summary","查看结果");
-            optionNode(detail,"div",t.result).style.whiteSpace = "pre-wrap";
-          }
-          const buttons = optionNode(row,"footer");
-          function action(text,name) {
-            const button = optionNode(buttons,"button",text);
-            button.onclick = () => {
-              if (name !== "remove" || window.confirm("删除任务和结果？")) load({action:name,id:t.id});
-            };
-          }
-          if (t.next) action(t.enabled ? "暂停" : "恢复","toggle");
-          if (t.state !== "running") {
-            action("立即运行","run");
-            action("删除","remove");
-          }
-        }
-      } catch { status.textContent = "操作失败，请刷新后重试"; }
-      finally { busy = false; create.disabled = !cwd; }
-    }
-    load();
-  }
-
   window.__ceOpenAndroidPlugins = function () {
     if (IS_SUBPANEL) return;
     const zh = langCode === "zh";
@@ -1030,7 +955,6 @@
           load(optionNode(wrap,"div"));
         };
       }
-      section(zh ? "自动化任务" : "Automations",renderAutomations);
       section(t("mktTitle"),host => {
         host.appendChild(ensureMarketplaceSection());
         loadAndRenderArm64Marketplace();
@@ -1866,6 +1790,7 @@
   }
 
   window.__ceSystemBack = function () {
+    if (window.__ceAutomationBack?.(false)) return;
     if (workbench?.cancelExit()) return;
     if (wsPopoverEl?.classList.contains("open")) return closeWorkspacePopover();
     if (backdropEl?.classList.contains("open")) return closeDialog();
@@ -1892,6 +1817,7 @@
       return;
     }
     if (overlayHistoryDepth > 0) overlayHistoryDepth--;
+    if (window.__ceAutomationBack?.(true)) return;
     closeWorkspacePopover();
     if (backdropEl && backdropEl.classList.contains("open")) closeDialog(true);
     else if (subSheetEl && subSheetEl.classList.contains("open")) closeSubPanelSheet(true);
@@ -1992,6 +1918,17 @@
             container.append(form);
             requestAnimationFrame(() => { input.focus(); input.select(); });
           }, null, 440);
+        },
+        openAutomations: function (threadId) {
+          const options = {
+            threadId,
+            pushBack: () => pushOverlayHistory("automations"), popBack: popOverlayHistory
+          };
+          window.__ceOpenAutomations(options);
+          if (threadId) Promise.resolve().then(() => window.__ceSourceSettings?.(threadId))
+            .then(source => {
+              if (source) Object.assign(options, {title:source.title,model:source.model,effort:source.effort});
+            }).catch(() => {});
         },
         openPlugins: function () {
           if (typeof window.__ceOpenAndroidPlugins === "function") window.__ceOpenAndroidPlugins();

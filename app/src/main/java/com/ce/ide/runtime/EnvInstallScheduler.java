@@ -27,6 +27,9 @@ public final class EnvInstallScheduler {
             @Override
             public void run() {
                 try {
+                    if (EnvInstaller.isInstalled(rm.appContext())) {
+                        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                    }
                     boolean fresh = EnvInstaller.install(rm.appContext());
                     // The core is glibc and must not inherit bionic's LD_* vars,
                     // so give it #!/system/bin/sh bridges in runtime/bin that set

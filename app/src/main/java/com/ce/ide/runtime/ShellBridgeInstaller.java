@@ -195,6 +195,15 @@ public final class ShellBridgeInstaller {
         }
     }
 
+    static boolean readyForLaunch(File bin) {
+        if (!new File(bin, BRIDGE_MARKER).isFile()) return false;
+        for (String tool : new String[]{"bash", "sh", "xdg-open", "chrome", "cc-node"}) {
+            File script = new File(bin, tool);
+            if (!script.isFile() || !script.canExecute() || script.length() == 0) return false;
+        }
+        return true;
+    }
+
     public static synchronized void install(RuntimeManager rm) {
         install(rm, false);
     }

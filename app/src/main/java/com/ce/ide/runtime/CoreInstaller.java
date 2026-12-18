@@ -82,24 +82,57 @@ public final class CoreInstaller {
             Log.i(TAG, "runtime up to date (manifest hash matched); skipping extract");
         }
 
-        try {
-            AssetUnpacker.unpackTree(ctx.getAssets(), RuntimePaths.WEB_ASSET, rm.getWebDir());
-            writeMarker(rm.getWebDir(), RuntimePaths.WEB_MARKER, "2");
-        } catch (IOException e) {
-            throw new IllegalStateException(
-                    "cannot unpack assets/web into " + rm.getWebDir() + ": " + e.getMessage(), e);
+        // assets/web is outside the runtime manifest and can change on a web-only update.
+        File apk = new File(ctx.getApplicationInfo().sourceDir);
+        String webVersion = apk.getAbsolutePath() + ":" + apk.lastModified() + ":" + apk.length();
+        File webDir = rm.getWebDir();
+        if (!upToDate || !webReady(ctx, webDir, webVersion)) {
+            try {
+                AssetUnpacker.unpackTree(ctx.getAssets(), RuntimePaths.WEB_ASSET, webDir);
+                writeMarker(webDir, RuntimePaths.WEB_MARKER, webVersion);
+            } catch (IOException e) {
+                throw new IllegalStateException(
+                        "cannot unpack assets/web into " + webDir + ": " + e.getMessage(), e);
+            }
         }
 
         rm.writeNetworkConfig();
         rm.startNetworkMonitor();
         OnboardingSeeder.seed(ctx, rm.getCodexDir(), rm.getProjectsDir(), rm.getHttpsPort(), rm.getCsrfToken());
-        ShellBridgeInstaller.installFallbackBridges(rm.getBinDir(), ctx);
-        ShellBridgeInstaller.installOpenUrlShims(rm.getBinDir(), ctx);
-        ensureUsrBinCoreLinks(ctx, rm.getBinDir());
+        File bin = rm.getBinDir();
+        // EnvInstallScheduler refreshes the full tool set after launch.
         if (EnvInstaller.isInstalled(ctx)) {
-            ShellBridgeInstaller.install(rm);
-            ensureUsrBinCoreLinks(ctx, rm.getBinDir());
+            if (!upToDate || !ShellBridgeInstaller.readyForLaunch(bin)) {
+                ShellBridgeInstaller.install(rm);
+            }
+        } else {
+            ShellBridgeInstaller.installFallbackBridges(bin, ctx);
+            ShellBridgeInstaller.installOpenUrlShims(bin, ctx);
         }
+        ensureUsrBinCoreLinks(ctx, bin);
+    }
+
+    private static boolean webReady(Context ctx, File dir, String expected) {
+        try (InputStream stream = new FileInputStream(new File(dir, RuntimePaths.WEB_MARKER))) {
+            if (!expected.equals(IoUtil.readAll(stream, "UTF-8").trim())) return false;
+            return assetTreePresent(ctx, RuntimePaths.WEB_ASSET, dir);
+        } catch (IOException ignored) {
+            return false;
+        }
+    }
+
+    private static boolean assetTreePresent(Context ctx, String asset, File dir) throws IOException {
+        String[] names = ctx.getAssets().list(asset);
+        if (names == null || names.length == 0) return false;
+        for (String name : names) {
+            File child = new File(dir, name);
+            if (child.isDirectory()) {
+                if (!assetTreePresent(ctx, asset + "/" + name, child)) return false;
+            } else if (!child.isFile() || child.length() == 0) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static void ensureUsrBinCoreLinks(Context ctx, File runtimeBin) {

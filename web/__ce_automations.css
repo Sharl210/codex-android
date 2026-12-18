@@ -1,0 +1,172 @@
+dialog.cea-app {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  background: var(--ce-bg-primary);
+  color: var(--ce-fg-primary);
+  font: 15px/1.5 var(--vscode-font-family, sans-serif);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.cea-app[open] { display: flex; flex-direction: column; }
+.cea-app *, .cea-app { box-sizing: border-box; }
+.cea-app [hidden] { display: none !important; }
+.cea-app :is(p,h1,h2,h3,form,dl,dd) { margin: 0; }
+.cea-app h1 { font: 600 23px/1.4 var(--vscode-font-family,sans-serif); margin: 18px 0 12px; }
+.cea-app h2 { font-size: 17px; font-weight: 600; flex: 1; }
+.cea-app h3 { font-weight: 600; font-size: 16px; margin: 22px 0 10px; }
+.cea-app button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 42px;
+  border: none;
+  padding: 6px 14px;
+  border-radius: 24px;
+  color: inherit;
+  background: none;
+  font: 500 14px/1.4 var(--vscode-font-family,sans-serif);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.cea-app button:disabled { cursor: default; opacity: .5; }
+.cea-app button:active { background-color: var(--ce-bg-active); }
+.cea-app :focus-visible { outline: 2px solid var(--vscode-focusBorder,#3678da); outline-offset: -2px; }
+.cea-app svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  stroke-width: 1.7;
+  stroke: currentColor;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.cea-app .cea-icon { padding: 0; width: 42px; }
+.cea-app .cea-primary, .cea-app .cea-week [aria-pressed="true"] {
+  background: var(--ce-fg-primary);
+  color: var(--ce-bg-primary);
+}
+.cea-app .cea-primary:active { opacity: .78; }
+.cea-app .cea-soft, .cea-app .cea-tabs [aria-pressed="true"] { background: var(--ce-bg-active); color: inherit; }
+.cea-app .cea-header, .cea-app .cea-page, .cea-app .cea-alert {
+  width: min(100%,740px);
+  margin-inline: auto;
+  flex: none;
+}
+.cea-app .cea-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-bottom: 1px solid var(--ce-border);
+  padding: 6px 16px 6px 6px;
+}
+.cea-app .cea-header .cea-primary { min-height: 36px; }
+.cea-app .cea-primary svg { width: 17px; height: 17px; }
+.cea-app .cea-alert:not(:empty) {
+  background: var(--ce-bg-secondary);
+  padding: 8px 18px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.cea-app .cea-page {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px 18px max(36px,env(safe-area-inset-bottom));
+  overflow-wrap: anywhere;
+}
+.cea-app .cea-tabs { display: flex; gap: 4px; padding: 6px 0 12px; }
+.cea-app .cea-tabs button { color: var(--ce-fg-secondary); min-height: 36px; font-size: 13px; }
+.cea-app .cea-task {
+  width: 100%;
+  padding: 16px 0;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: auto minmax(0,1fr) auto auto;
+  text-align: start;
+  border-radius: 0;
+  border-top: 1px solid var(--ce-border);
+}
+.cea-app .cea-task .cea-glyph, .cea-app .cea-arrow { display: grid; place-items: center; }
+.cea-app .cea-task .cea-glyph {
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--ce-border);
+  border-radius: 12px;
+  align-self: start;
+}
+.cea-app .cea-arrow svg { color: var(--ce-fg-secondary); width: 16px; }
+.cea-app .cea-summary { display: grid; gap: 3px; min-width: 0; }
+.cea-app .cea-summary > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cea-app .cea-summary strong { font-size: 15px; font-weight: 600; }
+.cea-app small, .cea-app .cea-hint, .cea-app .cea-empty p, .cea-app dt {
+  font-size: 13px;
+  color: var(--ce-fg-secondary);
+}
+.cea-app .cea-state { font-size: 12px; color: var(--ce-fg-secondary); }
+.cea-app .cea-state[data-state=running] { color: var(--vscode-textLink-foreground,#3577c4); }
+.cea-app .cea-state:is([data-state=failed],[data-state=interrupted]),.cea-app .cea-remove {
+  color: var(--vscode-errorForeground,#d74444);
+}
+.cea-app .cea-empty { padding: 14vh 14px 28px; text-align: center; }
+.cea-app .cea-empty svg { width: 34px; height: 34px; }
+.cea-app .cea-empty h3 { margin: 12px 0 5px; }
+.cea-app .cea-empty .cea-primary { margin-top: 22px; }
+.cea-app .cea-prompt { white-space: pre-wrap; user-select: text; }
+.cea-app .cea-row { display: flex; gap: 10px; margin: 22px 0; }
+.cea-app .cea-about {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr);
+  gap: 12px 22px;
+  padding: 18px 0;
+  border-block: 1px solid var(--ce-border);
+  font-size: 14px;
+}
+.cea-app .cea-run summary { padding: 14px 0; cursor: pointer; font-size: 14px; }
+.cea-app .cea-run summary span { float: inline-end; }
+.cea-app .cea-run { border-bottom: 1px solid var(--ce-border); }
+.cea-app .cea-run .cea-prompt { padding: 0 0 18px; }
+.cea-app .cea-remove { margin-top: 24px; padding-inline: 0; }
+.cea-app .cea-field { display: block; font-size: 13px; font-weight: 500; margin: 14px 0; }
+.cea-app :is(input:not([type=checkbox]),textarea,select) {
+  font: 15px/1.45 var(--vscode-font-family,sans-serif);
+  padding: 10px 12px;
+  display: block;
+  margin-top: 6px;
+  width: 100%;
+  min-height: 44px;
+  border-radius: 12px;
+  border: 1px solid var(--ce-border);
+  background: var(--ce-bg-secondary);
+  color: var(--ce-fg-primary);
+}
+.cea-app input[type=checkbox] { width: 20px; height: 20px; float: inline-end; accent-color: var(--ce-fg-primary); }
+.cea-app select:disabled { opacity: .65; }
+.cea-app textarea { resize: vertical; }
+.cea-app form h3 { border-top: 1px solid var(--ce-border); padding-top: 20px; }
+.cea-app .cea-week { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 4px; }
+.cea-app .cea-week button { padding-inline: 0; background: var(--ce-bg-hover); }
+.cea-app .cea-confirm {
+  width: min(340px,calc(100vw - 32px));
+  border: 1px solid var(--ce-border);
+  border-radius: 20px;
+  margin: auto;
+  padding: 22px;
+  color: var(--ce-fg-primary);
+  background: var(--ce-bg-elevated);
+}
+.cea-app .cea-confirm h3 { margin-top: 0; }
+.cea-app .cea-confirm p { font-size: 14px; color: var(--ce-fg-secondary); }
+.cea-app .cea-confirm .cea-row { margin-bottom: 0; }
+.cea-app .cea-confirm button { flex: 1; }
+.cea-app .cea-danger { color: #fff; background: #c92b32; }
+.cea-app .cea-confirm::backdrop { background: #0006; }

@@ -19,6 +19,10 @@ const dns = require("dns");
 const Module = require("module");
 const { promisify } = require("util");
 
+// The Android service may be terminated without a graceful Node shutdown.
+const compileCache = typeof Module.enableCompileCache === "function"
+  ? Module.enableCompileCache(path.join(__dirname, "..", ".node-compile-cache")) : null;
+
 const gunzipAsync = promisify(zlib.gunzip);
 const { createVSCodeShim } = require("./vscode-shim.cjs");
 const { createWorkbenchSessions } = require("./workbench-sessions.cjs");
@@ -282,6 +286,12 @@ function ensureAndroidCodexConfig() {
       "args = [" + JSON.stringify(path.join(EXTENSION_DIR, "terminal.cjs")) + ', "--mcp"]\n';
     changed = true;
   }
+  if (!/^\s*\[mcp_servers\.android_automations\]/m.test(toml)) {
+    toml = toml.trimEnd() + "\n\n[mcp_servers.android_automations]\n" +
+      "command = " + JSON.stringify(path.join(RUNTIME_DIR, "bin", "node")) + "\n" +
+      "args = [" + JSON.stringify(path.join(EXTENSION_DIR, "automation-mcp.cjs")) + "]\n";
+    changed = true;
+  }
   if (changed) {
     try {
       const tmp = configTomlPath + ".tmp";
@@ -429,7 +439,7 @@ async function servePakAsset(req, res, relPath) {
   if (!meta) return false;
   const [offset, length, isGz, mime] = meta;
   const patched = /(?:381003|885943|360989|258045)\.[a-f0-9]+\.js$/.test(clean);
-  const version = patched ? 'W/"' + offset + '-' + length + '-265121505"' : null;
+  const version = patched ? 'W/"' + offset + '-' + length + '-265121506"' : null;
   if (version && req.headers["if-none-match"] === version) {
     res.writeHead(304, {"ETag":version, "Cache-Control":"no-cache"});
     res.end();
@@ -686,6 +696,8 @@ const workbenchAgents = createWorkbenchAgents({
 });
 const workbenchAutomations = require("./workbench-automations.cjs")({
   storage: HOST_STORAGE_DIR, binary: codexBinaryPath,
+  projects: () => wsRegistry.workspaces.filter(isAllowedWorkspacePath),
+  session: id => workbenchSessions.get(id),
   workspace: () => shim.getWorkspaceDirectory(), allowed: isAllowedWorkspacePath,
 });
 const workbenchTools = createWorkbenchTools({
@@ -822,6 +834,12 @@ async function bootExtensionHost() {
     await Promise.resolve(extModuleRef.activate(ctx));
     await shim.resolvePrimarySidebarView("chatgpt.sidebarView");
     extensionActivated = true;
+    if (compileCache?.directory && typeof Module.flushCompileCache === "function") {
+      setImmediate(() => {
+        try { Module.flushCompileCache(); }
+        catch (err) { console.warn("[codex-host] cannot persist compile cache", err.message); }
+      });
+    }
     console.log(
       `[codex-host] openai.chatgpt activated; panels=${shim.getPanels().size}; workspace=${shim.getWorkspaceDirectory()}`
     );
@@ -907,6 +925,11 @@ function isRtlLocale(localeTag) {
   return /^(ar|he|iw|fa|ur|ps|sd|ug|yi)(?:-|$)/i.test(String(localeTag || "").trim());
 }
 
+// SettingsLayout and GeneralSettings imports in the pinned webview.
+const settingsModules = Object.keys(pakIndex)
+  .filter(key => /^assets\/async\/(?:759087|658077|442182|143703)\.[0-9a-f]+\.js$/.test(key))
+  .map(key => "/ext/webview/" + key);
+
 function renderPanelHtml(panel, themeHint, isSubPanelView, localeHint) {
   const panelId = String(panel.id || "sidebar");
   let html = panel.webview.html || "";
@@ -952,12 +975,18 @@ function renderPanelHtml(panel, themeHint, isSubPanelView, localeHint) {
   });
   html = html.replace(/<body([^>]*)>/i, `<body$1 class="${bodyClass}">`);
 
-  const bootTag = `
+  const useWorkbench = !isSubPanelView || panel.viewType === "chatgpt.conversationEditor";
+  const workbenchTags = useWorkbench ? `
+    <link rel="stylesheet" href="/__ce_automations.css">
     <link rel="stylesheet" href="/__ce_workbench.css">
     <link rel="stylesheet" href="/__ce_file_explorer.css">
     <script src="/__ce_file_explorer.js" defer></script>
     <script src="/__ce_thread_menu.js" defer></script>
-    <script src="/__ce_workbench.js" defer></script>
+    <script src="/__ce_automations.js" defer></script>
+    <script src="/__ce_workbench.js" defer></script>` : "";
+  const hints = panel.title === "Codex Settings" ? settingsModules.map(src =>
+    `<link rel="modulepreload" href="${src}">`).join("") : "";
+  const bootTag = `${hints}${workbenchTags}
     <script src="/__ce_android_boot.js" defer></script>`;
 
   const bridgeScript = `
@@ -965,10 +994,24 @@ function renderPanelHtml(panel, themeHint, isSubPanelView, localeHint) {
     <script>
       (function() {
         var PANEL_ID = ${safeInlineJson(panelId)};
+        if (PANEL_ID === "sidebar") {
+          window.addEventListener("load", function() {
+            if (!window.requestIdleCallback) return;
+            requestIdleCallback(function() {
+              if (document.hidden) return;
+              ${safeInlineJson(settingsModules)}.forEach(function(src) {
+                var hint = document.createElement("link");
+                hint.rel = "prefetch";
+                hint.as = "script";
+                hint.href = src;
+                document.head.appendChild(hint);
+              });
+            });
+          }, {once:true});
+        }
         window.__CE_PANEL_ID__ = PANEL_ID;
         window.__CE_IS_SUBPANEL__ = ${Boolean(isSubPanelView)};
-        window.__CE_WORKBENCH_ENABLED__ = ${!isSubPanelView ||
-          panel.viewType === "chatgpt.conversationEditor"};
+        window.__CE_WORKBENCH_ENABLED__ = ${useWorkbench};
         window.__CE_HOST_THEME__ = ${safeInlineJson(resolvedTheme)};
         window.__CE_HOST_LOCALE__ = ${safeInlineJson(resolvedLocale)};
         window.__CE_INITIAL_WORKSPACE__ = ${safeInlineJson(canonicalizeAndroidPath(shim.getWorkspaceDirectory()))};
@@ -1536,7 +1579,9 @@ const server = http.createServer(async (req, res) => {
     if (
       pathname === "/__ce_android_boot.js" ||
       pathname === "/__ce_workbench.js" ||
+      pathname === "/__ce_automations.js" ||
       pathname === "/__ce_workbench.css" ||
+      pathname === "/__ce_automations.css" ||
       pathname === "/__ce_file_explorer.js" ||
       pathname === "/__ce_file_explorer.css" ||
       pathname === "/__ce_thread_menu.js" ||
@@ -1606,12 +1651,12 @@ const server = http.createServer(async (req, res) => {
       }
       const route = pathname.slice("/api/workbench/".length);
       if (route === "automations" && req.method === "GET") {
-        return sendJson(res, 200, workbenchAutomations());
+        return sendJson(res, 200, await workbenchAutomations());
       }
       if (route === "automations" && req.method === "POST") {
         const input = await readJsonBody(req);
         if (!input || typeof input !== "object") return sendJson(res, 400, {error:"Invalid request"});
-        return sendJson(res, 200, workbenchAutomations(input));
+        return sendJson(res, 200, await workbenchAutomations(input));
       }
       if (req.method === "GET") {
         if (route === "sessions") return sendJson(res, 200, await workbenchSessions.list());
