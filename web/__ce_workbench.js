@@ -91,11 +91,12 @@
     let rightView = null;
     let tool = null;
     let threadId = null;
+    let workspaceSync = Promise.resolve();
     let workspace = options.workspace;
     let sessions = [];
     let projects = [];
     let sessionEpoch = 0;
-    let agentEpoch = 0;
+    let agentRequest = null;
     let lastAgentRender = "";
     let refreshTimer;
     let agentTimer;
@@ -126,7 +127,10 @@
     toast.setAttribute("role", "status");
     toast.hidden = true;
     const toolButtons = {
-      terminal: button(terminal, () => options.openTerminal(workspace) || showError(), "terminal", "tool"),
+      terminal: button(terminal, async () => {
+        await whenWorkspaceReady();
+        options.openTerminal(workspace) || showError();
+      }, "terminal", "tool"),
       files: button(files, () => setTool("files"), "folder", "tool"),
       chat: button(sideChat, () => setTool("chat"), "chat", "tool")
     };
@@ -160,9 +164,9 @@
         if (composer) setThread(UUID.test(composer.dataset.conversationId)
           ? composer.dataset.conversationId.toLowerCase() : null);
       }
-      const header = [...root.querySelectorAll(
-        "[data-app-shell-main-titlebar], [data-app-shell-header-toolbar], [data-app-shell-titlebar]"
-      )].find(node => node.getClientRects().length && !node.closest('[inert],[aria-hidden="true"]'));
+      const selectors = ["[data-app-shell-main-titlebar]", "[data-app-shell-header-toolbar]", "[data-app-shell-titlebar]"];
+      const header = selectors.flatMap(selector => [...root.querySelectorAll(selector)])
+        .find(node => node.getClientRects().length && !node.closest('[inert],[aria-hidden="true"]'));
       if (header) {
         const start = header.querySelector('[data-app-shell-header-slot="start"]') || header;
         const end = header.querySelector('[data-app-shell-header-slot="end"]') || header;
@@ -222,7 +226,7 @@
       } else {
         clearInterval(agentTimer);
         agentTimer = null;
-        agentEpoch++;
+        agentRequest = null;
       }
     }
 
@@ -255,6 +259,7 @@
     }
 
     function closeDrawer(edge, fromBack) {
+      const returnFocus = edge === "left" ? chatToggle : rightView === "agents" ? agentsToggle : toolsToggle;
       if (!wide.matches || !edge) {
         drawer = null;
         rightView = null;
@@ -269,7 +274,7 @@
         if (!fromBack) options.popBack();
       }
       updatePanels();
-      if (!fromBack && edge) (edge === "left" ? chatToggle : toolsToggle).focus({ preventScroll: true });
+      if (!fromBack && edge) returnFocus.focus({ preventScroll: true });
       return true;
     }
 
@@ -285,14 +290,25 @@
       if (id === threadId) return;
       threadId = id;
       lastAgentRender = "";
-      agentEpoch++;
+      agentRequest = null;
       if (!left.outer.inert) renderSessions();
       if (rightView === "agents") pollAgents();
       if (id && followWorkspace) {
-        api("focus", { id }).then(result => {
-          if (threadId === id) updateWorkspace(result.workspace);
+        const sync = workspaceSync.then(async () => {
+          if (workspaceSync !== sync || threadId !== id) return;
+          const result = await api("focus", { id });
+          if (workspaceSync === sync && threadId === id) updateWorkspace(result.workspace);
         }).catch(() => {});
+        workspaceSync = sync;
       }
+    }
+
+    async function whenWorkspaceReady() {
+      let pending;
+      do {
+        pending = workspaceSync;
+        await pending;
+      } while (pending !== workspaceSync);
     }
 
     function onRoute(path) {
@@ -424,19 +440,20 @@
 
     async function pollAgents() {
       const id = threadId;
-      const epoch = ++agentEpoch;
       if (!id) {
         agentBody.replaceChildren();
         note(agentBody, openThread);
         return;
       }
+      if (agentRequest) return;
+      const pending = agentRequest = {};
       if (!lastAgentRender) {
         agentBody.replaceChildren();
         note(agentBody, loading);
       }
       try {
         const model = await api("agents?threadId=" + encodeURIComponent(id));
-        if (epoch !== agentEpoch) return;
+        if (agentRequest !== pending) return;
         const hash = JSON.stringify(model);
         if (hash === lastAgentRender) return;
         lastAgentRender = hash;
@@ -453,10 +470,12 @@
           agentBody.append(row);
         }
       } catch (_) {
-        if (epoch !== agentEpoch) return;
+        if (agentRequest !== pending) return;
         lastAgentRender = "";
         agentBody.replaceChildren();
         note(agentBody, error);
+      } finally {
+        if (agentRequest === pending) agentRequest = null;
       }
     }
 
@@ -472,7 +491,7 @@
       if (sidePanel || sidePending) return;
       chatBody.replaceChildren();
       note(chatBody, loading);
-      sidePending = api("side-chat", {}).then(result => {
+      sidePending = whenWorkspaceReady().then(() => api("side-chat", {})).then(result => {
         if (!result.panelId) throw new Error("Missing panel");
         sidePanel = result.panelId;
         sideFrame = element("iframe");

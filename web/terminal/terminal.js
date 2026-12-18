@@ -2,12 +2,15 @@
   "use strict";
 
   const text = {
-    en: { heading: "Terminal", close: "Close terminal", keys: "Terminal keys", busy: "Input is busy. Try again.",
+    en: { heading: "Terminal", close: "Close terminal", keys: "Terminal keys", interrupt: "Interrupt (Ctrl+C)",
+      busy: "Input is busy. Wait or paste less text.", rejected: "Input delivery failed.",
       left: "Left arrow", down: "Down arrow", up: "Up arrow", right: "Right arrow" },
-    zh: { heading: "终端", close: "关闭终端", keys: "终端按键", busy: "输入繁忙，请重试。",
+    zh: { heading: "终端", close: "关闭终端", keys: "终端按键", interrupt: "中断（Ctrl+C）",
+      busy: "输入繁忙，请等待或减少粘贴内容。", rejected: "发送终端输入失败。",
       left: "左方向键", down: "下方向键", up: "上方向键", right: "右方向键" },
-    ar: { heading: "الطرفية", close: "إغلاق الطرفية", keys: "مفاتيح الطرفية",
-      busy: "الإدخال مشغول. حاول مرة أخرى.", left: "السهم الأيسر", down: "السهم لأسفل",
+    ar: { heading: "الطرفية", close: "إغلاق الطرفية", keys: "مفاتيح الطرفية", interrupt: "مقاطعة (Ctrl+C)",
+      busy: "الإدخال مشغول. انتظر أو الصق نصًا أقصر.", rejected: "تعذر إرسال الإدخال.",
+      left: "السهم الأيسر", down: "السهم لأسفل",
       up: "السهم لأعلى", right: "السهم الأيمن" },
   };
   const themes = {
@@ -18,8 +21,10 @@
       black: "#333741", red: "#a82832", green: "#24683a", yellow: "#7c530d", blue: "#275aa1",
       magenta: "#8341a1", cyan: "#226b71", white: "#78808e" },
   };
-  const keyMap = { escape: "\x1b", tab: "\t" };
+  const keyMap = { interrupt: "\x03", escape: "\x1b", tab: "\t" };
   const arrows = { left: "D", down: "B", up: "A", right: "C" };
+  const inputChunk = 2048;
+  const maxPendingInput = 1024 * 1024; // Bound memory if a foreground process stops reading.
   const viewport = document.getElementById("terminal");
   const keys = document.getElementById("keys");
   const control = keys.querySelector("[data-control]");
@@ -41,6 +46,10 @@
   let lastGeometry = "";
   let statusText = "";
   let statusTimer;
+  let copy = text.en;
+  let pendingInput = [];
+  let pendingLength = 0;
+  let inputInFlight = 0;
 
   term.loadAddon(fit);
   term.open(viewport);
@@ -55,7 +64,10 @@
     active = value;
     term.options.disableStdin = !value;
     keys.querySelectorAll("button").forEach(button => { button.disabled = !value; });
-    if (!value) setCtrl(false);
+    if (!value) {
+      setCtrl(false);
+      resetInput();
+    }
   }
 
   function setCtrl(value) {
@@ -69,13 +81,38 @@
       setCtrl(false);
       if (/^[ @-_\x61-\x7a]$/.test(data)) data = String.fromCharCode(data.toUpperCase().charCodeAt(0) & 31);
     }
-    // Keep paste as one logical terminal event, but bound each native message.
-    for (let cursor = 0; cursor < data.length;) {
-      let end = Math.min(cursor + 2048, data.length);
-      if (/[\ud800-\udbff]/.test(data.charAt(end - 1)) && end < data.length) end++;
-      send("input", { data: data.slice(cursor, end) });
-      cursor = end;
+    // Never truncate a paste: its closing bracketed-paste marker may be at the end.
+    if (pendingLength + data.length > maxPendingInput || pendingInput.length >= inputChunk) {
+      showStatus(copy.busy);
+      return;
     }
+    pendingInput.push({ data, cursor: 0 });
+    pendingLength += data.length;
+    flushInput();
+  }
+
+  function resetInput() {
+    pendingInput = [];
+    pendingLength = 0;
+    inputInFlight = 0;
+  }
+
+  function flushInput() {
+    if (!active || inputInFlight || !pendingInput.length) return;
+    const next = pendingInput[0];
+    let end = Math.min(next.cursor + inputChunk, next.data.length);
+    if (end < next.data.length && /[\ud800-\udbff]/.test(next.data.charAt(end - 1))) end++;
+    const chunk = next.data.slice(next.cursor, end);
+    next.cursor = end;
+    if (end === next.data.length) pendingInput.shift();
+    inputInFlight = chunk.length;
+    send("input", { data: chunk });
+  }
+
+  function showStatus(message) {
+    clearTimeout(statusTimer);
+    status.textContent = message;
+    statusTimer = setTimeout(() => { status.textContent = statusText; }, 2000);
   }
 
   function setTheme(theme) {
@@ -99,29 +136,30 @@
 
   function configure(data) {
     const language = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]+)*$/.test(data.locale) ? data.locale : "en";
-    const copy = text[language.split("-")[0]] || text.en;
+    copy = text[language.split("-")[0]] || text.en;
     setTheme(data.theme);
     document.documentElement.lang = language;
     document.title = copy.heading;
     document.getElementById("heading").textContent = copy.heading;
     const path = document.getElementById("workspace");
-    path.textContent = data.workspace.split("/").filter(Boolean).at(-1) || "/";
+    const segments = data.workspace.split("/").filter(Boolean);
+    path.textContent = segments[segments.length - 1] || "/";
     path.title = data.workspace;
     close.setAttribute("aria-label", copy.close);
     keys.setAttribute("aria-label", copy.keys);
-    for (const key of Object.keys(arrows)) keys.querySelector([ "[data-key=", key, "]" ].join("")).setAttribute("aria-label", copy[key]);
+    for (const key of ["interrupt", ...Object.keys(arrows)]) {
+      keys.querySelector(`[data-key=${key}]`).setAttribute("aria-label", copy[key]);
+    }
     statusText = data.status;
     status.textContent = statusText;
     geometry();
-    return copy.busy;
   }
 
-  let busyText = text.en.busy;
   function receive(event) {
     const packet = JSON.parse(event.data);
     switch (packet.type) {
       case "config":
-        busyText = configure(packet.data);
+        configure(packet.data);
         break;
       case "output": {
         const raw = atob(packet.data);
@@ -139,10 +177,14 @@
       case "theme":
         setTheme(packet.data);
         break;
-      case "busy":
-        clearTimeout(statusTimer);
-        status.textContent = busyText;
-        statusTimer = setTimeout(() => { status.textContent = statusText; }, 2000);
+      case "inputWritten":
+        pendingLength -= inputInFlight;
+        inputInFlight = 0;
+        flushInput();
+        break;
+      case "inputRejected":
+        resetInput();
+        showStatus(copy.rejected);
         break;
       default:
         break;

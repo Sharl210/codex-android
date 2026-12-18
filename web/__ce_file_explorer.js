@@ -55,6 +55,13 @@
     return path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
   }
 
+  function entryUnder(path, directory) {
+    const prefix = directory ? directory + "/" : "";
+    if (!path?.startsWith(prefix) || path === directory) return null;
+    const name = path.slice(prefix.length).split("/")[0];
+    return name ? prefix + name : null;
+  }
+
   function nameOf(path) {
     return path.split("/").filter(Boolean).pop();
   }
@@ -83,7 +90,6 @@
     const visibleItems = new Map();
     const loadingDirectories = new Map();
     let initialized = false;
-    let generation = 0;
     let previewRequest = 0;
     let focused = null;
     let selected = null;
@@ -244,22 +250,55 @@
       next.row.scrollIntoView({ block: "nearest" });
     }
 
+    function reconcileDirectory(path, directory) {
+      const types = new Map(directory.entries.map(entry => [entry.path, entry.type]));
+      function invalid(target, type) {
+        const entry = entryUnder(target, path);
+        if (!entry) return false;
+        // A truncated response cannot establish that an omitted entry was removed.
+        return types.has(entry)
+          ? types.get(entry) !== (entry === target ? type : "directory")
+          : !directory.truncated;
+      }
+      for (const child of expanded) if (invalid(child, "directory")) expanded.delete(child);
+      for (const child of directories.keys()) if (invalid(child, "directory")) directories.delete(child);
+      for (const child of loadingDirectories.keys()) {
+        if (invalid(child, "directory")) loadingDirectories.delete(child);
+      }
+      const focusedType = visibleItems.get(focused)?.entry.type;
+      if (focusedType && invalid(focused, focusedType)) focused = path || null;
+      if (selected && invalid(selected, "file")) {
+        selected = null;
+        file = null;
+        previewRequest++;
+        breadcrumbPath = path;
+        renderBreadcrumb();
+        renderPreview();
+      } else if (!selected && invalid(breadcrumbPath, "directory")) {
+        breadcrumbPath = path;
+        renderBreadcrumb();
+      }
+    }
+
     async function loadDirectory(path, force = false) {
       if (loadingDirectories.has(path) || (!force && directories.has(path))) return;
-      const stamp = generation;
-      loadingDirectories.set(path, stamp);
+      const requestToken = {};
+      loadingDirectories.set(path, requestToken);
+      const isCurrent = () => loadingDirectories.get(path) === requestToken;
       try {
         const result = await request(route("files", path));
-        if (stamp !== generation) return;
-        directories.set(path, {
+        if (!isCurrent()) return;
+        const directory = {
           entries: result.entries.filter(entry => entry.path && parentOf(entry.path) === path),
           truncated: result.truncated
-        });
+        };
+        directories.set(path, directory);
+        reconcileDirectory(path, directory);
       } catch (_) {
-        if (stamp !== generation) return;
+        if (!isCurrent()) return;
         directories.set(path, { failed: true });
       } finally {
-        if (loadingDirectories.get(path) === stamp) loadingDirectories.delete(path);
+        if (isCurrent()) loadingDirectories.delete(path);
       }
       if (expanded.has(path)) enteringBranch = path;
       renderTree();
@@ -345,11 +384,13 @@
 
     function refresh() {
       initialized = true;
-      generation++;
-      const open = Array.from(expanded);
+      const paths = new Set(["", ...expanded]);
+      for (let parent = selected && parentOf(selected); parent; parent = parentOf(parent)) {
+        paths.add(parent);
+      }
       loadingDirectories.clear();
       renderTree();
-      const requests = [loadDirectory("", true), ...open.map(path => loadDirectory(path, true))];
+      const requests = Array.from(paths, path => loadDirectory(path, true));
       if (selected) requests.push(openFile(selected));
       return Promise.all(requests);
     }

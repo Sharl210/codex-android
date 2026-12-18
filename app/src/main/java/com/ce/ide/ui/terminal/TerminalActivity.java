@@ -8,6 +8,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Base64;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebMessage;
@@ -68,7 +69,8 @@ public final class TerminalActivity extends Activity {
     private static final int INPUT_LIMIT = 32 * 1024;
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ArrayBlockingQueue<byte[]> inputs = new ArrayBlockingQueue<>(32);
+    // The renderer sends the next chunk only after this one reaches the pipe.
+    private final ArrayBlockingQueue<byte[]> inputs = new ArrayBlockingQueue<>(1);
     private final Semaphore outputSlots = new Semaphore(2);
     private final Object processLock = new Object();
 
@@ -252,9 +254,15 @@ public final class TerminalActivity extends Activity {
                     startWhenReady();
                     break;
                 case "input":
-                    if (!confirmed || process == null || !process.isAlive()) return;
+                    Process session = process;
+                    if (!confirmed || session == null || !session.isAlive()) {
+                        send("active", false);
+                        return;
+                    }
                     byte[] data = packet.optString("data").getBytes(StandardCharsets.UTF_8);
-                    if (data.length > INPUT_LIMIT || !inputs.offer(data)) send("busy", true);
+                    if (data.length == 0 || data.length > INPUT_LIMIT || !inputs.offer(data)) {
+                        send("inputRejected", true);
+                    }
                     break;
                 case "rendered":
                     if (outputSlots.availablePermits() < 2) outputSlots.release();
@@ -383,17 +391,29 @@ public final class TerminalActivity extends Activity {
 
     private void writeInput(Process session, File stty, File marker, Size applied) {
         File tty = null;
+        Size lastAttempt = null;
+        long nextAttemptAt = 0;
         try (OutputStream pipe = session.getOutputStream()) {
             while (!closed && session.isAlive()) {
                 byte[] data = inputs.poll(70, TimeUnit.MILLISECONDS);
                 if (data != null) {
                     pipe.write(data);
                     pipe.flush();
+                    main.post(() -> {
+                        if (session == process && session.isAlive()) send("inputWritten", true);
+                    });
                 }
                 Size pending = requestedSize;
                 if (!pending.matches(applied)) {
-                    if (tty == null) tty = readTty(marker);
-                    if (tty != null && resizeTty(stty, tty, pending)) applied = pending;
+                    long now = SystemClock.uptimeMillis();
+                    if (!pending.matches(lastAttempt) || now >= nextAttemptAt) {
+                        lastAttempt = pending;
+                        if (tty == null) tty = readTty(marker);
+                        if (tty != null && resizeTty(stty, tty, pending)) applied = pending;
+                        nextAttemptAt = SystemClock.uptimeMillis() + 1000;
+                    }
+                } else {
+                    lastAttempt = null;
                 }
             }
         } catch (IOException err) {
@@ -433,6 +453,7 @@ public final class TerminalActivity extends Activity {
 
     private void finished(String message) {
         main.post(() -> {
+            inputs.clear();
             lastStatus = message;
             send("active", false);
             send("status", message);

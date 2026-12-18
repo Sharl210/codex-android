@@ -8,7 +8,9 @@ ROUTER_ANCHOR = b'let eW=k;eS[11]!==x'
 ROUTER_REPLACEMENT = b"""let eW=k;
 (0,f.useEffect)(() => {
   const root = document.getElementById("root");
-  if (root) root.setAttribute("data-ce-active-thread", eq && (!k || k === "local") ? eq : "");
+  if (!root) return;
+  root.setAttribute("data-ce-active-thread", eq && (!k || k === "local") ? eq : "");
+  return () => root.removeAttribute("data-ce-active-thread");
 }, [eq, k]);
 eS[11]!==x"""
 THREAD_MENU_ANCHOR = b"let rn=e9;if(null==tl&&null==tu&&!t3&&!t9)"
