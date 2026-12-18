@@ -1634,23 +1634,13 @@ const server = http.createServer(async (req, res) => {
         if (route === "files") return sendJson(res, 200, await workbenchTools.listFiles(relative));
         if (route === "file") return sendJson(res, 200, await workbenchTools.readFile(relative));
       }
-      if (req.method === "POST" && ["pin", "focus", "open", "new", "side-chat"].includes(route)) {
+      if (req.method === "POST" && ["pin", "open", "new", "side-chat"].includes(route)) {
         const body = await readJsonBody(req);
         if (!body || typeof body !== "object" || Array.isArray(body)) {
           return sendJson(res, 400, { error: "Invalid request" });
         }
         if (route === "side-chat") return sendJson(res, 200, { panelId: await createSideChat() });
         if (route === "pin") return sendJson(res, 200, await workbenchSessions.setPinned(body.id, body.pinned));
-        if (route === "focus") {
-          if (typeof body.id !== "string" || !WORKBENCH_THREAD_ID.test(body.id)) {
-            return sendJson(res, 400, { error: "Invalid thread ID" });
-          }
-          const session = await workbenchSessions.get(body.id);
-          if (session?.workspace && session.workspace !== shim.getWorkspaceDirectory()) {
-            switchActiveWorkspace(session.workspace);
-          }
-          return sendJson(res, 200, { workspace: shim.getWorkspaceDirectory() });
-        }
         if (route === "open") {
           if (typeof body.id !== "string" || !WORKBENCH_THREAD_ID.test(body.id)) {
             return sendJson(res, 400, { error: "Invalid thread ID" });

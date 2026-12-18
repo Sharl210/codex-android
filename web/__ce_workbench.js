@@ -92,6 +92,8 @@
     let tool = null;
     let threadId = null;
     let workspaceSync = Promise.resolve();
+    let workspaceSwitching = false;
+    let workspaceFailed = false;
     let workspace = options.workspace;
     let sessions = [];
     let projects = [];
@@ -128,7 +130,7 @@
     toast.hidden = true;
     const toolButtons = {
       terminal: button(terminal, async () => {
-        await whenWorkspaceReady();
+        if (!await whenWorkspaceReady(true)) return showError();
         options.openTerminal(workspace) || showError();
       }, "terminal", "tool"),
       files: button(files, () => setTool("files"), "folder", "tool"),
@@ -138,7 +140,7 @@
     left.header.insertBefore(button(refresh, () => loadSessions(), "refresh", "icon"), left.header.lastChild);
     right.header.insertBefore(button(refresh, () => {
       if (rightView === "agents") pollAgents();
-      if (rightView === "tools" && tool === "files") explorer.refresh();
+      if (rightView === "tools" && tool === "files") void refreshFiles();
     }, "refresh", "icon"), right.header.lastChild);
     left.outer.append(sessionBody);
     right.outer.append(toolBody, agentBody, fileBody, chatBody);
@@ -219,7 +221,7 @@
       right.heading.textContent = rightView === "agents" ? agents : tools;
       agentBody.hidden = rightView !== "agents";
       toolBody.hidden = rightView !== "tools";
-      fileBody.hidden = rightView !== "tools" || tool !== "files";
+      updateFileVisibility();
       chatBody.hidden = rightView !== "tools" || tool !== "chat";
       if (rightOpen && rightView === "agents") {
         if (!agentTimer) agentTimer = setInterval(() => { if (!document.hidden) pollAgents(); }, 2000);
@@ -255,6 +257,7 @@
         if (kind === "agents") pollAgents();
       }
       updatePanels();
+      if (kind === "tools" && tool === "files") void refreshFiles();
       (edge === "left" ? left : right).header.lastChild.focus({ preventScroll: true });
     }
 
@@ -293,22 +296,57 @@
       agentRequest = null;
       if (!left.outer.inert) renderSessions();
       if (rightView === "agents") pollAgents();
-      if (id && followWorkspace) {
-        const sync = workspaceSync.then(async () => {
-          if (workspaceSync !== sync || threadId !== id) return;
-          const result = await api("focus", { id });
-          if (workspaceSync === sync && threadId === id) updateWorkspace(result.workspace);
-        }).catch(() => {});
-        workspaceSync = sync;
+      if (id && followWorkspace) focusWorkspace(id);
+      else {
+        workspaceFailed = false;
+        updateFileVisibility();
       }
     }
 
-    async function whenWorkspaceReady() {
+    function focusWorkspace(id) {
+      workspaceSwitching = true;
+      workspaceFailed = false;
+      const sync = workspaceSync.then(async () => {
+        if (workspaceSync !== sync || threadId !== id) return;
+        const session = await api("session?id=" + encodeURIComponent(id));
+        if (workspaceSync !== sync || threadId !== id) return;
+        if (!session.workspace) throw new Error("Workspace unavailable");
+        const result = await request("/api/workspaces/select", { workspace: session.workspace });
+        updateWorkspace(result.activeWorkspace);
+      }).catch(() => {
+        if (workspaceSync === sync && threadId === id) {
+          workspaceFailed = true;
+          if (rightView === "tools" && tool === "files") showError();
+        }
+      }).finally(() => {
+        if (workspaceSync !== sync) return;
+        workspaceSwitching = false;
+        updateFileVisibility();
+      });
+      workspaceSync = sync;
+      updateFileVisibility();
+    }
+
+    async function whenWorkspaceReady(retry = false) {
+      if (retry && workspaceFailed && threadId) focusWorkspace(threadId);
       let pending;
       do {
         pending = workspaceSync;
         await pending;
       } while (pending !== workspaceSync);
+      return !workspaceFailed;
+    }
+
+    function updateFileVisibility() {
+      const selected = rightView === "tools" && tool === "files";
+      fileBody.hidden = !selected || workspaceSwitching || workspaceFailed;
+      toolButtons.files.setAttribute("aria-busy", String(selected && workspaceSwitching));
+    }
+
+    async function refreshFiles() {
+      if (await whenWorkspaceReady(true) && rightView === "tools" && tool === "files" && !right.outer.inert) {
+        await explorer.refresh();
+      }
     }
 
     function onRoute(path) {
@@ -321,6 +359,7 @@
 
     async function openSession(id, parentId) {
       try {
+        await whenWorkspaceReady();
         const result = await api("open", { id, parentId });
         updateWorkspace(result.workspace);
         setThread(id, false);
@@ -330,6 +369,7 @@
 
     async function createSession(path) {
       try {
+        await whenWorkspaceReady();
         const result = await api("new", path ? { workspace: path } : {});
         updateWorkspace(result.workspace);
         setThread(null);
@@ -491,7 +531,10 @@
       if (sidePanel || sidePending) return;
       chatBody.replaceChildren();
       note(chatBody, loading);
-      sidePending = whenWorkspaceReady().then(() => api("side-chat", {})).then(result => {
+      sidePending = whenWorkspaceReady(true).then(ready => {
+        if (!ready) throw new Error("Workspace unavailable");
+        return api("side-chat", {});
+      }).then(result => {
         if (!result.panelId) throw new Error("Missing panel");
         sidePanel = result.panelId;
         sideFrame = element("iframe");
@@ -514,7 +557,7 @@
       toolButtons.files.setAttribute("aria-pressed", String(kind === "files"));
       toolButtons.chat.setAttribute("aria-pressed", String(kind === "chat"));
       updatePanels();
-      if (kind === "files") explorer.refresh();
+      if (kind === "files") void refreshFiles();
       if (kind === "chat") startSideChat();
     }
 
