@@ -5,7 +5,22 @@ HISTORY_BUTTONS = {
     "assets/async/360989.507d282ccf.js": b'"aria-label":W,children:[w,b]',
     "assets/async/258045.daaf7e163e.js": b'"aria-label":H,children:[y,w]',
 }
-WORKBENCH_ASSETS = ("assets/async/381003.69acfc58ce.js", *HISTORY_BUTTONS)
+MANAGER = "assets/async/885943.e8ad8941e7.js"
+MANAGER_ANCHOR = b"this.requestClient=g;let U=this.settings.restricted"
+MANAGER_REPLACEMENT = b"""this.requestClient=g;
+if (m === "local" && typeof window !== "undefined") {
+  window.__ceSideRequest = (method, params) => this.sendRequest(method, params);
+  window.__ceSourceSettings = id => {
+    const chat = this.getConversation(id);
+    const settings = chat?.latestCollaborationMode?.settings;
+    return {model: settings?.model || chat?.latestModel,
+            effort: settings?.reasoning_effort ?? chat?.latestReasoningEffort,
+            cwd: chat?.cwd, title: chat?.title,
+            lastTurnId: this.getCachedConversationMetadata(id)?.latestTurnId};
+  };
+}
+let U=this.settings.restricted"""
+WORKBENCH_ASSETS = ("assets/async/381003.69acfc58ce.js", MANAGER, *HISTORY_BUTTONS)
 ROUTER_ANCHOR = b"let eB=k;eC[11]!==S"
 ROUTER_REPLACEMENT = b"""let eB=k;
 (0,f.useEffect)(() => {
@@ -13,21 +28,9 @@ ROUTER_REPLACEMENT = b"""let eB=k;
   if (!root) return;
   root.setAttribute("data-ce-active-thread", eU && (!k || k === "local") ? eU : "");
   root.dataset.ceRoute = eT.pathname;
-  window.__ceNavigate = path => eP(path);
-  window.__ceSideRequest = (method, params) => n("Dgwo").V(eA, "local").sendRequest(method, params);
-  window.__ceSourceSettings = id => {
-    const manager = n("Dgwo").V(eA, "local");
-    const meta = manager.getCachedConversationMetadata(id);
-    if (!meta) return {};
-    const chat = manager.getConversation(id);
-    const settings = chat?.latestCollaborationMode?.settings;
-    return {model: settings?.model || meta.latestModel, effort: settings?.reasoning_effort ?? chat?.latestReasoningEffort,
-            cwd: meta.cwd, title: meta.title, lastTurnId: meta.latestTurnId};
-  };
+  window.__ceNavigate = path => eP(path, {replace:true});
   return () => {
     root.removeAttribute("data-ce-active-thread");
-    delete window.__ceSideRequest;
-    delete window.__ceSourceSettings;
     delete window.__ceNavigate;
   };
 }, [eU, k, eA, eP, eT.pathname]);
@@ -48,6 +51,10 @@ THREAD_MENU_REPLACEMENT = b"""let nO=async (...args) => {
 def patch_asset(name, original):
     if name not in WORKBENCH_ASSETS:
         return original
+    if name == MANAGER:
+        if original.count(MANAGER_ANCHOR) != 1:
+            raise ValueError(f"Missing local conversation manager in {name}")
+        return original.replace(MANAGER_ANCHOR, MANAGER_REPLACEMENT, 1)
     if name in HISTORY_BUTTONS:
         anchor = b'color:"ghost",size:"icon",className:"relative",' + HISTORY_BUTTONS[name]
         if original.count(anchor) != 1:

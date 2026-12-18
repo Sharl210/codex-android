@@ -100,6 +100,7 @@
         source.text = text;
         source.revision = result.revision;
         drafts.delete(source.workspace + "/" + path);
+        return true;
       } catch (err) {
         const conflict = err.message === "HTTP 409";
         window.alert(language === "zh" ? (conflict ? "原文件已更改，未覆盖。请先复制保留修改。" : "保存失败，修改已保留。") :
@@ -199,6 +200,15 @@
       }
       if (file.failed) {
         preview.append(status(copy.failed, () => openFile(selected)));
+        return;
+      }
+      if (file.image) {
+        const image = element("img","ce-fx-image");
+        image.alt = nameOf(selected);
+        image.decoding = "async";
+        image.onerror = () => image.replaceWith(status(copy.binary));
+        image.src = "/api/workbench/" + route("image",selected) + "&workspace=" + encodeURIComponent(file.workspace);
+        preview.append(image);
         return;
       }
       if (file.binary) {
@@ -336,7 +346,7 @@
       }
       const focusedType = visibleItems.get(focused)?.entry.type;
       if (focusedType && invalid(focused, focusedType)) focused = path || null;
-      if (selected && invalid(selected, "file")) {
+      if (selected && invalid(selected, "file") && !editorInput) {
         selected = null;
         file = null;
         previewRequest++;
@@ -408,7 +418,56 @@
       renderPreview();
     }
 
+    let exitPrompt = null;
+    function cancelExit() {
+      if (!exitPrompt) return false;
+      if (!file?.saving) exitPrompt.close();
+      return true;
+    }
+
+    function confirmExit(next) {
+      if (exitPrompt || file?.saving) return;
+      if (!editorInput || editorInput.value === normalize(file.text)) return next();
+      const source = file, path = selected;
+      const dialog = exitPrompt = element("dialog","ce-fx-confirm");
+      const tr = (zh,en,ar) => language === "zh" ? zh : language === "ar" ? ar : en;
+      const heading = element("h2",null,tr("要保存修改吗？","Save changes?","حفظ التغييرات؟"));
+      dialog.setAttribute("aria-label",heading.textContent);
+      const filename = element("bdi",null,nameOf(path));
+      const actions = element("div","ce-fx-actions");
+      const leave = () => {
+        dialog.close();
+        if (file === source && selected === path) next();
+      };
+      const discard = button("ce-fx-discard",tr("直接退出","Discard","تجاهل"), () => {
+        drafts.delete(source.workspace + "/" + path);
+        leave();
+      });
+      const commit = button("ce-fx-commit",tr("保存并退出","Save & exit","حفظ وخروج"), async () => {
+        if (file !== source || selected !== path) return dialog.close();
+        discard.disabled = commit.disabled = true;
+        if (await save()) leave();
+        else dialog.close();
+      });
+      actions.append(discard,commit);
+      dialog.append(heading,filename,actions);
+      dialog.addEventListener("cancel",event => { if (source.saving) event.preventDefault(); });
+      dialog.addEventListener("click",event => {
+        if (event.target !== dialog) return;
+        const r = dialog.getBoundingClientRect();
+        if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) cancelExit();
+      });
+      dialog.onclose = () => { dialog.remove(); exitPrompt = null; };
+      document.body.append(dialog);
+      dialog.showModal();
+      commit.focus({preventScroll:true});
+    }
+
     function jump(path) {
+      confirmExit(() => leavePreview(path));
+    }
+
+    function leavePreview(path) {
       selected = null;
       previewRequest++;
       breadcrumbPath = path;
@@ -481,7 +540,14 @@
 
     renderBreadcrumb();
     renderPreview();
-    return { setWorkspace, refresh, back() {
+    return { setWorkspace, refresh, cancelExit, closePanel(next) {
+      if (selected === null) return next();
+      confirmExit(() => {
+        leavePreview(parentOf(selected));
+        next();
+      });
+    }, back() {
+      if (cancelExit()) return true;
       if (!selected && !breadcrumbPath) return false;
       if (!selected) expanded.delete(breadcrumbPath);
       jump(parentOf(selected || breadcrumbPath));

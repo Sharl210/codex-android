@@ -6,7 +6,7 @@ log "[11/11] apksigner verify + payload integrity check"
 run_apksigner verify --min-sdk-version 21 --verbose "$OUT_APK"
 
 "$PYTHON_BIN" - "$OUT_APK" "$PROJECT" <<'PY'
-import hashlib, json, pathlib, sys, tarfile, zipfile
+import gzip, hashlib, json, pathlib, sys, tarfile, zipfile
 
 apk, project = sys.argv[1], pathlib.Path(sys.argv[2])
 runtime_prefix = "assets/runtime/"
@@ -22,6 +22,8 @@ def sha256(stream):
 
 workbench_sources = {
     "web/__ce_android_boot.js": "assets/web/__ce_android_boot.js",
+    "web/__ce_file_explorer.js": "assets/web/__ce_file_explorer.js",
+    "web/__ce_file_explorer.css": "assets/web/__ce_file_explorer.css",
     "web/__ce_workbench.js": "assets/web/__ce_workbench.js",
     "web/__ce_workbench.css": "assets/web/__ce_workbench.css",
     "web/__ce_plugins_catalog.json": "assets/web/__ce_plugins_catalog.json",
@@ -131,6 +133,18 @@ with zipfile.ZipFile(apk, "r") as z:
     pak_index = json.loads(z.read("assets/runtime/host/webview-index.json"))
     if "index.html" not in pak_index:
         sys.exit("[verify] FAIL WebView index is missing index.html")
+    with z.open(pak_info) as pak:
+        for asset, markers in {
+            "assets/async/381003.69acfc58ce.js": [b"window.__ceNavigate", b"data-ce-active-thread"],
+            "assets/async/885943.e8ad8941e7.js": [b"window.__ceSideRequest", b"window.__ceSourceSettings"],
+        }.items():
+            offset, size, compressed, *_ = pak_index[asset]
+            pak.seek(offset)
+            payload = pak.read(size)
+            if compressed:
+                payload = gzip.decompress(payload)
+            if any(marker not in payload for marker in markers):
+                sys.exit("[verify] FAIL missing workbench integration in " + asset)
     expected_offset = 0
     for offset, length, *_ in sorted(pak_index.values(), key=lambda entry: entry[0]):
         if offset != expected_offset or length < 0:

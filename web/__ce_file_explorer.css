@@ -280,3 +280,26 @@
     transition: none !important;
   }
 }
+
+.ce-wb .ce-fx-image {
+  flex:1 1 0; min-height:0; width:100%; object-fit:contain;
+  background:var(--ce-bg-primary);
+}
+dialog.ce-fx-confirm {
+  margin:auto; padding:22px; width:min(350px,calc(100vw - 32px));
+  box-sizing:border-box; border:1px solid var(--ce-bg-active); border-radius:20px;
+  background:var(--ce-bg-primary,#fff); color:var(--ce-fg-primary,#151515);
+  font:15px/1.45 var(--vscode-font-family,sans-serif);
+  box-shadow:0 16px 52px #0002;
+}
+dialog.ce-fx-confirm::backdrop { background:rgb(0 0 0 / 38%); }
+.ce-fx-confirm h2 { margin:0 0 6px; font-size:18px; font-weight:600; }
+.ce-fx-confirm bdi { color:var(--ce-fg-secondary); overflow-wrap:anywhere; }
+.ce-fx-actions { display:flex; gap:10px; margin-top:20px; }
+.ce-fx-actions button {
+  flex:1; padding:12px 5px; font:inherit; font-weight:550; border:0;
+  color:white; border-radius:24px; min-height:46px;
+}
+.ce-fx-actions .ce-fx-discard { background:#c92b32; }
+.ce-fx-actions .ce-fx-commit { background:#000; box-shadow:inset 0 0 0 1px #ffffff42; }
+.ce-fx-actions button:disabled { opacity:.55; }

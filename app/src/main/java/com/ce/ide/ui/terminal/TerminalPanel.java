@@ -60,6 +60,13 @@ public final class TerminalPanel {
         if (web == null) return;
         if (web.getParent() == null) parent.addView(web, bounds);
         else web.setLayoutParams(bounds);
+        web.setVisibility(android.view.View.VISIBLE);
+    }
+
+    public void hide() {
+        if (web == null || closed) return;
+        web.clearFocus();
+        web.setVisibility(android.view.View.INVISIBLE);
     }
 
     private void finish() {
@@ -189,6 +196,7 @@ public final class TerminalPanel {
     @SuppressWarnings("deprecation")
     private void buildWebView() {
         web = new WebView(host);
+        web.setAlpha(0f);
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setAllowFileAccess(false);
@@ -201,6 +209,7 @@ public final class TerminalPanel {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         web.setFilterTouchesWhenObscured(true);
         theme.applyToWebView(web);
+        web.setBackgroundColor(theme.getBackgroundColor());
         web.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -272,6 +281,13 @@ public final class TerminalPanel {
                     if (cols < 2 || cols > 500 || rows < 1 || rows > 500) return;
                     geometry = new Size(cols, rows);
                     if (current != null) current.requestedSize = geometry;
+                    if (!geometryReady) {
+                        web.postVisualStateCallback(1L, new WebView.VisualStateCallback() {
+                            @Override public void onComplete(long id) {
+                                if (!closed && web != null) web.setAlpha(1f);
+                            }
+                        });
+                    }
                     geometryReady = true;
                     startWhenReady();
                     break;

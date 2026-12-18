@@ -437,7 +437,7 @@ async function servePakAsset(req, res, relPath) {
 
   const headers = {
     "Content-Type": mime || "application/octet-stream",
-    "Cache-Control": clean === "index.html" ? "no-cache" : "public, max-age=31536000, immutable",
+    "Cache-Control": clean === "index.html" || clean.endsWith(".js") ? "no-cache" : "public, max-age=31536000, immutable",
     "X-Content-Type-Options": "nosniff",
   };
 
@@ -1609,6 +1609,10 @@ const server = http.createServer(async (req, res) => {
         }
         const relative = parsed.searchParams.get("path") || "";
         if (route === "files") return sendJson(res, 200, await workbenchTools.listFiles(relative));
+        if (route === "image") {
+          await workbenchTools.streamImage(relative, parsed.searchParams.get("workspace"), res);
+          return;
+        }
         if (route === "file") return sendJson(res, 200, await workbenchTools.readFile(relative));
       }
       if (req.method === "POST" && ["pin", "open", "new", "save"].includes(route)) {

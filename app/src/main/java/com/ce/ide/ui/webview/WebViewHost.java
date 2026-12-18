@@ -35,6 +35,13 @@ public final class WebViewHost {
         this.oauth = oauth;
         this.bridge = bridge;
         this.webView = WebViewFactory.create(context, bridge, theme);
+        // The extension filenames do not change when only Android's embedded patches change.
+        android.content.SharedPreferences versions = context.getSharedPreferences("web_assets", Context.MODE_PRIVATE);
+        long installed = new java.io.File(context.getApplicationInfo().sourceDir).lastModified();
+        if (versions.getLong("apk", -1) != installed) {
+            webView.clearCache(true);
+            versions.edit().putLong("apk", installed).apply();
+        }
         this.webView.setWebChromeClient(new AgyWebChromeClient(
                 new PopupWindowHandler(context, oauth), fileChooserCallback, bridge));
         this.webView.setWebViewClient(new AgyWebViewClient(

@@ -80,7 +80,7 @@ public class MainActivity extends Activity
     public void positionTerminal(String path, int x, int y, int width, int height) {
         android.webkit.WebView view = webViewHost == null ? null : webViewHost.getWebView();
         if (path.isEmpty() || view == null) {
-            clearTerminal();
+            if (terminalPanel != null) terminalPanel.hide();
             return;
         }
         if (terminalPanel != null && !terminalPanel.matches(path)) clearTerminal();
@@ -396,6 +396,17 @@ public class MainActivity extends Activity
     @Override
     public void onBackPressed() {
         backNavigator.handle(this, webViewHost == null ? null : webViewHost.getWebView());
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        if (event.getKeyCode() != android.view.KeyEvent.KEYCODE_BACK) {
+            return super.dispatchKeyEvent(event);
+        }
+        if (event.getAction() == android.view.KeyEvent.ACTION_UP && !event.isCanceled()) {
+            onBackPressed();
+        }
+        return true;
     }
 
     @Override

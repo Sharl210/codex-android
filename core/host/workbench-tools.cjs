@@ -149,6 +149,33 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace } = {}) {
     return crypto.createHash("sha256").update(data).digest("hex");
   }
 
+  function imageType(data) {
+    if (data.length < 12) return null;
+    if (data.subarray(0,8).equals(Buffer.from("89504e470d0a1a0a","hex"))) return "image/png";
+    if (data[0] === 255 && data[1] === 216 && data[2] === 255) return "image/jpeg";
+    if (/^GIF8[79]a$/.test(data.toString("latin1",0,6))) return "image/gif";
+    if (data.toString("latin1",0,4) === "RIFF" && data.toString("latin1",8,12) === "WEBP") return "image/webp";
+    if (data.toString("latin1",0,2) === "BM" && data.readUInt32LE(6) === 0) return "image/bmp";
+    return null;
+  }
+
+  async function streamImage(relativePath, expected, res) {
+    return withEntry(relativePath, "file", async (_, handle) => {
+      const header = Buffer.alloc(12);
+      const {bytesRead} = await handle.read(header,0,header.length,0);
+      const mime = imageType(header.subarray(0,bytesRead));
+      if (!mime) throw error(415, "Unsupported image.");
+      const {size} = await handle.stat();
+      if (getWorkspace() !== expected) throw error(409, "Workspace changed.");
+      res.writeHead(200, {
+        "Content-Type":mime, "Content-Length":size, "Cache-Control":"no-store",
+        "X-Content-Type-Options":"nosniff", "Cross-Origin-Resource-Policy":"same-origin"
+      });
+      const { pipeline } = require("node:stream/promises");
+      await pipeline(handle.createReadStream({start:0, end:size-1, autoClose:false}), res);
+    });
+  }
+
   async function readFile(relativePath) {
     return withEntry(relativePath, "file", async (_absolute, handle, displayPath) => {
       const stat = await handle.stat();
@@ -161,6 +188,8 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace } = {}) {
       }
       const truncated = length > MAX_PREVIEW_BYTES;
       const preview = sample.subarray(0, Math.min(length, MAX_PREVIEW_BYTES));
+      const image = imageType(preview);
+      if (image) return {path:displayPath, image, binary:true, size:stat.size, workspace:getWorkspace()};
       let text = "";
       let binary = false;
       try {
@@ -203,7 +232,7 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace } = {}) {
       }, true);
     } finally { saving.delete(relative); }
   }
-  return { listFiles, readFile, saveFile };
+  return { listFiles, readFile, saveFile, streamImage };
 }
 
 module.exports = { createWorkbenchTools };

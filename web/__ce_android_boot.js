@@ -1722,14 +1722,21 @@
   }
 
   window.__ceSystemBack = function () {
+    if (workbench?.cancelExit()) return;
     if (wsPopoverEl?.classList.contains("open")) return closeWorkspacePopover();
     if (backdropEl?.classList.contains("open")) return closeDialog();
     if (subSheetEl?.classList.contains("open")) return closeSubPanelSheet();
-    const popup = [...document.querySelectorAll('[role="menu"], [role="listbox"], [role="dialog"], [data-radix-popper-content-wrapper]')]
-      .reverse().find(el => el.getClientRects().length && !el.closest('[inert],[aria-hidden="true"]'));
+    const popup = [...document.querySelectorAll('[role="menu"], [role="listbox"], [role="dialog"][aria-modal="true"], [role="dialog"][data-state="open"], [role="alertdialog"]')]
+      .reverse().find(el => el.getClientRects().length && !el.closest('[inert],[aria-hidden="true"],[data-state="closed"]'));
     if (popup) {
       const target = popup.contains(document.activeElement) ? document.activeElement : popup;
-      target.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", code:"Escape", bubbles:true, cancelable:true}));
+      const escape = new KeyboardEvent("keydown", {key:"Escape", code:"Escape", bubbles:true, cancelable:true});
+      target.dispatchEvent(escape);
+      if (!escape.defaultPrevented && popup.isConnected) {
+        const trigger = popup.id && document.querySelector('[aria-expanded="true"][aria-controls="' + CSS.escape(popup.id) + '"]');
+        if (trigger) trigger.click();
+        else popup.querySelector('button[aria-label="Close"],button[aria-label="关闭"],button[aria-label="إغلاق"]')?.click();
+      }
       return;
     }
     return workbench?.systemBack();

@@ -294,7 +294,11 @@
       (edge === "left" ? left : right).header.lastChild.focus({ preventScroll: true });
     }
 
-    function closeDrawer(edge, fromBack) {
+    function closeDrawer(edge, fromBack, confirmed = false) {
+      if (!confirmed && edge !== "left" && rightView === "tools" && tool === "files") {
+        explorer.closePanel(() => closeDrawer(edge, fromBack, true));
+        return true;
+      }
       const returnFocus = edge === "left" ? chatToggle : rightView === "agents" ? agentsToggle : toolsToggle;
       if (!wide.matches || !edge) {
         drawer = null;
@@ -387,6 +391,13 @@
       if (await whenWorkspaceReady(true) && rightView === "tools" && tool === "files" && !right.outer.inert) {
         await explorer.refresh();
       }
+    }
+
+    function navigate(path) {
+      if (window.__ceNavigate) return window.__ceNavigate(path);
+      window.dispatchEvent(new MessageEvent("message", {
+        origin:location.origin, data:{type:"navigate-to-route",path}
+      }));
     }
 
     function onRoute(path) {
@@ -566,9 +577,9 @@
     }
 
     const sideChats = new Map();
-    // Use the extension request client for transfer acknowledgements and reassembly.
+    // The request client belongs to the local connection, independent of the active route.
     async function rpc(method, params) {
-      if (!window.__ceSideRequest) throw Error(error);
+      if (!window.__ceSideRequest) throw Error(locale === "zh" ? "本地会话尚未连接，请稍后重试。" : "Local chat is not connected yet.");
       return window.__ceSideRequest(method, params);
     }
 
@@ -664,22 +675,30 @@
         const snapshot = rpc("thread/turns/list",{threadId:parentId,limit:1,sortDirection:"desc",itemsView:"summary"})
           .then(r => r.data[0], () => null);
         fork = await creating;
-        if (!fork.thread?.id || fork.thread.id === parentId || !fork.thread.ephemeral) throw Error(error);
+        if (!fork.thread?.id || fork.thread.id === parentId || !fork.thread.ephemeral) {
+          throw Error(tr("无法创建独立的临时会话。","Could not start a temporary chat.","تعذر بدء محادثة مؤقتة."));
+        }
         chat.id = fork.thread.id;
         if (!current()) return release();
-        const latest = await snapshot;
-
-        if (!current()) return;
-        boundary = settings.lastTurnId || latest?.id;
-        if (!boundary) throw Error(error);
-        if (latest?.status === "inProgress" && latest.id === boundary) {
-          // An in-progress turn is not a legal lastTurnId. Capture its visible prefix for saving.
-          const cut = await rpc("thread/turns/list",{threadId:parentId,limit:2,sortDirection:"desc",itemsView:"full"});
-          if (cut.data[0]?.id !== boundary) throw Error(error);
+        // Reading the visible transcript is separate from inheriting model context.
+        boundary = settings.lastTurnId;
+        chat.snapshot = snapshot.then(async latest => {
           if (!current()) return;
-          chat.prefix = visibleItems(cut.data[0]);
-          boundary = cut.data[1]?.id || null;
-        }
+          boundary = latest?.id || boundary;
+          if (!boundary) throw Error(tr("未能读取原会话记录。","Original messages unavailable.","السجل غير متاح."));
+          if (latest?.status === "inProgress") {
+            const cut = await rpc("thread/turns/list",{threadId:parentId,limit:2,sortDirection:"desc",itemsView:"full"});
+            if (cut.data[0]?.id !== boundary) throw Error(error);
+            chat.prefix = visibleItems(cut.data[0]);
+            boundary = cut.data[1]?.id || null;
+          }
+          chat.canSave = true;
+          update();
+        }).catch(e => {
+          chat.historyError = e.message;
+          save.title = e.message;
+          status.textContent = e.message;
+        });
         const selected = settings.model || fork.model;
         const selectedEffort = settings.effort || fork.reasoningEffort;
         model.setAttribute("aria-label",tr("模型","Model","النموذج"));
@@ -775,7 +794,7 @@
         send.hidden = busy;
         stop.hidden = !busy;
         stop.disabled = !chat.turn;
-        save.disabled = busy || saving || !messages.length || (!boundary && !chat.prefix);
+        save.disabled = busy || saving || !messages.length || !chat.canSave;
         discard.disabled = saving;
         attach.disabled = saving || reading;
         model.disabled = effort.disabled = saving;
@@ -803,6 +822,8 @@
         const history = element("div","ce-side-source",loading);
         source.append(history);
         try {
+          await chat.snapshot;
+          if (chat.historyError) throw Error(chat.historyError);
           let cursor, found = !boundary;
           const groups = [];
           while (boundary && current()) {
@@ -875,7 +896,7 @@
           await loadSessions();
           if (threadId === parentId && !right.outer.inert && rightView === "tools" && !tool) {
             closeDrawer("right");
-            window.__ceNavigate?.("/local/" + savedId);
+            navigate("/local/" + savedId);
           }
         } catch (e) {
           saving = false;
@@ -972,7 +993,7 @@
         setTool("chat");
         return;
       }
-      if (event.key !== "Escape" || event.defaultPrevented || wide.matches || !drawer) return;
+      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector(".ce-fx-confirm[open]") || wide.matches || !drawer) return;
       closeDrawer();
       event.preventDefault();
     });
@@ -985,6 +1006,7 @@
       },
       setWorkspace: updateWorkspace,
       onRoute,
+      cancelExit:explorer.cancelExit,
       systemBack() {
         if (drawer || rightView) {
           if (rightView === "tools" && tool) {
@@ -992,19 +1014,20 @@
           } else closeDrawer(rightView ? "right" : "left");
           return;
         }
-        const route = root.dataset.ceRoute;
-        if (threadId || (route && route !== "/")) {
+        const route = root.dataset.ceRoute || location.hash.slice(1).split("?")[0] || location.pathname;
+        const home = ["/","/index.html","/extension/panel/new"].includes(route);
+        if (threadId || !home) {
           const source = parents.at(-1);
           if (source && source.id === threadId) {
             parents.pop();
-            window.__ceNavigate?.("/local/" + source.parentId);
+            navigate("/local/" + source.parentId);
           } else {
             parents.length = 0;
-            window.__ceNavigate?.("/");
+            navigate("/");
           }
           return;
         }
-        if (route === "/") return "home";
+        return "home";
       },
       onBack() {
         if (!backEntry) return false;
