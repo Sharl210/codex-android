@@ -37,12 +37,12 @@ jobs:
           staging="$RUNNER_TEMP/codex-runtime"
           mkdir -p "$staging/downloads"
           cat core/codex-core.tar.gz.part-* > core/codex-core.tar.gz
-          gh release download rust-v0.178.0 --repo openai/codex \
+          gh release download rust-v0.179.0 --repo openai/codex \
             --pattern codex-aarch64-unknown-linux-musl.tar.gz \
             --pattern codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz \
             --dir "$staging/downloads"
           curl --fail --location --retry 3 \
-            'https://openai.gallerycdn.vsassets.io/extensions/openai/chatgpt/26.51212.42035/1797407955424/Microsoft.VisualStudio.Services.VSIXPackage' \
+            'https://openai.gallerycdn.vsassets.io/extensions/openai/chatgpt/26.51215.22330/1797529645209/Microsoft.VisualStudio.Services.VSIXPackage' \
             --output "$staging/downloads/extension-edge.vsix"
           python3 build/tools/stage_runtime_upgrade.py --downloads "$staging/downloads" \
             --baseline core/codex-core.tar.gz --output "$staging/staged"

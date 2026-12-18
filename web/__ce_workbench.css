@@ -170,3 +170,32 @@ html[dir="rtl"] .ce-wb-right { --ce-wb-slide: -1; }
 @media (prefers-reduced-motion: reduce) {
   body.ce-wb-mounted, .ce-wb-panel, .ce-wb-scrim, .ce-wb-actions button { transition: none; }
 }
+
+.ce-wb-titlebar:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 44px;
+  padding-inline: 6px;
+  background: var(--ce-bg-primary);
+  color: var(--ce-fg-primary);
+  border-bottom: 1px solid var(--ce-border);
+  box-sizing: border-box;
+}
+body.ce-wb-own-bar > #root { top: 44px; height: calc(100% - 44px); }
+@media (min-width: 840px) {
+  body.ce-wb-mounted.ce-wb-own-bar {
+    grid-template-areas: "left bar right" "left main right";
+    grid-template-rows: 44px minmax(0, 1fr);
+  }
+  .ce-wb-titlebar { grid-area: bar; min-width: 0; }
+  body.ce-wb-mounted.ce-wb-own-bar > #root { height: 100%; }
+}
+.ce-wb-right.ce-wb-visible:has(.ce-wb-file-body:not([hidden]) .ce-fx-has-preview) {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  z-index: 8860;
+}

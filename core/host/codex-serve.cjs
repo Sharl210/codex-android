@@ -811,6 +811,14 @@ function createSideChat() {
     try {
       await shim.vscodeApi.commands.executeCommand("chatgpt.newCodexPanel");
       if (!capture.id) throw Object.assign(new Error("Side chat is unavailable"), { statusCode: 503 });
+      // The extension command starts asynchronous WebView initialization.
+      const deadline = Date.now() + 15000;
+      while (!shim.getPanels().get(capture.id)?.webview.html?.trim()) {
+        if (!shim.getPanels().has(capture.id) || Date.now() >= deadline) {
+          throw Object.assign(new Error("Side chat initialization failed"), { statusCode: 503 });
+        }
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
       return capture.id;
     } catch (err) {
       shim.getPanels().get(capture.id)?.dispose();

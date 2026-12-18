@@ -1806,6 +1806,16 @@
             return Boolean(BRIDGE_TOKEN && bridge && typeof bridge.openNativeTerminal === "function" &&
               bridge.openNativeTerminal(BRIDGE_TOKEN, workspace));
           } catch (_) { return false; }
+        },
+        chooseViewer: function (workspace, path) {
+          try { return getBridge().chooseViewer(BRIDGE_TOKEN, workspace.replace(/[/]+$/, "") + "/" + path); }
+          catch (_) { return false; }
+        },
+        openEditor: function (workspace, relativePath, content) {
+          var filePath = String(workspace || "").replace(/[\\/]+$/, "") + "/" + String(relativePath || "");
+          if (filePath.indexOf("/") !== 0 || /(^|\/)\.\.(\/|$)/.test(filePath)) return false;
+          openFileEditorDialog(filePath, content, basename(filePath));
+          return true;
         }
       });
     }

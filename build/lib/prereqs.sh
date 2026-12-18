@@ -53,12 +53,12 @@ check_tools() {
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as f:
     package = json.load(f)
-if (package["publisher"], package["name"], package["version"]) != ("openai", "chatgpt", "26.51212.42035"):
+if (package["publisher"], package["name"], package["version"]) != ("openai", "chatgpt", "26.51215.22330"):
     sys.exit("unexpected Marketplace package identity")
 PY
-        CORE_VERSION=26.51212.42035
-        VERSION_CODE=265121203
-        VERSION_NAME=26.51212.3
+        CORE_VERSION=26.51215.22330
+        VERSION_CODE=265121501
+        VERSION_NAME=26.51215.1
         export CORE_VERSION VERSION_CODE VERSION_NAME
     fi
 }

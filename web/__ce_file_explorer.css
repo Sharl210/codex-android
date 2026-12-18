@@ -60,6 +60,16 @@
   block-size: 32px;
   margin-inline-end: 6px;
 }
+.ce-wb .ce-fx-edit {
+  flex: none;
+  min-block-size: 30px;
+  margin-inline: 5px;
+  padding: 4px 9px;
+  border: 1px solid var(--vscode-sideBar-border, var(--ce-bg-active));
+  color: var(--ce-fg-primary);
+  font-size: 12px;
+}
+.ce-wb .ce-fx-edit:hover { background: var(--ce-bg-hover); }
 
 .ce-wb .ce-fx-crumb bdi,
 .ce-wb .ce-fx-current,
@@ -102,8 +112,7 @@
 }
 
 .ce-wb .ce-fx-has-preview > .ce-fx-tree {
-  flex: 0 1 36%;
-  min-block-size: min(96px, 27%);
+  display: none;
 }
 
 .ce-wb .ce-fx-row {
@@ -172,6 +181,10 @@
   border-block-start: 1px solid var(--vscode-sideBar-border, var(--ce-bg-active));
   background: var(--ce-bg-primary);
   animation: ce-fx-preview-in 160ms ease-out both;
+}
+.ce-wb .ce-fx-has-preview > .ce-fx-preview {
+  flex: 1 1 100%;
+  border-block-start: 0;
 }
 
 .ce-wb .ce-fx-editor {

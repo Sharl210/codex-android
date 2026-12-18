@@ -19,6 +19,33 @@ import java.io.FileNotFoundException;
  */
 public final class UpdateApkProvider extends ContentProvider {
 
+    private static final java.util.Map<Uri, ParcelFileDescriptor> previews = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public static Uri preview(Context context, File file) throws java.io.IOException {
+        Uri uri = buildUpdateUri(context).buildUpon().path("/preview")
+                .appendPath(java.util.UUID.randomUUID().toString()).appendPath(file.getName()).build();
+        ParcelFileDescriptor fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+        android.system.StructStat stat;
+        try {
+            stat = android.system.Os.fstat(fd.getFileDescriptor());
+            if (!android.system.OsConstants.S_ISREG(stat.st_mode) || stat.st_nlink > 1 ||
+                    !android.system.Os.readlink("/proc/self/fd/" + fd.getFd()).equals(file.getPath())) {
+                fd.close();
+                throw new java.io.IOException();
+            }
+        } catch (android.system.ErrnoException error) {
+            fd.close();
+            throw new java.io.IOException(error);
+        }
+        previews.put(uri, fd);
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            previews.remove(uri);
+            context.getApplicationContext().revokeUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            try { fd.close(); } catch (java.io.IOException ignored) {}
+        }, 300000);
+        return uri;
+    }
+
     private static final String MIME_APK = "application/vnd.android.package-archive";
 
     public static Uri buildUpdateUri(Context context) {
@@ -32,6 +59,10 @@ public final class UpdateApkProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
+        if (previews.containsKey(uri)) {
+            String type = java.net.URLConnection.guessContentTypeFromName(uri.getLastPathSegment());
+            return type == null ? "*/*" : type;
+        }
         return MIME_APK;
     }
 
@@ -43,6 +74,8 @@ public final class UpdateApkProvider extends ContentProvider {
             return null;
         }
         File apk = AppUpdateManager.getStagedApkFile(ctx);
+        ParcelFileDescriptor preview = previews.get(uri);
+        if (preview == null && !buildUpdateUri(ctx).equals(uri)) return null;
         String[] cols = projection != null && projection.length > 0
                 ? projection
                 : new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE};
@@ -51,9 +84,9 @@ public final class UpdateApkProvider extends ContentProvider {
         for (int i = 0; i < cols.length; i++) {
             String col = cols[i];
             if (OpenableColumns.DISPLAY_NAME.equals(col)) {
-                row[i] = apk.getName();
+                row[i] = preview == null ? apk.getName() : uri.getLastPathSegment();
             } else if (OpenableColumns.SIZE.equals(col)) {
-                row[i] = apk.isFile() ? apk.length() : 0L;
+                row[i] = preview != null ? preview.getStatSize() : apk.isFile() ? apk.length() : 0L;
             } else {
                 row[i] = null;
             }
@@ -72,6 +105,9 @@ public final class UpdateApkProvider extends ContentProvider {
             throw new FileNotFoundException("No context");
         }
         File apk = AppUpdateManager.getStagedApkFile(ctx);
+        ParcelFileDescriptor preview = previews.get(uri);
+        if (preview != null) return ParcelFileDescriptor.open(new File("/proc/self/fd/" + preview.getFd()), ParcelFileDescriptor.MODE_READ_ONLY);
+        if (!buildUpdateUri(ctx).equals(uri)) throw new FileNotFoundException();
         if (!apk.isFile() || apk.length() <= 0L) {
             throw new FileNotFoundException("Staged update APK not found");
         }

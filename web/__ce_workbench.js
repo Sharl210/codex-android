@@ -105,9 +105,14 @@
     let sidePanel = null;
     let sidePending = null;
     let sideFrame;
+    let sideLoadTimer;
     let toastTimer;
     const openProjects = new Set([workspace]);
 
+    const bar = element("header", "ce-wb-titlebar");
+    const title = element("strong", "ce-wb-ellip", labelFor(workspace));
+    bar.hidden = true;
+    root.before(bar);
     const leading = element("span", "ce-wb-actions");
     const trailing = element("span", "ce-wb-actions");
     const chatToggle = button(chats, () => activate("left"), "chats", "icon");
@@ -122,7 +127,10 @@
     const sessionBody = element("div", "ce-wb-scroll");
     const agentBody = element("div", "ce-wb-scroll");
     const fileBody = element("div", "ce-wb-file-body");
-    const explorer = window.__ceCreateFileExplorer({ container: fileBody, request: api, workspace, locale });
+    const explorer = window.__ceCreateFileExplorer({
+      container: fileBody, request: api, workspace, locale,
+      openEditor: options.openEditor, chooseViewer: (ws, path) => options.chooseViewer(ws, path) || showError()
+    });
     const chatBody = element("div", "ce-wb-chat");
     const toolBody = element("div", "ce-wb-tools");
     const toast = element("div", "ce-wb ce-wb-toast");
@@ -169,20 +177,16 @@
       const selectors = ["[data-app-shell-main-titlebar]", "[data-app-shell-header-toolbar]", "[data-app-shell-titlebar]"];
       const header = selectors.flatMap(selector => [...root.querySelectorAll(selector)])
         .find(node => node.getClientRects().length && !node.closest('[inert],[aria-hidden="true"]'));
+      bar.hidden = Boolean(header);
+      document.body.classList.toggle("ce-wb-own-bar", !header);
       if (header) {
         const start = header.querySelector('[data-app-shell-header-slot="start"]') || header;
         const end = header.querySelector('[data-app-shell-header-slot="end"]') || header;
         if (leading.parentElement !== start) start.prepend(leading);
         if (trailing.parentElement !== end) end.append(trailing);
       } else {
-        // The extension can mount a chat composer before rendering its titlebar.
-        const workspaceSlot = root.querySelector(".ce-composer-ws-slot");
-        if (workspaceSlot && trailing.parentElement !== workspaceSlot.parentElement) {
-          workspaceSlot.before(leading);
-          workspaceSlot.after(trailing);
-        } else if (!workspaceSlot) {
-          leading.remove();
-          trailing.remove();
+        if (leading.parentElement !== bar || trailing.parentElement !== bar) {
+          bar.replaceChildren(leading, title, trailing);
         }
       }
     }
@@ -284,6 +288,7 @@
     function updateWorkspace(path) {
       if (!path || path === workspace) return;
       workspace = path;
+      title.textContent = labelFor(path);
       openProjects.add(path);
       if (!left.outer.inert) loadSessions();
       explorer.setWorkspace(path);
@@ -523,6 +528,7 @@
       const id = sidePanel;
       sidePanel = null;
       sideFrame = null;
+      clearTimeout(sideLoadTimer);
       chatBody.replaceChildren();
       if (id) await request("/api/subpanel/close", { panelId: id });
     }
@@ -539,6 +545,23 @@
         sidePanel = result.panelId;
         sideFrame = element("iframe");
         sideFrame.title = sideChat;
+        const frame = sideFrame;
+        frame.addEventListener("load", () => {
+          if (sideFrame !== frame) return;
+          const doc = frame.contentDocument;
+          if (!doc) return;
+          const observer = new MutationObserver(check);
+          function check() {
+            if (frame !== sideFrame) return observer.disconnect();
+            if (doc.querySelector('[data-composer-leading-controls], textarea[data-conversation-id], .ProseMirror[contenteditable]')) {
+              clearTimeout(sideLoadTimer);
+              chatBody.querySelectorAll(".ce-wb-recovery").forEach(node => node.remove());
+              observer.disconnect();
+            }
+          }
+          observer.observe(doc, { childList: true, subtree: true });
+          check();
+        });
         sideFrame.src = "/?" + new URLSearchParams({
           panel: sidePanel, subpanel: "1", ceSideChat: "1", theme: options.theme(), lang: options.locale
         });
@@ -546,6 +569,16 @@
           try { await disposeSideChat(); } catch (_) { showError(); }
           setTool(null);
         }, "close"), sideFrame);
+        sideLoadTimer = setTimeout(() => {
+          if (sideFrame?.isConnected) {
+            const retry = button(refresh, async () => {
+              try { await disposeSideChat(); } catch (_) { showError(); }
+              startSideChat();
+            }, "refresh");
+            retry.classList.add("ce-wb-recovery");
+            chatBody.prepend(retry);
+          }
+        }, 20000);
       }).catch(() => {
         chatBody.replaceChildren(button(refresh, startSideChat, "refresh"));
         note(chatBody, error);
@@ -610,6 +643,7 @@
         if (id !== sidePanel) return;
         sidePanel = null;
         sideFrame = null;
+        clearTimeout(sideLoadTimer);
         chatBody.replaceChildren();
         setTool(null);
       }

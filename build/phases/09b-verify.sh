@@ -27,7 +27,7 @@ workbench_sources = {
     "web/__ce_plugins_catalog.json": "assets/web/__ce_plugins_catalog.json",
     **{
         f"core/host/{name}": runtime_prefix + "host/" + name
-        for name in ("codex-serve.cjs", "workbench-agents.cjs", "workbench-sessions.cjs", "workbench-tools.cjs")
+        for name in ("codex-serve.cjs", "workbench-agents.cjs", "workbench-sessions.cjs", "workbench-tools.cjs", "terminal.cjs")
     },
 }
 required = [

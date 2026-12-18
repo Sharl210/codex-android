@@ -20,6 +20,27 @@ public final class UiBridge {
         this.activity = activity;
     }
 
+    public boolean chooseViewer(String path) {
+        MainActivity host = activity;
+        if (host == null) return false;
+        try {
+            java.io.File file = new java.io.File(path).getCanonicalFile();
+            String root = new java.io.File(host.getFilesDir(), "workspace").getCanonicalPath();
+            if (!(file.getPath().startsWith(root + "/") || file.getPath().startsWith("/storage/"))
+                    || !file.isFile() || !file.canRead()) return false;
+            android.net.Uri uri = com.ce.ide.update.UpdateApkProvider.preview(host, file);
+            host.runOnUiThread(() -> {
+                if (host != activity || !host.hasWindowFocus()) return;
+                Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, host.getContentResolver().getType(uri))
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                host.startActivity(Intent.createChooser(view, null));
+            });
+            return true;
+        } catch (java.io.IOException | RuntimeException error) {
+            return false;
+        }
+    }
+
     public boolean openNativeTerminal(String workspacePath) {
         final MainActivity host = activity;
         if (host == null) return false;

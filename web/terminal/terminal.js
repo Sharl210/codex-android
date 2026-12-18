@@ -39,6 +39,10 @@
     theme: themes.dark,
   });
   const fit = new FitAddon.FitAddon();
+  let tabId;
+  for (const name of ["new", "end", "share"]) {
+    document.getElementById(name).onclick = () => send(name);
+  }
   let port;
   let active = false;
   let ctrl = false;
@@ -57,7 +61,7 @@
   term.textarea?.setAttribute("autocapitalize", "off");
 
   function send(type, data = {}) {
-    port?.postMessage(JSON.stringify({ type, ...data }));
+    port?.postMessage(JSON.stringify({ type, id: tabId, ...data }));
   }
 
   function setActive(value) {
@@ -161,10 +165,36 @@
       case "config":
         configure(packet.data);
         break;
+      case "reset":
+        tabId = packet.data;
+        setActive(false);
+        term.reset();
+        break;
+      case "tabs": {
+        const container = document.getElementById("tabs");
+        const zh = document.documentElement.lang.startsWith("zh");
+        container.replaceChildren();
+        for (const [id, shared, busy] of packet.data.sort((a,b) => a[0]-b[0])) {
+          const btn = document.createElement("button");
+          btn.textContent = "#" + id + (busy ? (zh ? " · AI 操作中" : " · AI active") : shared ? " · AI" : "");
+          btn.classList.toggle("busy", busy);
+          btn.setAttribute("aria-pressed", String(tabId === id));
+          btn.onclick = () => send("select", {id});
+          container.append(btn);
+          if (id === tabId) {
+            document.getElementById("share").setAttribute("aria-pressed", String(shared));
+            document.getElementById("share").textContent = shared ? (zh ? "停止共享" : "Unshare") : (zh ? "共享给 AI" : "Share AI");
+          }
+        }
+        document.getElementById("end").textContent = zh ? "结束" : "End";
+        container.querySelector(".busy, [aria-pressed=true]")?.scrollIntoView({block:"nearest",inline:"nearest"});
+        break;
+      }
       case "output": {
+        const id = tabId;
         const raw = atob(packet.data);
         const bytes = Uint8Array.from(raw, char => char.charCodeAt(0));
-        term.write(bytes, () => send("rendered"));
+        term.write(bytes, () => send("rendered", {id}));
         break;
       }
       case "status":

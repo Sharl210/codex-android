@@ -5,17 +5,17 @@
     en: {
       files: "Files", breadcrumb: "File path", loading: "Loading…", empty: "Empty folder",
       failed: "Could not load", retry: "Retry", binary: "Text preview unavailable",
-      truncated: "Preview truncated", more: "Some entries are not shown", close: "Close preview"
+      truncated: "Preview truncated", more: "Some entries are not shown", close: "Back to files", edit: "Edit and save"
     },
     zh: {
       files: "文件", breadcrumb: "文件路径", loading: "加载中…", empty: "空文件夹",
       failed: "加载失败", retry: "重试", binary: "无法预览此文件",
-      truncated: "预览已截断", more: "部分条目未显示", close: "关闭预览"
+      truncated: "预览已截断", more: "部分条目未显示", close: "返回文件列表", edit: "编辑并保存"
     },
     ar: {
       files: "الملفات", breadcrumb: "مسار الملف", loading: "جارٍ التحميل…", empty: "مجلد فارغ",
       failed: "تعذّر التحميل", retry: "إعادة المحاولة", binary: "لا تتوفر معاينة نصية",
-      truncated: "تم اقتطاع المعاينة", more: "بعض العناصر غير معروضة", close: "إغلاق المعاينة"
+      truncated: "تم اقتطاع المعاينة", more: "بعض العناصر غير معروضة", close: "العودة إلى الملفات", edit: "تحرير وحفظ"
     }
   };
   const ICONS = {
@@ -66,7 +66,7 @@
     return path.split("/").filter(Boolean).pop();
   }
 
-  function createFileExplorer({ container, request, workspace, locale }) {
+  function createFileExplorer({ container, request, workspace, locale, openEditor, chooseViewer }) {
     const language = String(locale || "").split(/[-_]/)[0].toLowerCase();
     const copy = COPY[language] || COPY.en;
     const explorer = element("div", "ce-fx");
@@ -77,7 +77,13 @@
     closePreview.setAttribute("aria-label", copy.close);
     closePreview.title = copy.close;
     closePreview.append(icon("close"));
-    top.append(breadcrumb, closePreview);
+    const editFile = button("ce-fx-edit", null, () => {
+      if (selected && file && !file.binary && !file.truncated) openEditor?.(workspace, selected, file.text || "");
+    });
+    editFile.textContent = copy.edit;
+    const viewer = button("ce-fx-edit", language === "zh" ? "打开方式" : language === "ar" ? "فتح باستخدام" : "Open with",
+      () => chooseViewer(workspace, selected));
+    top.append(breadcrumb, viewer, editFile, closePreview);
     const tree = element("div", "ce-fx-tree");
     tree.setAttribute("role", "tree");
     tree.setAttribute("aria-label", copy.files);
@@ -144,8 +150,11 @@
 
     function renderPreview() {
       explorer.classList.toggle("ce-fx-has-preview", selected !== null);
+      tree.hidden = selected !== null;
       preview.hidden = !selected;
       closePreview.hidden = !selected;
+      viewer.hidden = !selected || !file || file.failed || !chooseViewer;
+      editFile.hidden = !selected || !file || file.failed || file.binary || file.truncated || typeof openEditor !== "function";
       preview.removeAttribute("aria-busy");
       preview.replaceChildren();
       if (!selected) return;
