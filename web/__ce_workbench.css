@@ -239,3 +239,37 @@ html[dir="rtl"] .ce-wb-right { --ce-wb-slide: -1; }
 .ce-side-attachments img { width:42px; height:42px; object-fit:cover; border-radius:8px; }
 .ce-side-log img { max-width:100%; display:block; }
 .ce-side-log > * { flex-shrink:0; }
+
+.ce-rename { display:flex; gap:10px; align-items:center; padding:10px 2px; }
+.ce-rename input { min-width:0; flex:1; padding:10px; font:inherit; border-radius:10px; border:1px solid var(--ce-border); color:inherit; background:var(--ce-bg-secondary); }
+.ce-rename button { padding:10px 16px; border-radius:22px; background:var(--ce-fg-primary); color:var(--ce-bg-primary); }
+.ce-rename button:disabled { opacity:.4; }
+
+.ce-options { font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+.ce-options h3, .ce-options small { display: block; font-size: 12px; opacity: .68; margin: 3px 0; }
+.ce-options h3:not(:first-child) { margin-top: 20px; }
+.ce-options > button[role=switch] {
+  width: 100%; display: flex; align-items: center; justify-content: space-between;
+  padding: 9px 0; min-height: 46px; gap: 12px; text-align: start; color: inherit;
+  background: none; border: 0; font: inherit;
+}
+.ce-options button[role=switch] i {
+  flex: none; width: 38px; height: 23px; border-radius: 20px;
+  background: color-mix(in srgb,currentColor 20%,transparent); padding: 3px; box-sizing: border-box;
+}
+.ce-options button[role=switch] i::after {
+  content: ''; display: block; width: 17px; height: 17px; border-radius: 50%; background: white;
+  box-shadow: 0 1px 3px #0002; transition: transform .14s;
+}
+.ce-options button[aria-checked=true] i, .ce-options form button { background: #121212; color: white; }
+.ce-options button[aria-checked=true] i { outline: 1px solid #8888; }
+.ce-options button[aria-checked=true] i::after { transform: translateX(15px); }
+.ce-options > details, .ce-options article { border-top: 1px solid #8883; margin-top: 12px; padding: 12px 0; }
+.ce-options summary { cursor: pointer; padding: 4px 0; font-weight: 550; }
+.ce-options form { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; margin: 12px 0; }
+.ce-options :is(textarea,input,form button,footer button,details > div > button) {
+  color: inherit; font: inherit; padding: 9px 12px; border: 1px solid #8886; border-radius: 12px; background: transparent;
+}
+.ce-options :is(textarea,input) { box-sizing: border-box; width: 100%; min-width: 0; display: block; margin-top: 5px; }
+.ce-options form button { color: white; background: #121212; }
+.ce-options footer { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }

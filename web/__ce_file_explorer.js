@@ -66,7 +66,86 @@
     return path.split("/").filter(Boolean).pop();
   }
 
-  function createFileExplorer({ container, request, workspace, locale, chooseViewer }) {
+  function imageViewer(image, language) {
+    const stage = element("div", "ce-fx-stage");
+    const surface = element("div", "ce-fx-pan");
+    const toolbar = element("div", "ce-fx-zoom");
+    const tr = (zh,en,ar) => language === "zh" ? zh : language === "ar" ? ar : en;
+    image.draggable = false;
+    surface.append(image);
+    stage.append(surface, toolbar);
+    const pointers = new Map();
+    let x = 0, y = 0, scale = 1, tap = null, lastTap = null;
+    const center = {x:0,y:0};
+    function transform(from, to, factor) {
+      const next = scale * factor;
+      const dx = to.x + (x - from.x) * factor;
+      const dy = to.y + (y - from.y) * factor;
+      if (!(next > 0) || ![next,dx,dy].every(Number.isFinite)) return;
+      x = dx;
+      y = dy;
+      scale = next;
+      image.style.transform = "translate(" + x + "px," + y + "px) scale(" + scale + ")";
+    }
+    function fit() {
+      x = y = 0;
+      scale = 1;
+      image.style.transform = "";
+    }
+    const minus = button("", "−", () => transform(center,center,1/1.5));
+    const plus = button("", "+", () => transform(center,center,1.5));
+    minus.setAttribute("aria-label",tr("缩小","Zoom out","تصغير"));
+    plus.setAttribute("aria-label",tr("放大","Zoom in","تكبير"));
+    toolbar.append(minus,button("",tr("适应窗口","Fit","ملاءمة"),fit),plus);
+
+    function point(event) {
+      const r = surface.getBoundingClientRect();
+      return {x:event.clientX - r.left - r.width/2,y:event.clientY - r.top - r.height/2};
+    }
+    const distance = (a,b) => Math.hypot(a.x - b.x, a.y - b.y);
+    function gesture() {
+      const [a,b] = pointers.values();
+      if (!b) return a;
+      return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,span:distance(a,b)};
+    }
+    surface.onpointerdown = event => {
+      if (event.button !== 0) return;
+      surface.setPointerCapture(event.pointerId);
+      const p = point(event);
+      pointers.set(event.pointerId,p);
+      tap = pointers.size === 1 ? {...p,time:event.timeStamp} : null;
+      if (!tap) lastTap = null;
+    };
+    surface.onpointermove = event => {
+      if (!pointers.has(event.pointerId)) return;
+      const before = gesture();
+      const p = point(event);
+      pointers.set(event.pointerId,p);
+      if (tap && distance(tap,p) > 6) tap = lastTap = null;
+      const after = gesture();
+      transform(before,after,before.span && after.span ? after.span/before.span : 1);
+    };
+    function end(event) {
+      if (!pointers.delete(event.pointerId)) return;
+      const p = point(event);
+      if (event.type === "pointerup" && tap && distance(p,tap) <= 6 && event.timeStamp - tap.time < 300) {
+        if (lastTap && event.timeStamp - lastTap.time < 320 && distance(p,lastTap) < 32) {
+          fit();
+          lastTap = null;
+        } else lastTap = {...p,time:event.timeStamp};
+      }
+      tap = null;
+    }
+    surface.onpointerup = surface.onpointercancel = surface.onlostpointercapture = end;
+    surface.addEventListener("wheel", event => {
+      event.preventDefault();
+      const p = point(event);
+      transform(p,p,Math.exp(-event.deltaY * (event.deltaMode ? .1 : .002)));
+    }, {passive:false});
+    return stage;
+  }
+
+  function createFileExplorer({ container, request, workspace, locale, chooseViewer, attachFile, notify }) {
     const language = String(locale || "").split(/[-_]/)[0].toLowerCase();
     const copy = COPY[language] || COPY.en;
     const explorer = element("div", "ce-fx");
@@ -206,9 +285,10 @@
         const image = element("img","ce-fx-image");
         image.alt = nameOf(selected);
         image.decoding = "async";
-        image.onerror = () => image.replaceWith(status(copy.binary));
+        const stage = imageViewer(image,language);
+        image.onerror = () => stage.replaceWith(status(copy.binary));
         image.src = "/api/workbench/" + route("image",selected) + "&workspace=" + encodeURIComponent(file.workspace);
-        preview.append(image);
+        preview.append(stage);
         return;
       }
       if (file.binary) {
@@ -259,6 +339,68 @@
       }
     }
 
+    let menu = null;
+    function fileActions(entry) {
+      if (menu || !workspace || selected) return;
+      const base = workspace;
+      const path = base.replace(/\/+$/, "") + "/" + entry.path;
+      const tr = (zh,en,ar) => language === "zh" ? zh : language === "ar" ? ar : en;
+      const dialog = menu = element("dialog","ce-fx-menu");
+      dialog.setAttribute("aria-label",entry.name);
+      const copyPath = button("",tr("复制绝对路径","Copy absolute path","نسخ المسار الكامل"), async () => {
+        try {
+          await navigator.clipboard.writeText(path);
+          dialog.close();
+          notify(tr("已复制绝对路径","Path copied","تم نسخ المسار"));
+        } catch {
+          dialog.close();
+          notify(tr("无法复制路径","Could not copy path","تعذر نسخ المسار"));
+        }
+      });
+      const attach = button("",tr("添加到输入框","Add to composer","إضافة إلى المحادثة"), () => {
+        dialog.close();
+        if (workspace !== base) return notify(copy.failed);
+        try { attachFile({label:entry.name,path,fsPath:path}); }
+        catch { notify(tr("请先打开聊天输入框","Open a chat first","افتح محادثة أولاً")); }
+      });
+      dialog.append(element("bdi",null,entry.name),copyPath,attach);
+      dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
+      dialog.onclose = () => { menu = null; dialog.remove(); };
+      document.body.append(dialog);
+      dialog.showModal();
+    }
+
+    function bindFileActions(row,entry) {
+      row.setAttribute("aria-haspopup","dialog");
+      let timer, held = false;
+      function cancel() { clearTimeout(timer); }
+      function open() {
+        cancel();
+        if (!row.isConnected || explorer.closest("[inert],[hidden]")) return;
+        held = true;
+        fileActions(entry);
+      }
+      row.onpointerdown = event => {
+        cancel();
+        held = false;
+        if (event.button !== 0 || !event.isPrimary) return;
+        const {clientX:x, clientY:y} = event;
+        row.onpointermove = move => {
+          if (Math.hypot(move.clientX-x,move.clientY-y) > 9) cancel();
+        };
+        timer = setTimeout(open,500);
+      };
+      row.onpointercancel = row.onpointerup = row.onpointerleave = cancel;
+      row.oncontextmenu = event => { event.preventDefault(); open(); };
+      row.addEventListener("click", event => {
+        if (held && event.detail) {
+          held = false;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+      },true);
+    }
+
     function renderTree() {
       const hadFocus = tree.contains(document.activeElement);
       visibleItems.clear();
@@ -303,6 +445,7 @@
           else openFile(entry.path);
         });
         row.title = entry.name;
+        if (!isDirectory) bindFileActions(row,entry);
         const arrow = isDirectory ? icon("chevron") : element("span", "ce-fx-placeholder");
         arrow.classList.add("ce-fx-chevron");
         const glyph = icon(isDirectory ? (isOpen ? "open" : "folder") : "file");
@@ -420,6 +563,7 @@
 
     let exitPrompt = null;
     function cancelExit() {
+      if (menu) { menu.close(); return true; }
       if (!exitPrompt) return false;
       if (!file?.saving) exitPrompt.close();
       return true;
@@ -495,7 +639,8 @@
       const rtl = getComputedStyle(explorer).direction === "rtl";
       const open = rtl ? "ArrowLeft" : "ArrowRight";
       const close = rtl ? "ArrowRight" : "ArrowLeft";
-      if (event.key === "ArrowDown") focusItem(order[index + 1]);
+      if (target.entry.type === "file" && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))) fileActions(target.entry);
+      else if (event.key === "ArrowDown") focusItem(order[index + 1]);
       else if (event.key === "ArrowUp") focusItem(order[index - 1]);
       else if (event.key === "Home") focusItem(order[0]);
       else if (event.key === "End") focusItem(order.at(-1));
@@ -525,6 +670,7 @@
 
     function setWorkspace(path) {
       if (path === workspace) return;
+      menu?.close();
       workspace = path;
       expanded.clear();
       directories.clear();

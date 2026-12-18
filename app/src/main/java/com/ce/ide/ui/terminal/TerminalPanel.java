@@ -194,8 +194,13 @@ public final class TerminalPanel {
     }
 
     @SuppressWarnings("deprecation")
+    public void refreshLayer() {
+        com.ce.ide.core.BackgroundProtection.applyLayer(web);
+    }
+
     private void buildWebView() {
         web = new WebView(host);
+        refreshLayer();
         web.setAlpha(0f);
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);

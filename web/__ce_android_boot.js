@@ -900,12 +900,142 @@
     loadAndRenderArm64Marketplace();
   }
 
+  function optionNode(parent, tag, text) {
+    const el = document.createElement(tag);
+    if (text) el.textContent = text;
+    parent.appendChild(el);
+    return el;
+  }
+
+  function renderAutomations(host) {
+    const endpoint = "/api/workbench/automations";
+    const form = optionNode(host,"form");
+    const project = optionNode(form,"small");
+    const prompt = optionNode(form,"textarea");
+    prompt.placeholder = "输入任务，例如汇总最近的提交";
+    prompt.required = true;
+    const start = optionNode(optionNode(form,"label","首次运行"),"input");
+    start.type = "datetime-local";
+    start.required = true;
+    const date = new Date(Date.now() + 5 * 60000);
+    start.value = new Date(+date - date.getTimezoneOffset()*60000).toISOString().slice(0,16);
+    const repeat = optionNode(optionNode(form,"label","重复间隔（分钟，0 为单次）"),"input");
+    repeat.type = "number";
+    repeat.min = 0;
+    repeat.value = "0";
+    repeat.required = true;
+    optionNode(form,"small","使用当前账号以只读模式运行，会消耗额度。服务停止期间错过的任务会在恢复后补跑一次。");
+    const create = optionNode(form,"button","创建任务");
+    create.disabled = true;
+    const status = optionNode(host,"small");
+    status.setAttribute("role","status");
+    const list = optionNode(host,"div");
+    const refresh = optionNode(host,"button","刷新结果");
+    refresh.onclick = () => load();
+    let busy = false, cwd;
+    form.onsubmit = event => {
+      event.preventDefault();
+      load({action:"create",prompt:prompt.value,minutes:Number(repeat.value),next:Date.parse(start.value),cwd});
+    };
+    async function load(body) {
+      if (busy) return;
+      busy = true;
+      create.disabled = true;
+      status.textContent = "正在更新…";
+      try {
+        const data = await (body ? apiPost(endpoint,body) : apiGet(endpoint));
+        if (data.error) { status.textContent = data.error; return; }
+        cwd = data.cwd;
+        project.textContent = cwd;
+        if (body?.action === "create") prompt.value = "";
+        list.replaceChildren();
+        status.textContent = data.tasks.length ? "" : "暂无任务";
+        for (const t of data.tasks) {
+          const row = optionNode(list,"article");
+          optionNode(row,"strong",t.prompt);
+          optionNode(row,"small",t.cwd);
+          const state = {ready:"待运行",running:"运行中",interrupted:"已中断",failed:"失败",done:"完成"}[t.state];
+          optionNode(row,"small",state + (t.last ? " · " + new Date(t.last).toLocaleString() : ""));
+          if (t.next) optionNode(row,"small",(t.enabled ? "下次 " + new Date(t.next).toLocaleString() : "已暂停")
+              + (t.minutes ? " · 每 " + t.minutes + " 分钟" : " · 单次"));
+          if (t.result) {
+            const detail = optionNode(row,"details");
+            optionNode(detail,"summary","查看结果");
+            optionNode(detail,"div",t.result).style.whiteSpace = "pre-wrap";
+          }
+          const buttons = optionNode(row,"footer");
+          function action(text,name) {
+            const button = optionNode(buttons,"button",text);
+            button.onclick = () => {
+              if (name !== "remove" || window.confirm("删除任务和结果？")) load({action:name,id:t.id});
+            };
+          }
+          if (t.next) action(t.enabled ? "暂停" : "恢复","toggle");
+          if (t.state !== "running") {
+            action("立即运行","run");
+            action("删除","remove");
+          }
+        }
+      } catch { status.textContent = "操作失败，请刷新后重试"; }
+      finally { busy = false; create.disabled = !cwd; }
+    }
+    load();
+  }
+
   window.__ceOpenAndroidPlugins = function () {
     if (IS_SUBPANEL) return;
-    openDialog(t("mktTitle"), function (container) {
-      container.appendChild(ensureMarketplaceSection());
-      loadAndRenderArm64Marketplace();
-    }, null, 620);
+    const zh = langCode === "zh";
+    openDialog(zh ? "拓展功能" : "Extensions", function (container) {
+      const box = optionNode(container,"div");
+      box.className = "ce-options";
+      const switches = new Map();
+      function group(label) { optionNode(box,"h3",label); }
+      function row(key,title,hint) {
+        const btn = optionNode(box,"button");
+        btn.type = "button";
+        btn.setAttribute("role","switch");
+        btn.setAttribute("aria-checked","false");
+        btn.disabled = true;
+        const label = optionNode(btn,"span",title);
+        if (hint) optionNode(label,"small",hint);
+        optionNode(btn,"i");
+        switches.set(key,btn);
+        btn.onclick = () => {
+          const on = btn.getAttribute("aria-checked") !== "true";
+          switches.forEach(item => item.disabled = true);
+          getBridge().workbenchOptionAuth(BRIDGE_TOKEN,key,on);
+        };
+      }
+      group(zh ? "显示" : "Display");
+      row("gpu",zh ? "GPU 图层加速" : "GPU layers",zh ? "用于网页和终端，可能增加显存占用" : "Web and terminal");
+      group(zh ? "后台保护" : "Background");
+      row("wake",zh ? "保持 CPU 唤醒" : "Keep CPU awake",zh ? "锁屏后继续运行，增加耗电" : "");
+      row("audio",zh ? "后台静默音频" : "Silent playback",zh ? "循环播放静音，不使用麦克风" : "");
+      row("overlay",zh ? "微型悬浮窗" : "Tiny overlay",zh ? "在屏幕角落显示一个像素" : "");
+      row("location",zh ? "后台粗略定位" : "Approximate location",zh ? "需允许始终访问位置，不保存坐标" : "");
+      group(zh ? "系统授权" : "System access");
+      row("notify",zh ? "运行通知" : "Notifications");
+      row("battery",zh ? "不受电池优化限制" : "Battery exemption");
+      window.__ceOptions = data => switches.forEach((btn,key) => {
+        btn.disabled = !!data.busy;
+        btn.setAttribute("aria-checked",String(!!data[key]));
+      });
+      getBridge()?.workbenchOptionAuth?.(BRIDGE_TOKEN,"",false);
+      function section(title,load) {
+        const wrap = optionNode(box,"details");
+        optionNode(wrap,"summary",title);
+        wrap.ontoggle = () => {
+          if (!wrap.open) return;
+          wrap.ontoggle = null;
+          load(optionNode(wrap,"div"));
+        };
+      }
+      section(zh ? "自动化任务" : "Automations",renderAutomations);
+      section(t("mktTitle"),host => {
+        host.appendChild(ensureMarketplaceSection());
+        loadAndRenderArm64Marketplace();
+      });
+    }, function () { delete window.__ceOptions; }, 620);
   };
 
   function loadAndRenderArm64Marketplace() {
@@ -1320,6 +1450,8 @@
   var subFrameEl = null;
   var subTitleEl = null;
   var activeSubPanelId = null;
+  var settingsFrameTimer = null;
+  var settingsPanel = false;
 
   function openSubPanelSheet(panelId, title) {
     if (!subSheetEl) {
@@ -1344,9 +1476,15 @@
       subSheetEl.appendChild(subFrameEl);
       document.body.appendChild(subSheetEl);
     }
+    clearTimeout(settingsFrameTimer);
+    const samePanel = activeSubPanelId === panelId;
+    if (activeSubPanelId && !samePanel) {
+      apiPost("/api/subpanel/close", {panelId:activeSubPanelId}).catch(() => {});
+    }
     activeSubPanelId = panelId;
+    settingsPanel = /Codex Settings|设置|Settings|الإعدادات|Configuración/i.test(title || "");
     subTitleEl.textContent = title || "Codex";
-    subFrameEl.src =
+    if (!samePanel) subFrameEl.src =
       "/?panel=" + encodeURIComponent(panelId) +
       "&subpanel=1&theme=" + encodeURIComponent(currentTheme) +
       "&lang=" + encodeURIComponent(currentLocale);
@@ -1359,13 +1497,19 @@
   function closeSubPanelSheet(skipHistoryBack) {
     if (!subSheetEl || !subSheetEl.classList.contains("open")) return;
     subSheetEl.classList.remove("open");
-    subFrameEl.src = "about:blank";
-    if (activeSubPanelId) {
-      var pid = activeSubPanelId;
-      activeSubPanelId = null;
-      apiPost("/api/subpanel/close", { panelId: pid }).catch(function () {});
-    }
+    if (settingsPanel && activeSubPanelId) {
+      settingsFrameTimer = setTimeout(releaseSubPanel, 120000);
+    } else releaseSubPanel();
     if (skipHistoryBack !== true) popOverlayHistory();
+  }
+
+  function releaseSubPanel() {
+    clearTimeout(settingsFrameTimer);
+    const id = activeSubPanelId;
+    activeSubPanelId = null;
+    settingsPanel = false;
+    subFrameEl.src = "about:blank";
+    if (id) apiPost("/api/subpanel/close", {panelId:id}).catch(() => {});
   }
 
   function openFileEditorDialog(filePath, initialContent, title) {
@@ -1770,6 +1914,7 @@
     } else if (kind === "panel_disposed" && pkt.panelId && pkt.panelId === activeSubPanelId) {
       activeSubPanelId = null;
       closeSubPanelSheet();
+      releaseSubPanel();
     } else if (kind === "open_preview") {
       if (pkt.kind === "subpanel" && pkt.panelId) {
         openSubPanelSheet(pkt.panelId, pkt.title || "Codex");
@@ -1815,6 +1960,39 @@
         theme: function () { return currentTheme; },
         pushBack: function () { pushOverlayHistory("workbench"); },
         popBack: popOverlayHistory,
+        rename: function (title, save) {
+          const zh = currentLocale.startsWith("zh");
+          const ar = currentLocale.startsWith("ar");
+          const label = zh ? "重命名对话" : ar ? "إعادة تسمية المحادثة" : "Rename chat";
+          openDialog(label, container => {
+            const form = document.createElement("form");
+            form.className = "ce-rename";
+            const input = document.createElement("input");
+            input.setAttribute("aria-label",label);
+            input.value = title;
+            const button = document.createElement("button");
+            button.textContent = zh ? "保存" : ar ? "حفظ" : "Save";
+            const update = () => { button.disabled = !input.value.trim() || input.value.trim() === title.trim(); };
+            input.oninput = update;
+            update();
+            form.onsubmit = async event => {
+              event.preventDefault();
+              if (button.disabled) return;
+              button.disabled = input.readOnly = true;
+              try {
+                await save(input.value.trim());
+                if (form.isConnected && backdropEl.classList.contains("open")) closeDialog();
+              } catch {
+                input.readOnly = false;
+                update();
+                showToast(zh ? "重命名失败，请重试" : "Could not rename chat");
+              }
+            };
+            form.append(input,button);
+            container.append(form);
+            requestAnimationFrame(() => { input.focus(); input.select(); });
+          }, null, 440);
+        },
         openPlugins: function () {
           if (typeof window.__ceOpenAndroidPlugins === "function") window.__ceOpenAndroidPlugins();
           else showToast(t("bridgeUnavailable"));
@@ -1838,13 +2016,16 @@
     // Throttled MutationObserver (120ms trailing) so streaming replies never trigger per-frame layout work
     var rootNode = document.getElementById("root") || document.body;
     var syncTimer = null;
-    var obs = new MutationObserver(function () {
-      if (syncTimer) return;
+    var obs = new MutationObserver(function (records) {
+      if (syncTimer || document.hidden) return;
+      if (records.every(record => record.type === "childList" &&
+          record.target.nodeType === 1 && record.target.closest('pre,code,[data-message-id],.markdown'))) return;
       syncTimer = setTimeout(function () {
         syncTimer = null;
         syncDomIntegrations();
       }, 120);
     });
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) syncDomIntegrations(); });
     obs.observe(rootNode, { childList: true, subtree: true, attributes: true,
       attributeFilter: ["data-conversation-id", "data-ce-active-thread", "aria-hidden", "inert"] });
 

@@ -28,6 +28,7 @@ import com.ce.ide.core.CoreRuntimeState;
 import com.ce.ide.core.CoreServiceLauncher;
 import com.ce.ide.oauth.OAuthManager;
 import com.ce.ide.runtime.RuntimeManager;
+import com.ce.ide.core.BackgroundProtection;
 import com.ce.ide.shell.ShizukuBridge;
 import com.ce.ide.theme.ThemeManager;
 import com.ce.ide.ui.lifecycle.AppLifecycle;
@@ -64,7 +65,9 @@ public class MainActivity extends Activity
     private android.webkit.PermissionRequest pendingWebPermissionRequest;
     private String pendingMicJsCallbackId;
     private String pendingDirectoryJsCallbackId;
-    private boolean startupAudioPermissionRequested = false;
+    private String pendingOption;
+    private static final int OPTION_PERMISSION = 8140;
+    private static final int OPTION_SETTINGS = 8141;
 
     private ThemeManager themeManager;
     private OAuthManager oauthManager;
@@ -354,34 +357,108 @@ public class MainActivity extends Activity
                     .onActivityResumed(this, webViewHost.getWebView());
         }
         refreshTheme();
-        handler.postDelayed(this::requestStartupRuntimePermissionsIfNeeded, 700);
+        refreshOptions();
     }
 
-    private void requestStartupRuntimePermissionsIfNeeded() {
-        if (startupAudioPermissionRequested || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+    private boolean exempt() {
+        return getSystemService(android.os.PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());
+    }
+
+    private void refreshOptions() {
+        BackgroundProtection.refresh();
+        WebView view = getWebView();
+        if (view == null) return;
+        BackgroundProtection.applyLayer(view);
+        if (terminalPanel != null) terminalPanel.refreshLayer();
+        org.json.JSONObject data = new org.json.JSONObject();
+        try {
+            for (String key : new String[]{"gpu", "wake", "audio", "location", "overlay"}) {
+                data.put(key, BackgroundProtection.prefs(this).getBoolean(key, false));
+            }
+            data.put("battery", exempt());
+            data.put("notify", getSystemService(android.app.NotificationManager.class).areNotificationsEnabled());
+            data.put("busy", pendingOption != null);
+            view.evaluateJavascript("window.__ceOptions?.(" + data + ")", null);
+        } catch (org.json.JSONException error) {
+            Log.w(TAG, "Options", error);
+        }
+    }
+
+    private boolean allowed(String permission) {
+        return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void optionSettings(String action, boolean withPackage) {
+        Intent intent = new Intent(action);
+        if (withPackage) intent.setData(Uri.parse("package:" + getPackageName()));
+        intent.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+        startActivityForResult(intent, OPTION_SETTINGS);
+    }
+
+    public void option(String key, boolean on) {
+        if (key == null || isFinishing() || isDestroyed()) return;
+        if (pendingOption != null || key.isEmpty()) {
+            refreshOptions();
             return;
         }
-        if (!hasWindowFocus()) {
-            return;
-        }
-        List<String> needed = new ArrayList<>();
-        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
-                != PackageManager.PERMISSION_GRANTED) {
-            needed.add(android.Manifest.permission.RECORD_AUDIO);
-        }
-        if (Build.VERSION.SDK_INT >= 33) {
-            if (checkSelfPermission("android.permission.POST_NOTIFICATIONS")
-                    != PackageManager.PERMISSION_GRANTED) {
-                needed.add("android.permission.POST_NOTIFICATIONS");
+        pendingOption = key;
+        try {
+            switch (key) {
+                case "battery":
+                    optionSettings(exempt() ? android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS
+                            : android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, !exempt());
+                    return;
+                case "notify":
+                    if (on && Build.VERSION.SDK_INT >= 33 && !allowed("android.permission.POST_NOTIFICATIONS")) {
+                        requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, OPTION_PERMISSION);
+                    } else optionSettings(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS, false);
+                    return;
+                case "overlay":
+                    if (on && !android.provider.Settings.canDrawOverlays(this)) {
+                        optionSettings(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, true);
+                        return;
+                    }
+                    break;
+                case "location":
+                    if (on && !allowed("android.permission.ACCESS_COARSE_LOCATION")) {
+                        requestPermissions(new String[]{"android.permission.ACCESS_COARSE_LOCATION"}, OPTION_PERMISSION);
+                        return;
+                    }
+                    if (on && Build.VERSION.SDK_INT >= 29 && !allowed("android.permission.ACCESS_BACKGROUND_LOCATION")) {
+                        if (Build.VERSION.SDK_INT == 29) {
+                            requestPermissions(new String[]{"android.permission.ACCESS_BACKGROUND_LOCATION"}, OPTION_PERMISSION);
+                        } else optionSettings(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true);
+                        return;
+                    }
+                    if (on && !BackgroundProtection.granted(this, key)) {
+                        optionSettings(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS, false);
+                        return;
+                    }
+                    break;
+                case "gpu": case "wake": case "audio": break;
+                default: pendingOption = null; refreshOptions(); return;
             }
+            finishOption(on);
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Options", error);
+            pendingOption = null;
+            refreshOptions();
+            android.widget.Toast.makeText(this, "无法打开此项，请检查系统权限", 0).show();
         }
-        if (!needed.isEmpty()) {
-            startupAudioPermissionRequested = true;
-            try {
-                requestPermissions(needed.toArray(new String[0]), REQUEST_AUDIO_PERMISSION);
-            } catch (Throwable ignored) {
+    }
+
+    private void finishOption(boolean on) {
+        String key = pendingOption;
+        pendingOption = null;
+        if (key != null && !"battery".equals(key) && !"notify".equals(key)) {
+            boolean enable = on && ("gpu".equals(key) || BackgroundProtection.available())
+                    && BackgroundProtection.granted(this, key);
+            BackgroundProtection.prefs(this).edit().putBoolean(key, enable).apply();
+            refreshOptions();
+            if (on && !BackgroundProtection.prefs(this).getBoolean(key, false)) {
+                android.widget.Toast.makeText(this, "未开启，请检查权限和系统服务", 0).show();
             }
-        }
+        } else refreshOptions();
     }
 
     private void refreshTheme() {
@@ -440,25 +517,6 @@ public class MainActivity extends Activity
                         android.Manifest.permission.READ_EXTERNAL_STORAGE,
                         android.Manifest.permission.WRITE_EXTERNAL_STORAGE
                 }, REQUEST_STORAGE);
-            }
-        }
-        requestBatteryOptimizationExemption();
-    }
-
-    private void requestBatteryOptimizationExemption() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            try {
-                android.os.PowerManager pm =
-                        (android.os.PowerManager) getSystemService(POWER_SERVICE);
-                String pkg = getPackageName();
-                if (pm != null && !pm.isIgnoringBatteryOptimizations(pkg)) {
-                    Intent intent = new Intent(
-                            android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
-                    intent.setData(Uri.parse("package:" + pkg));
-                    startActivity(intent);
-                }
-            } catch (Exception e) {
-                Log.w(TAG, "cannot request battery optimization exemption: " + e.getMessage());
             }
         }
     }
@@ -539,6 +597,10 @@ public class MainActivity extends Activity
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == OPTION_SETTINGS) {
+            finishOption(true);
+            return;
+        }
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQUEST_FILE_CHOOSER) {
             if (filePathCallback != null) {
@@ -754,6 +816,14 @@ public class MainActivity extends Activity
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == OPTION_PERMISSION) {
+            if ("location".equals(pendingOption) && grantResults.length > 0 &&
+                    grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                pendingOption = null;
+                option("location", true);
+            } else finishOption(true);
+            return;
+        }
         if (Build.VERSION.SDK_INT >= 33) {
             if (checkSelfPermission("android.permission.POST_NOTIFICATIONS")
                     == PackageManager.PERMISSION_GRANTED) {

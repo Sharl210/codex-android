@@ -29,7 +29,7 @@ workbench_sources = {
     "web/__ce_plugins_catalog.json": "assets/web/__ce_plugins_catalog.json",
     **{
         f"core/host/{name}": runtime_prefix + "host/" + name
-        for name in ("codex-serve.cjs", "workbench-agents.cjs", "workbench-sessions.cjs", "workbench-tools.cjs", "terminal.cjs")
+        for name in ("codex-serve.cjs", "workbench-agents.cjs", "workbench-sessions.cjs", "workbench-tools.cjs", "workbench-automations.cjs", "terminal.cjs")
     },
 }
 required = [
@@ -135,8 +135,10 @@ with zipfile.ZipFile(apk, "r") as z:
         sys.exit("[verify] FAIL WebView index is missing index.html")
     with z.open(pak_info) as pak:
         for asset, markers in {
-            "assets/async/381003.69acfc58ce.js": [b"window.__ceNavigate", b"data-ce-active-thread"],
-            "assets/async/885943.e8ad8941e7.js": [b"window.__ceSideRequest", b"window.__ceSourceSettings"],
+            "assets/async/381003.69acfc58ce.js": [b"window.__ceNavigate", b"data-ce-active-thread", b"window.__ceAttachFile"],
+            "assets/async/885943.e8ad8941e7.js": [b"window.__ceSideRequest", b"window.__ceSourceSettings", b"window.__ceSetTitle"],
+            "assets/async/360989.507d282ccf.js": [b"window.__ceRenameConversation"],
+            "assets/async/258045.daaf7e163e.js": [b"window.__ceRenameConversation"],
         }.items():
             offset, size, compressed, *_ = pak_index[asset]
             pak.seek(offset)

@@ -6,7 +6,6 @@ import android.os.IBinder;
 import android.util.Log;
 
 import com.ce.ide.runtime.RuntimeManager;
-import com.ce.ide.shell.ShizukuBridge;
 
 /**
  * Foreground host for the native Bionic Codex server. Holds a wake lock,
@@ -18,7 +17,7 @@ public final class CoreServerService extends Service {
     private static volatile CoreProcessSupervisor activeSupervisor;
 
     private RuntimeManager runtime;
-    private WakeLockHolder wakeLock;
+    private BackgroundProtection protection;
     private OpenUrlWatcher openUrlWatcher;
     private CoreProcessSupervisor supervisor;
 
@@ -37,9 +36,7 @@ public final class CoreServerService extends Service {
         CoreRuntimeState.lastError = null;
         CoreRuntimeState.serverUrl = null;
 
-        ForegroundNotification.start(this);
-        wakeLock = new WakeLockHolder();
-        wakeLock.acquire(this);
+        protection = new BackgroundProtection(this);
 
         openUrlWatcher = new OpenUrlWatcher(this);
         openUrlWatcher.start();
@@ -47,8 +44,6 @@ public final class CoreServerService extends Service {
         supervisor = new CoreProcessSupervisor(this, runtime, openUrlWatcher);
         activeSupervisor = supervisor;
         supervisor.start();
-
-        new ShizukuBridge(this).applyBackgroundSurvivabilityTweaksAsync();
     }
 
     @Override
@@ -60,8 +55,8 @@ public final class CoreServerService extends Service {
         if (openUrlWatcher != null) {
             openUrlWatcher.stop();
         }
-        if (wakeLock != null) {
-            wakeLock.release();
+        if (protection != null) {
+            protection.close();
         }
         CoreRuntimeState.serverUrl = null;
         CoreRuntimeState.sessionToken = null;
@@ -72,7 +67,7 @@ public final class CoreServerService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        ForegroundNotification.start(this);
+        BackgroundProtection.refresh();
         return START_STICKY;
     }
 

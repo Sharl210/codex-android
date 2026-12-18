@@ -281,11 +281,24 @@
   }
 }
 
-.ce-wb .ce-fx-image {
-  flex:1 1 0; min-height:0; width:100%; object-fit:contain;
-  background:var(--ce-bg-primary);
+.ce-wb .ce-fx-stage {
+  flex:1 1 0; min-height:0; position:relative; overflow:hidden; background:var(--ce-bg-primary);
 }
-dialog.ce-fx-confirm {
+.ce-wb .ce-fx-pan { position:absolute; inset:0; overflow:hidden; touch-action:none; cursor:grab; }
+.ce-wb .ce-fx-pan:active { cursor:grabbing; }
+.ce-wb .ce-fx-image {
+  width:100%; height:100%; object-fit:contain; pointer-events:none;
+  transform-origin:center; user-select:none; display:block;
+}
+.ce-wb .ce-fx-zoom {
+  position:absolute; bottom:16px; left:50%; transform:translateX(-50%);
+  display:flex; border-radius:24px; padding:2px 4px; white-space:nowrap;
+  background:var(--ce-bg-secondary); box-shadow:0 2px 12px #0002;
+}
+.ce-wb .ce-fx-zoom button { min-width:42px; min-height:42px; padding:0 10px; border-radius:22px; }
+.ce-wb .ce-fx-zoom button:not(:nth-child(2)) { font-size:20px; }
+.ce-wb .ce-fx-row[aria-haspopup] { -webkit-touch-callout:none; user-select:none; touch-action:pan-y; }
+dialog.ce-fx-menu, dialog.ce-fx-confirm {
   margin:auto; padding:22px; width:min(350px,calc(100vw - 32px));
   box-sizing:border-box; border:1px solid var(--ce-bg-active); border-radius:20px;
   background:var(--ce-bg-primary,#fff); color:var(--ce-fg-primary,#151515);
@@ -303,3 +316,12 @@ dialog.ce-fx-confirm::backdrop { background:rgb(0 0 0 / 38%); }
 .ce-fx-actions .ce-fx-discard { background:#c92b32; }
 .ce-fx-actions .ce-fx-commit { background:#000; box-shadow:inset 0 0 0 1px #ffffff42; }
 .ce-fx-actions button:disabled { opacity:.55; }
+
+.ce-fx-menu::backdrop { background:rgb(0 0 0 / 32%); }
+dialog.ce-fx-menu { padding:8px; border-radius:18px; width:min(300px,calc(100vw - 32px)); }
+.ce-fx-menu bdi { display:block; padding:10px 14px; color:var(--ce-fg-secondary); overflow-wrap:anywhere; font-size:13px; }
+.ce-fx-menu button {
+  display:block; width:100%; padding:14px; border:0; border-radius:12px;
+  background:transparent; color:inherit; text-align:start; font:inherit;
+}
+.ce-fx-menu button:active { background:var(--ce-bg-active); }

@@ -10,6 +10,7 @@ MANAGER_ANCHOR = b"this.requestClient=g;let U=this.settings.restricted"
 MANAGER_REPLACEMENT = b"""this.requestClient=g;
 if (m === "local" && typeof window !== "undefined") {
   window.__ceSideRequest = (method, params) => this.sendRequest(method, params);
+  window.__ceSetTitle = (id, title) => this.setThreadTitle(id, title, {source:"manual"});
   window.__ceSourceSettings = id => {
     const chat = this.getConversation(id);
     const settings = chat?.latestCollaborationMode?.settings;
@@ -29,9 +30,11 @@ ROUTER_REPLACEMENT = b"""let eB=k;
   root.setAttribute("data-ce-active-thread", eU && (!k || k === "local") ? eU : "");
   root.dataset.ceRoute = eT.pathname;
   window.__ceNavigate = path => eP(path, {replace:true});
+  window.__ceAttachFile = file => em.O.dispatchHostMessage({type:"add-context-file", file});
   return () => {
     root.removeAttribute("data-ce-active-thread");
     delete window.__ceNavigate;
+    delete window.__ceAttachFile;
   };
 }, [eU, k, eA, eP, eT.pathname]);
 eC[11]!==S"""
@@ -59,6 +62,12 @@ def patch_asset(name, original):
         anchor = b'color:"ghost",size:"icon",className:"relative",' + HISTORY_BUTTONS[name]
         if original.count(anchor) != 1:
             raise ValueError(f"Missing history button in {name}")
+        handler = b"eg" if "360989" in name else b"ex"
+        title = b'color:"ghostActive",type:"button",onClick:' + handler + b',className:"min-w-0 flex-1 truncate !px-0'
+        if original.count(title) != 1:
+            raise ValueError(f"Missing title action in {name}")
+        original = original.replace(title, title.replace(b"onClick:" + handler,
+            b'onClick:event=>window.__ceRenameConversation?.(event.currentTarget.textContent)'))
         return original.replace(anchor, b'"data-ce-history":"",' + anchor)
     settings = b'color:"ghost",size:"icon","aria-label":q,children:n'
     for anchor, replacement in (

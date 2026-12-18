@@ -104,6 +104,13 @@ public final class AndroidBridge {
         return engine.getCsrfToken();
     }
 
+    @JavascriptInterface
+    public void workbenchOptionAuth(String token, String key, boolean enabled) {
+        MainActivity host = MainActivity.activeActivity;
+        if (!isAuthorized(token) || host == null) return;
+        host.runOnUiThread(() -> host.option(key, enabled));
+    }
+
     private boolean isAuthorized(String token) {
         if (!coreOriginActive || token == null || token.length() != bridgeAuthToken.length()) {
             return false;

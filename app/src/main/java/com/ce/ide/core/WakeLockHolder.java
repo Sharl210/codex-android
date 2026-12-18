@@ -25,6 +25,8 @@ public final class WakeLockHolder {
         }
     }
 
+    public boolean held() { return wakeLock != null && wakeLock.isHeld(); }
+
     public void release() {
         if (wakeLock != null && wakeLock.isHeld()) {
             wakeLock.release();

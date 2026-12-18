@@ -3,9 +3,9 @@
 
   const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
   const COPY = {
-    en: ["Chats", "New chat", "Projects", "Pinned", "Recent", "Agents", "Tools", "Terminal", "Files", "Side chat", "Android plugins", "Close", "Refresh", "Loading…", "No conversations yet", "No child agents in this conversation", "Open a conversation to see its agents", "Pin", "Unpin", "Parent folder", "Empty folder", "Text preview unavailable", "Preview truncated", "Close side chat", "Running", "Idle", "Completed", "Failed", "Stopped", "Unknown", "New chat in project", "Could not load. Try again.", "Untitled", "Agent status unavailable"],
-    zh: ["会话", "新聊天", "项目", "置顶", "最近", "子代理", "工具", "终端", "文件", "侧边聊天", "Android 原生插件", "关闭", "刷新", "加载中…", "暂无会话", "此会话暂无子代理", "打开会话后可查看子代理", "置顶", "取消置顶", "上一级", "空文件夹", "无法预览此文件", "预览已截断", "结束侧边聊天", "运行中", "空闲", "已完成", "失败", "已停止", "未知", "在项目中开始新聊天", "无法加载，请重试。", "未命名", "暂时无法读取子代理状态"],
-    ar: ["المحادثات", "محادثة جديدة", "المشاريع", "المثبّتة", "الأخيرة", "الوكلاء", "الأدوات", "الطرفية", "الملفات", "محادثة جانبية", "إضافات أندرويد", "إغلاق", "تحديث", "جارٍ التحميل…", "لا توجد محادثات بعد", "لا يوجد وكلاء فرعيون في هذه المحادثة", "افتح محادثة لعرض وكلائها", "تثبيت", "إلغاء التثبيت", "المجلد الأعلى", "مجلد فارغ", "لا تتوفر معاينة نصية", "تم اقتطاع المعاينة", "إغلاق المحادثة الجانبية", "قيد التشغيل", "خامل", "مكتمل", "فشل", "متوقف", "غير معروف", "محادثة جديدة في المشروع", "تعذّر التحميل. حاول مجددًا.", "بلا عنوان", "حالة الوكلاء غير متوفرة"]
+    en: ["Chats", "New chat", "Projects", "Pinned", "Recent", "Agents", "Tools", "Terminal", "Files", "Side chat", "Extensions", "Close", "Refresh", "Loading…", "No conversations yet", "No child agents in this conversation", "Open a conversation to see its agents", "Pin", "Unpin", "Parent folder", "Empty folder", "Text preview unavailable", "Preview truncated", "Close side chat", "Running", "Idle", "Completed", "Failed", "Stopped", "Unknown", "New chat in project", "Could not load. Try again.", "Untitled", "Agent status unavailable"],
+    zh: ["会话", "新聊天", "项目", "置顶", "最近", "子代理", "工具", "终端", "文件", "侧边聊天", "拓展功能", "关闭", "刷新", "加载中…", "暂无会话", "此会话暂无子代理", "打开会话后可查看子代理", "置顶", "取消置顶", "上一级", "空文件夹", "无法预览此文件", "预览已截断", "结束侧边聊天", "运行中", "空闲", "已完成", "失败", "已停止", "未知", "在项目中开始新聊天", "无法加载，请重试。", "未命名", "暂时无法读取子代理状态"],
+    ar: ["المحادثات", "محادثة جديدة", "المشاريع", "المثبّتة", "الأخيرة", "الوكلاء", "الأدوات", "الطرفية", "الملفات", "محادثة جانبية", "الإضافات", "إغلاق", "تحديث", "جارٍ التحميل…", "لا توجد محادثات بعد", "لا يوجد وكلاء فرعيون في هذه المحادثة", "افتح محادثة لعرض وكلائها", "تثبيت", "إلغاء التثبيت", "المجلد الأعلى", "مجلد فارغ", "لا تتوفر معاينة نصية", "تم اقتطاع المعاينة", "إغلاق المحادثة الجانبية", "قيد التشغيل", "خامل", "مكتمل", "فشل", "متوقف", "غير معروف", "محادثة جديدة في المشروع", "تعذّر التحميل. حاول مجددًا.", "بلا عنوان", "حالة الوكلاء غير متوفرة"]
   };
   const ICONS = {
     chats: "M3 4h18v16H3z M9 4v16",
@@ -123,8 +123,24 @@
     const fileBody = element("div", "ce-wb-file-body");
     const explorer = window.__ceCreateFileExplorer({
       container: fileBody, request: api, workspace, locale,
+      notify,
+      attachFile(file) {
+        if (!window.__ceAttachFile || !root.querySelector('[contenteditable="true"],textarea[data-conversation-id]')) {
+          throw Error(error);
+        }
+        window.__ceAttachFile(file);
+        closeDrawer("right");
+      },
       chooseViewer: (ws, path) => options.chooseViewer(ws, path) || showError()
     });
+    window.__ceRenameConversation = title => {
+      const id = threadId;
+      if (!id || !window.__ceSetTitle) return showError();
+      options.rename(title, async value => {
+        if (!await window.__ceSetTitle(id,value)) throw Error(error);
+        await loadSessions();
+      });
+    };
     const parents = [];
     const terminalBody = element("div", "ce-terminal-slot");
     let terminalFrame = 0;
@@ -233,7 +249,11 @@
     }
 
     function showError() {
-      toast.textContent = error;
+      return notify(error);
+    }
+
+    function notify(message) {
+      toast.textContent = message;
       toast.hidden = false;
       clearTimeout(toastTimer);
       toastTimer = setTimeout(() => { toast.hidden = true; }, 3500);
@@ -671,10 +691,9 @@
         const params = {threadId:parentId, ephemeral:true, excludeTurns:true, threadSource:"side_chat",
           model:settings.model || undefined, cwd:settings.cwd || undefined,
           developerInstructions:"This is a temporary side chat. Answer the new side question using inherited context. Do not continue the parent task unless asked."};
-        const creating = rpc("thread/fork", params);
-        const snapshot = rpc("thread/turns/list",{threadId:parentId,limit:1,sortDirection:"desc",itemsView:"summary"})
-          .then(r => r.data[0], () => null);
-        fork = await creating;
+        const snapshot = rpc("thread/turns/list",{threadId:parentId,limit:2,sortDirection:"desc",itemsView:"full"})
+          .then(r => r.data, () => null);
+        fork = await rpc("thread/fork", params);
         if (!fork.thread?.id || fork.thread.id === parentId || !fork.thread.ephemeral) {
           throw Error(tr("无法创建独立的临时会话。","Could not start a temporary chat.","تعذر بدء محادثة مؤقتة."));
         }
@@ -682,15 +701,14 @@
         if (!current()) return release();
         // Reading the visible transcript is separate from inheriting model context.
         boundary = settings.lastTurnId;
-        chat.snapshot = snapshot.then(async latest => {
+        chat.snapshot = snapshot.then(turns => {
+          const latest = turns?.[0];
           if (!current()) return;
           boundary = latest?.id || boundary;
           if (!boundary) throw Error(tr("未能读取原会话记录。","Original messages unavailable.","السجل غير متاح."));
           if (latest?.status === "inProgress") {
-            const cut = await rpc("thread/turns/list",{threadId:parentId,limit:2,sortDirection:"desc",itemsView:"full"});
-            if (cut.data[0]?.id !== boundary) throw Error(error);
-            chat.prefix = visibleItems(cut.data[0]);
-            boundary = cut.data[1]?.id || null;
+            chat.prefix = visibleItems(latest);
+            boundary = turns[1]?.id || null;
           }
           chat.canSave = true;
           update();
@@ -993,7 +1011,7 @@
         setTool("chat");
         return;
       }
-      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector(".ce-fx-confirm[open]") || wide.matches || !drawer) return;
+      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector(".ce-fx-confirm[open],.ce-fx-menu[open]") || wide.matches || !drawer) return;
       closeDrawer();
       event.preventDefault();
     });

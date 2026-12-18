@@ -98,6 +98,7 @@ function isProtectedSecretPath(absPath) {
   if (
     norm === authJson ||
     norm === secretsJson ||
+    norm === path.resolve(HOST_STORAGE_DIR, "automations.json") ||
     norm === netrc ||
     norm === adbKey ||
     norm === adbKey + ".pub" ||
@@ -427,6 +428,13 @@ async function servePakAsset(req, res, relPath) {
   const meta = pakIndex[clean];
   if (!meta) return false;
   const [offset, length, isGz, mime] = meta;
+  const patched = /(?:381003|885943|360989|258045)\.[a-f0-9]+\.js$/.test(clean);
+  const version = patched ? 'W/"' + offset + '-' + length + '-265121505"' : null;
+  if (version && req.headers["if-none-match"] === version) {
+    res.writeHead(304, {"ETag":version, "Cache-Control":"no-cache"});
+    res.end();
+    return true;
+  }
   let slice;
   try {
     slice = await readPakSliceAsync(offset, length);
@@ -437,7 +445,8 @@ async function servePakAsset(req, res, relPath) {
 
   const headers = {
     "Content-Type": mime || "application/octet-stream",
-    "Cache-Control": clean === "index.html" || clean.endsWith(".js") ? "no-cache" : "public, max-age=31536000, immutable",
+    "Cache-Control": clean === "index.html" || patched ? "no-cache" : "public, max-age=31536000, immutable",
+    ...(version ? {"ETag":version} : {}),
     "X-Content-Type-Options": "nosniff",
   };
 
@@ -674,6 +683,10 @@ const workbenchSessions = createWorkbenchSessions({
 });
 const workbenchAgents = createWorkbenchAgents({
   listHistory: (id) => workbenchSessions.listChildren(id),
+});
+const workbenchAutomations = require("./workbench-automations.cjs")({
+  storage: HOST_STORAGE_DIR, binary: codexBinaryPath,
+  workspace: () => shim.getWorkspaceDirectory(), allowed: isAllowedWorkspacePath,
 });
 const workbenchTools = createWorkbenchTools({
   getWorkspace: () => shim.getWorkspaceDirectory(),
@@ -1592,6 +1605,14 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 403, { ok: false, error: "Forbidden origin" });
       }
       const route = pathname.slice("/api/workbench/".length);
+      if (route === "automations" && req.method === "GET") {
+        return sendJson(res, 200, workbenchAutomations());
+      }
+      if (route === "automations" && req.method === "POST") {
+        const input = await readJsonBody(req);
+        if (!input || typeof input !== "object") return sendJson(res, 400, {error:"Invalid request"});
+        return sendJson(res, 200, workbenchAutomations(input));
+      }
       if (req.method === "GET") {
         if (route === "sessions") return sendJson(res, 200, await workbenchSessions.list());
         if (route === "session") {
