@@ -13,7 +13,9 @@
     agents: "M9 6h12 M9 12h12 M9 18h12 M3 6h2 M3 12h2 M3 18h2",
     plus: "M12 5v14 M5 12h14",
     folder: "M3 20V5h7l2 3h9v12z",
-    pin: "m9 3 6 0 0 4 3 5v2H6v-2l3-5z M12 14v7",
+    pin: "M14 3l7 7-3 1-4 4-.5 4.5-9-9L9 10l4-4z M9 15l-6 6",
+    pinned: "M8 3h8v2l-1 1v4l3 4v1H6v-1l3-4V6L8 5z M12 15v6",
+    send: "M12 20V4m-7 7 7-7 7 7",
     close: "m6 6 12 12 M18 6 6 18",
     refresh: "M20 8a8 8 0 1 0 0 8 M20 4v4h-4",
     terminal: "M3 4h18v16H3z M7 8l4 4-4 4 M13 16h4",
@@ -123,16 +125,17 @@
       container: fileBody, request: api, workspace, locale,
       chooseViewer: (ws, path) => options.chooseViewer(ws, path) || showError()
     });
+    const parents = [];
+    const terminalBody = element("div", "ce-terminal-slot");
+    let terminalFrame = 0;
+    let placed = "";
     const chatBody = element("div", "ce-wb-chat");
     const toolBody = element("div", "ce-wb-tools");
     const toast = element("div", "ce-wb ce-wb-toast");
     toast.setAttribute("role", "status");
     toast.hidden = true;
     const toolButtons = {
-      terminal: button(terminal, async () => {
-        if (!await whenWorkspaceReady(true)) return showError();
-        options.openTerminal(workspace) || showError();
-      }, "terminal", "tool"),
+      terminal: button(terminal, () => setTool("terminal"), "terminal", "tool"),
       files: button(files, () => setTool("files"), "folder", "tool"),
       chat: button(sideChat, () => setTool("chat"), "chat", "tool")
     };
@@ -143,7 +146,7 @@
       if (rightView === "tools" && tool === "files") void refreshFiles();
     }, "refresh", "icon"), right.header.lastChild);
     left.outer.append(sessionBody);
-    right.outer.append(toolBody, agentBody, fileBody, chatBody);
+    right.outer.append(toolBody, agentBody, fileBody, chatBody, terminalBody);
     document.body.append(scrim, left.outer, right.outer, toast);
     document.body.classList.add("ce-wb-mounted");
     chatToggle.setAttribute("aria-controls", left.outer.id);
@@ -156,6 +159,33 @@
       onError: showError
     });
     updatePanels();
+
+    function layoutTerminal() {
+      cancelAnimationFrame(terminalFrame);
+      const visible = !right.outer.inert && rightView === "tools" && tool === "terminal"
+        && !workspaceSwitching && !workspaceFailed;
+      terminalBody.hidden = !visible;
+      if (!visible) {
+        if (placed) options.positionTerminal("", 0, 0, 0, 0);
+        placed = "";
+        return;
+      }
+      terminalFrame = requestAnimationFrame(() => {
+        const box = terminalBody.getBoundingClientRect();
+        const fraction = (n, size) => Math.round(10000 * Math.min(1, Math.max(0, n / size)));
+        const x = fraction(box.left, innerWidth), y = fraction(box.top, innerHeight);
+        const w = fraction(box.right, innerWidth) - x, h = fraction(box.bottom, innerHeight) - y;
+        const key = JSON.stringify([workspace,x,y,w,h]);
+        if (w <= 0 || h <= 0 || placed === key) return;
+        if (options.positionTerminal(workspace, x, y, w, h)) placed = key;
+        else showError();
+      });
+    }
+    new ResizeObserver(layoutTerminal).observe(terminalBody);
+    window.addEventListener("resize", layoutTerminal);
+    right.outer.addEventListener("transitionend", layoutTerminal);
+    window.addEventListener("ce:terminal-close", () => { if (tool === "terminal") setTool(null); });
+    window.addEventListener("pagehide", () => options.positionTerminal("",0,0,0,0));
 
     function sync() {
       const activeId = root.dataset.ceActiveThread;
@@ -290,6 +320,7 @@
       openProjects.add(path);
       if (!left.outer.inert) loadSessions();
       explorer.setWorkspace(path);
+      layoutTerminal();
     }
 
     function setThread(id, followWorkspace = true) {
@@ -346,6 +377,7 @@
     }
 
     function updateFileVisibility() {
+      layoutTerminal();
       const selected = rightView === "tools" && tool === "files";
       fileBody.hidden = !selected || workspaceSwitching || workspaceFailed;
       toolButtons.files.setAttribute("aria-busy", String(selected && workspaceSwitching));
@@ -369,6 +401,8 @@
       try {
         await whenWorkspaceReady();
         const result = await api("open", { id, parentId });
+        if (parentId) parents.push({id, parentId});
+        else parents.length = 0;
         updateWorkspace(result.workspace);
         setThread(id, false);
         if (!wide.matches) closeDrawer();
@@ -380,6 +414,7 @@
         await whenWorkspaceReady();
         const result = await api("new", path ? { workspace: path } : {});
         updateWorkspace(result.workspace);
+        parents.length = 0;
         setThread(null);
         if (!wide.matches) closeDrawer();
       } catch (_) { showError(); }
@@ -412,7 +447,7 @@
           await changePin(entry.id, !entry.pinned);
         } catch (_) { showError(); }
         finally { togglePin.disabled = false; }
-      }, "pin", "icon");
+      }, entry.pinned ? "pinned" : "pin", "icon");
       togglePin.setAttribute("aria-pressed", String(entry.pinned));
       line.append(row, togglePin);
       return line;
@@ -450,14 +485,17 @@
         group.append(line);
         if (!expanded) continue;
         const children = element("div", "ce-wb-project-threads");
-        const groupSessions = sessions.filter(entry => entry.workspace === project.path);
+        const groupSessions = sessions.filter(entry => !entry.pinned && entry.workspace === project.path);
         if (groupSessions.length) children.append(...groupSessions.map(threadRow));
         else note(children, noThreads);
         group.append(children);
       }
-      const latest = section(list, recent);
-      if (!sessions.length) note(latest, noThreads);
-      else latest.append(...sessions.map(threadRow));
+      const other = sessions.filter(entry => !entry.pinned && !entry.workspace);
+      if (other.length || !sessions.length) {
+        const latest = section(list, recent);
+        if (!sessions.length) note(latest, noThreads);
+        else latest.append(...other.map(threadRow));
+      }
       sessionBody.replaceChildren(list);
     }
 
@@ -528,27 +566,13 @@
     }
 
     const sideChats = new Map();
-    const sideRequests = new Map();
-
-    function rpc(method, params) {
-      const id = "android-side-" + crypto.getRandomValues(new Uint32Array(4)).join("-");
-      return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
-          sideRequests.delete(id);
-          reject(new Error(error));
-        }, 45000);
-        sideRequests.set(id, response => {
-          clearTimeout(timer);
-          sideRequests.delete(id);
-          if (response.error) reject(new Error(response.error.message || error));
-          else resolve(response.result);
-        });
-        window.__CE_VSCODE_API__.postMessage({type:"mcp-request", hostId:"local", request:{id, method, params}});
-      });
+    // Use the extension request client for transfer acknowledgements and reassembly.
+    async function rpc(method, params) {
+      if (!window.__ceSideRequest) throw Error(error);
+      return window.__ceSideRequest(method, params);
     }
 
     function sideEvent(msg) {
-      if (msg.type === "mcp-response") return sideRequests.get(String(msg.message?.id))?.(msg.message);
       if (msg.type !== "mcp-notification") return;
       const p = msg.params;
       if (!p?.threadId) return;
@@ -571,110 +595,345 @@
       if (!parentId) return note(chatBody, locale === "zh" ? "先打开一个本地会话，再从这里追问。" : openThread);
       const view = element("div", "ce-side-view");
       const chat = {view, id:null, turn:null};
+      const current = () => sideChats.get(parentId) === chat;
+      const tr = (zh, en, ar) => locale === "zh" ? zh : locale === "ar" ? ar : en;
+      const header = element("div","ce-side-heading");
+      const save = button(tr("存为对话","Save as chat","حفظ كمحادثة"), persist);
+      const discard = button(tr("丢弃对话","Discard","تجاهل"), dispose);
+      save.disabled = true;
+      const status = element("div","ce-side-status",loading);
+      status.setAttribute("role","status");
+      const log = element("div","ce-side-log");
+      log.setAttribute("role","log");
+      const source = element("details","ce-side-history");
+      const title = element("summary","ce-wb-ellip", sideChat);
+      source.append(title);
+      log.append(source);
+      header.append(discard, save);
+      view.append(header, log, status);
       sideChats.set(parentId, chat);
       chatBody.append(view);
-      note(view, loading);
-      try {
-        if (!await whenWorkspaceReady(true) || sideChats.get(parentId) !== chat) throw Error(error);
-        const {thread} = await rpc("thread/fork", {
-          threadId: parentId, ephemeral:true, excludeTurns:true, threadSource:"side_chat",
-          developerInstructions:"This is a temporary side chat attached to the source conversation. Use its inherited context. Only answer the new side question. Do not continue work from the parent unless explicitly asked."
-        });
-        if (!thread?.id || thread.id === parentId || !thread.ephemeral) throw Error(error);
-        chat.id = thread.id;
-        if (sideChats.get(parentId) !== chat) {
-          await rpc("thread/unsubscribe", {threadId: chat.id});
-          return;
-        }
-      } catch (e) {
-        sideChats.delete(parentId);
-        view.replaceChildren(button(refresh, startSideChat, "refresh"));
-        note(view, e.message || error);
-        return;
-      }
-      const header = element("div", "ce-side-heading");
-      const title = sessions.find(s => s.id === parentId)?.title || sideChat;
-      const log = element("div", "ce-side-log");
-      log.setAttribute("role","log");
-      const status = element("div","ce-side-status");
-      status.setAttribute("role", "status");
+      const messages = [];
+      let busy = false, saving = false, boundary, fork, settings, savedId;
+      const model = element("select");
+      const effort = element("select");
       const input = element("textarea", "ce-side-input");
-      input.rows = 2;
-      input.placeholder = locale === "zh" ? "在这里追问…" : "Ask a side question…";
-      const send = button(locale === "zh" ? "发送" : "Send", submit, null, "send");
-      send.disabled = true;
-      const stop = button(locale === "zh" ? "停止" : "Stop", interrupt, "close", "icon");
-      stop.hidden = true;
+      const attachments = element("div","ce-side-attachments");
+      const files = element("input");
+      files.type = "file";
+      files.multiple = true;
+      files.accept = "image/png,image/jpeg,image/webp";
+      files.hidden = true;
+      const attach = button(tr("添加图片","Add images","إضافة صور"), () => files.click(), "plus", "icon");
+      const send = button(tr("发送","Send","إرسال"), submit, "send", "icon");
+      const stop = button(tr("停止","Stop","إيقاف"), interrupt, "close", "icon");
       const composer = element("div","ce-side-composer");
-      composer.append(input, send, stop);
-      header.append(element("strong", "ce-wb-ellip", title), button(endSideChat, async () => {
-        if (chat.turn) await interrupt();
-        sideChats.delete(parentId);
-        rpc("thread/unsubscribe", {threadId:chat.id}).catch(showError);
-        if (threadId === parentId) { chatBody.replaceChildren(); setTool(null); }
-      }, "close", "icon"));
-      view.replaceChildren(header, log, status, composer);
+      const controls = element("div","ce-side-controls");
       const answers = new Map();
-      let busy = false;
-      function update() {
-        send.disabled = busy || !input.value.trim();
-        send.hidden = busy;
-        stop.hidden = !busy;
-        stop.disabled = !chat.turn;
-      }
+      let images = [], reading = false;
       chat.update = update;
-      input.addEventListener("input",update);
-      input.addEventListener("keydown", e => {
-        if (!e.isComposing && e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-          e.preventDefault();
-          submit();
-        }
-      });
-      chat.answer = (id, text, append) => {
-        if (!text) return;
-        if (!answers.has(id)) {
-          const message = element("div","ce-side-answer");
-          answers.set(id,message);
-          log.append(message);
-        }
-        const message = answers.get(id);
-        message.textContent = append ? message.textContent + text : text;
-        log.scrollTop = log.scrollHeight;
-      };
       chat.finish = message => {
         busy = false;
         chat.turn = null;
         status.textContent = message || "";
         update();
       };
+      chat.answer = (id, text, append) => {
+        if (!text) return;
+        if (!answers.has(id)) {
+          const item = {type:"message",role:"assistant",content:[{type:"output_text",text:""}]};
+          const node = element("div","ce-side-answer");
+          answers.set(id,{node,item});
+          messages.push(item);
+          log.append(node);
+        }
+        const {node,item} = answers.get(id);
+        node.textContent = append ? node.textContent + text : text;
+        item.content[0].text = node.textContent;
+        log.scrollTop = log.scrollHeight;
+      };
+
+      try {
+        settings = window.__ceSourceSettings?.(parentId) || {};
+        title.textContent = settings.title || sessions.find(s => s.id === parentId)?.title || sideChat;
+        // Freeze the fork immediately, before any workspace selection or model-list round trip.
+        const params = {threadId:parentId, ephemeral:true, excludeTurns:true, threadSource:"side_chat",
+          model:settings.model || undefined, cwd:settings.cwd || undefined,
+          developerInstructions:"This is a temporary side chat. Answer the new side question using inherited context. Do not continue the parent task unless asked."};
+        const creating = rpc("thread/fork", params);
+        const snapshot = rpc("thread/turns/list",{threadId:parentId,limit:1,sortDirection:"desc",itemsView:"summary"})
+          .then(r => r.data[0], () => null);
+        fork = await creating;
+        if (!fork.thread?.id || fork.thread.id === parentId || !fork.thread.ephemeral) throw Error(error);
+        chat.id = fork.thread.id;
+        if (!current()) return release();
+        const latest = await snapshot;
+
+        if (!current()) return;
+        boundary = settings.lastTurnId || latest?.id;
+        if (!boundary) throw Error(error);
+        if (latest?.status === "inProgress" && latest.id === boundary) {
+          // An in-progress turn is not a legal lastTurnId. Capture its visible prefix for saving.
+          const cut = await rpc("thread/turns/list",{threadId:parentId,limit:2,sortDirection:"desc",itemsView:"full"});
+          if (cut.data[0]?.id !== boundary) throw Error(error);
+          if (!current()) return;
+          chat.prefix = visibleItems(cut.data[0]);
+          boundary = cut.data[1]?.id || null;
+        }
+        const selected = settings.model || fork.model;
+        const selectedEffort = settings.effort || fork.reasoningEffort;
+        model.setAttribute("aria-label",tr("模型","Model","النموذج"));
+        effort.setAttribute("aria-label",tr("推理强度","Reasoning","التفكير"));
+        model.add(new Option(selected,selected));
+        const labels = locale === "zh" ? {none:"无",minimal:"最低",low:"轻度",medium:"中等",high:"高",xhigh:"极高"} : {};
+        function setEfforts(values, value) {
+          effort.replaceChildren();
+          const choices = new Set(values);
+          if (value) choices.add(value);
+          for (const key of choices) effort.add(new Option(labels[key] || key,key,false,key === value));
+          effort.hidden = !choices.size;
+        }
+        setEfforts([],selectedEffort);
+        async function loadModels() {
+          const models = new Map();
+          let cursor;
+          do {
+            const page = await rpc("model/list",{cursor});
+            for (const m of page.data) {
+              const id = m.model || m.id;
+              if (m.hidden || models.has(id)) continue;
+              models.set(id,m);
+              if (id === selected) model.options[0].text = m.displayName || id;
+              else model.add(new Option(m.displayName || id,id));
+            }
+            cursor = page.nextCursor;
+          } while (cursor && current());
+          const refreshEffort = value => {
+            const m = models.get(model.value);
+            setEfforts((m?.supportedReasoningEfforts || []).map(e => e.reasoningEffort), value || m?.defaultReasoningEffort);
+          };
+          refreshEffort(selectedEffort);
+          model.onchange = () => refreshEffort(model.value === selected ? selectedEffort : null);
+        }
+        status.textContent = "";
+        loadModels().catch(e => { status.textContent = e.message; });
+      } catch (e) {
+        if (!current()) return;
+        sideChats.delete(parentId);
+        release();
+        view.replaceChildren(button(refresh, startSideChat, "refresh"));
+        note(view, e.message || error);
+        return;
+      }
+
+      input.rows = 2;
+      input.placeholder = tr("提出后续要求","Ask a follow-up","اطرح سؤالاً آخر");
+      controls.append(attach,model,effort,send,stop);
+      composer.append(element("div","ce-side-project",labelFor(fork.cwd || workspace)), attachments, files, input, controls);
+      view.append(composer);
+      input.addEventListener("input", () => {
+        input.style.height = "auto";
+        input.style.height = input.scrollHeight + "px";
+        update();
+      });
+      input.addEventListener("keydown", e => {
+        if (!e.isComposing && e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+          e.preventDefault();
+          submit();
+        }
+      });
+      files.onchange = async () => {
+        reading = true;
+        update();
+        try {
+          for (const file of files.files) {
+            if (!/^image\/(png|jpeg|webp)$/.test(file.type)) continue;
+            const url = await new Promise((resolve,reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(reader.result);
+              reader.onerror = () => reject(reader.error);
+              reader.readAsDataURL(file);
+            });
+            images.push(url);
+          }
+        } catch (e) { status.textContent = e.message; }
+        finally { files.value = ""; reading = false; renderImages(); }
+      };
+      function renderImages() {
+        attachments.replaceChildren();
+        images.forEach((url,index) => {
+          const remove = button(close, () => { images.splice(index,1); renderImages(); }, "close","icon");
+          const img = element("img");
+          img.src = url;
+          remove.prepend(img);
+          attachments.append(remove);
+        });
+        update();
+      }
+      function update() {
+        send.disabled = saving || reading || busy || (!input.value.trim() && !images.length);
+        send.hidden = busy;
+        stop.hidden = !busy;
+        stop.disabled = !chat.turn;
+        save.disabled = busy || saving || !messages.length || (!boundary && !chat.prefix);
+        discard.disabled = saving;
+        attach.disabled = saving || reading;
+        model.disabled = effort.disabled = saving;
+      }
+      update();
+
+      function visibleItems(turn) {
+        const items = [];
+        for (const item of turn.items || []) {
+          if (item.type === "agentMessage" && item.text) {
+            items.push({type:"message", role:"assistant",content:[{type:"output_text",text:item.text}]});
+          } else if (item.type === "userMessage") {
+            const content = item.content.flatMap(part => {
+              if (part.type === "text") return [{type:"input_text",text:part.text}];
+              if (part.type === "image") return [{type:"input_image",image_url:part.url}];
+              return part.path ? [{type:"input_text",text:part.path}] : [];
+            });
+            if (content.length) items.push({type:"message",role:"user",content});
+          }
+        }
+        return items;
+      }
+      source.ontoggle = async () => {
+        if (!source.open || source.childElementCount > 1) return;
+        const history = element("div","ce-side-source",loading);
+        source.append(history);
+        try {
+          let cursor, found = !boundary;
+          const groups = [];
+          while (boundary && current()) {
+            const page = await rpc("thread/turns/list",{threadId:parentId,limit:10,sortDirection:"desc",itemsView:"full",cursor});
+            for (const turn of page.data) {
+              if (turn.id === boundary) found = true;
+              if (found) groups.push(visibleItems(turn));
+            }
+            cursor = page.nextCursor;
+            if (!cursor) break;
+          }
+          history.replaceChildren();
+          if (!found) throw Error(error);
+          for (const group of [...groups.reverse(),chat.prefix || []]) {
+            for (const item of group) {
+              const row = element("div",item.role === "user" ? "ce-side-question" : "ce-side-answer");
+              for (const part of item.content) {
+                if (part.text) row.append(document.createTextNode(part.text));
+                if (part.image_url?.startsWith("data:image/")) {
+                  const image = element("img");
+                  image.src = part.image_url;
+                  row.append(image);
+                }
+              }
+              history.append(row);
+            }
+          }
+        } catch (e) { history.textContent = e.message; }
+      };
       async function interrupt() {
         if (!chat.turn) return;
-        try { await rpc("turn/interrupt", {threadId:chat.id,turnId:chat.turn}); }
+        try { await rpc("turn/interrupt",{threadId:chat.id,turnId:chat.turn}); }
         catch (e) { status.textContent = e.message; }
+      }
+      function release() {
+        if (chat.id) rpc("thread/unsubscribe",{threadId:chat.id}).catch(showError);
+      }
+      function dispose() {
+        if (!current() || saving) return;
+        sideChats.delete(parentId);
+        if (chat.turn) interrupt().finally(release);
+        else release();
+        if (chatBody.contains(view)) {
+          view.remove();
+          if (tool === "chat") setTool(null);
+        }
+      }
+      async function persist() {
+        if (!current() || save.disabled) return;
+        saving = true;
+        update();
+        status.textContent = loading;
+        try {
+          if (!savedId) {
+            const params = {model:model.value, cwd:fork.cwd, ephemeral:false, threadSource:"user"};
+            const result = boundary
+              ? await rpc("thread/fork",{...params,threadId:parentId,lastTurnId:boundary,excludeTurns:true})
+              : await rpc("thread/start",params);
+            savedId = result.thread.id;
+            if (!savedId || savedId === parentId || savedId === chat.id || result.thread.ephemeral) {
+              savedId = null;
+              throw Error(error);
+            }
+          }
+          await rpc("thread/inject_items",{threadId:savedId,items:[...(chat.prefix || []),...messages]});
+          saving = false;
+          dispose();
+          const name = messages[0].content.find(item => item.text)?.text.split("\n")[0] || title.textContent;
+          await rpc("thread/name/set",{threadId:savedId,name:sideChat + " · " + name}).catch(showError);
+          await loadSessions();
+          if (threadId === parentId && !right.outer.inert && rightView === "tools" && !tool) {
+            closeDrawer("right");
+            window.__ceNavigate?.("/local/" + savedId);
+          }
+        } catch (e) {
+          saving = false;
+          status.textContent = e.message;
+          update();
+        }
       }
       async function submit() {
         const text = input.value.trim();
-        if (busy || !text || sideChats.get(parentId) !== chat || threadId !== parentId) return;
+        if (!current() || send.disabled || threadId !== parentId) return;
+        const urls = images;
+        const parts = urls.map(url => ({type:"image",url}));
+        if (text) parts.push({type:"text",text,text_elements:[]});
+        const content = urls.map(image_url => ({type:"input_image",image_url}));
+        if (text) content.push({type:"input_text",text});
+        const message = {type:"message", role:"user", content};
+        messages.push(message);
         busy = true;
+        images = [];
         input.value = "";
-        update();
-        const question = element("div","ce-side-question", text);
+        input.style.height = "";
+        renderImages();
+        const question = element("div","ce-side-question",text);
+        for (const url of urls) {
+          const img = element("img");
+          img.src = url;
+          question.prepend(img);
+        }
         log.append(question);
         log.scrollTop = log.scrollHeight;
         status.textContent = running;
         try {
-          const {turn} = await rpc("turn/start", {threadId:chat.id, input:[{type:"text", text, text_elements:[]}]});
-          if (busy) { chat.turn = turn.id; update(); }
+          const {turn} = await rpc("turn/start",{threadId:chat.id,input:parts,model:model.value,effort:effort.value || undefined});
+          if (!current()) {
+            chat.turn = turn.id;
+            await interrupt();
+          } else if (busy) {
+            chat.turn = turn.id;
+            update();
+          }
         } catch (e) {
+          messages.splice(messages.indexOf(message),1);
           question.remove();
-          if (!input.value) input.value = text;
+          input.value = text + input.value;
+          images.unshift(...urls);
           chat.finish(e.message);
+          renderImages();
         }
       }
     }
 
     function setTool(kind) {
       tool = kind;
+      toolButtons.terminal.setAttribute("aria-pressed", String(kind === "terminal"));
+      if (kind === "terminal") whenWorkspaceReady(true).then(ok => {
+        if (ok) layoutTerminal();
+        else if (tool === "terminal") showError();
+      });
       toolButtons.files.setAttribute("aria-pressed", String(kind === "files"));
       toolButtons.chat.setAttribute("aria-pressed", String(kind === "chat"));
       updatePanels();
@@ -726,6 +985,27 @@
       },
       setWorkspace: updateWorkspace,
       onRoute,
+      systemBack() {
+        if (drawer || rightView) {
+          if (rightView === "tools" && tool) {
+            if (tool !== "files" || !explorer.back()) setTool(null);
+          } else closeDrawer(rightView ? "right" : "left");
+          return;
+        }
+        const route = root.dataset.ceRoute;
+        if (threadId || (route && route !== "/")) {
+          const source = parents.at(-1);
+          if (source && source.id === threadId) {
+            parents.pop();
+            window.__ceNavigate?.("/local/" + source.parentId);
+          } else {
+            parents.length = 0;
+            window.__ceNavigate?.("/");
+          }
+          return;
+        }
+        if (route === "/") return "home";
+      },
       onBack() {
         if (!backEntry) return false;
         if (rightView === "tools" && tool === "files" && explorer.back()) {

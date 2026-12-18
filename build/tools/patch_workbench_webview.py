@@ -12,8 +12,25 @@ ROUTER_REPLACEMENT = b"""let eB=k;
   const root = document.getElementById("root");
   if (!root) return;
   root.setAttribute("data-ce-active-thread", eU && (!k || k === "local") ? eU : "");
-  return () => root.removeAttribute("data-ce-active-thread");
-}, [eU, k]);
+  root.dataset.ceRoute = eT.pathname;
+  window.__ceNavigate = path => eP(path);
+  window.__ceSideRequest = (method, params) => n("Dgwo").V(eA, "local").sendRequest(method, params);
+  window.__ceSourceSettings = id => {
+    const manager = n("Dgwo").V(eA, "local");
+    const meta = manager.getCachedConversationMetadata(id);
+    if (!meta) return {};
+    const chat = manager.getConversation(id);
+    const settings = chat?.latestCollaborationMode?.settings;
+    return {model: settings?.model || meta.latestModel, effort: settings?.reasoning_effort ?? chat?.latestReasoningEffort,
+            cwd: meta.cwd, title: meta.title, lastTurnId: meta.latestTurnId};
+  };
+  return () => {
+    root.removeAttribute("data-ce-active-thread");
+    delete window.__ceSideRequest;
+    delete window.__ceSourceSettings;
+    delete window.__ceNavigate;
+  };
+}, [eU, k, eA, eP, eT.pathname]);
 eC[11]!==S"""
 THREAD_MENU_ANCHOR = b"let nO=ts;tC[175]!==nj"
 THREAD_MENU_REPLACEMENT = b"""let nO=async (...args) => {

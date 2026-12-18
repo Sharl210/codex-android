@@ -72,11 +72,11 @@ with zipfile.ZipFile(apk, "r") as z:
         if z.read(entry) != expected:
             sys.exit("[verify] FAIL packaged workbench file differs from source: " + entry)
     if not any(
-        b"Lcom/ce/ide/ui/terminal/TerminalActivity;\0" in z.read(entry)
+        b"Lcom/ce/ide/ui/terminal/TerminalPanel;\0" in z.read(entry)
         for entry in names if entry.startswith("classes") and entry.endswith(".dex")
     ):
-        sys.exit("[verify] FAIL native terminal Activity is missing from DEX")
-    print("[verify] current workbench resources and native terminal Activity are packaged")
+        sys.exit("[verify] FAIL embedded terminal panel is missing from DEX")
+    print("[verify] current workbench resources and embedded terminal panel are packaged")
 
     for stored_asset in (
         "assets/env/bootstrap/bootstrap.tar.gz",

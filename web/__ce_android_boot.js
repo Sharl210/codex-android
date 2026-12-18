@@ -1721,6 +1721,20 @@
     if (workbench) workbench.sync();
   }
 
+  window.__ceSystemBack = function () {
+    if (wsPopoverEl?.classList.contains("open")) return closeWorkspacePopover();
+    if (backdropEl?.classList.contains("open")) return closeDialog();
+    if (subSheetEl?.classList.contains("open")) return closeSubPanelSheet();
+    const popup = [...document.querySelectorAll('[role="menu"], [role="listbox"], [role="dialog"], [data-radix-popper-content-wrapper]')]
+      .reverse().find(el => el.getClientRects().length && !el.closest('[inert],[aria-hidden="true"]'));
+    if (popup) {
+      const target = popup.contains(document.activeElement) ? document.activeElement : popup;
+      target.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", code:"Escape", bubbles:true, cancelable:true}));
+      return;
+    }
+    return workbench?.systemBack();
+  };
+
   window.addEventListener("popstate", function () {
     if (suppressPopStateCount > 0) {
       suppressPopStateCount--;
@@ -1798,11 +1812,11 @@
           if (typeof window.__ceOpenAndroidPlugins === "function") window.__ceOpenAndroidPlugins();
           else showToast(t("bridgeUnavailable"));
         },
-        openTerminal: function (workspace) {
+        positionTerminal: function (workspace, x, y, width, height) {
           var bridge = getBridge();
           try {
-            return Boolean(BRIDGE_TOKEN && bridge && typeof bridge.openNativeTerminal === "function" &&
-              bridge.openNativeTerminal(BRIDGE_TOKEN, workspace));
+            return Boolean(BRIDGE_TOKEN && bridge && typeof bridge.positionTerminal === "function" &&
+              bridge.positionTerminal(BRIDGE_TOKEN, workspace, x, y, width, height));
           } catch (_) { return false; }
         },
         chooseViewer: function (workspace, path) {

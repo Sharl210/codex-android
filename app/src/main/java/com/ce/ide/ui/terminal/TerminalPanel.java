@@ -2,9 +2,8 @@ package com.ce.ide.ui.terminal;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.res.Configuration;
 import android.net.Uri;
-import android.os.Bundle;
+import android.widget.FrameLayout;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
@@ -40,8 +39,33 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /** Local PTY and a packaged terminal renderer, with no shell API on the Codex WebView. */
-public final class TerminalActivity extends Activity {
-    public static final String EXTRA_WORKSPACE = "com.ce.ide.terminal.workspace";
+public final class TerminalPanel {
+    private final Activity host;
+    private final FrameLayout parent;
+    private final String path;
+    private final Runnable onClose;
+    private AlertDialog prompt;
+
+    public TerminalPanel(Activity host, FrameLayout parent, String path, Runnable onClose) {
+        this.host = host;
+        this.parent = parent;
+        this.path = path;
+        this.onClose = onClose;
+    }
+
+    public boolean matches(String value) { return path.equals(value); }
+
+    public void place(FrameLayout.LayoutParams bounds) {
+        if (web == null) open();
+        if (web == null) return;
+        if (web.getParent() == null) parent.addView(web, bounds);
+        else web.setLayoutParams(bounds);
+    }
+
+    private void finish() {
+        if (!closed) onClose.run();
+    }
+
     private static final Uri ORIGIN = Uri.parse("https://ce-terminal.invalid");
     private static final String INDEX = ORIGIN + "/index.html";
     private static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';"
@@ -100,18 +124,15 @@ public final class TerminalActivity extends Activity {
         }
     }
 
-    @Override
-    protected void onCreate(Bundle savedState) {
-        super.onCreate(savedState);
+    private void open() {
         locale = Locale.getDefault().toLanguageTag();
         chinese = "zh".equals(Locale.getDefault().getLanguage());
-        theme = new ThemeManager(this);
-        theme.applyToActivity(this);
+        theme = new ThemeManager(host);
 
         try {
-            workspace = validatedWorkspace(getIntent().getStringExtra(EXTRA_WORKSPACE));
+            workspace = validatedWorkspace(path);
         } catch (IOException err) {
-            new AlertDialog.Builder(this)
+            new AlertDialog.Builder(host)
                     .setTitle(tr("终端", "Terminal"))
                     .setMessage(tr("无法打开当前工作区。", "The current workspace could not be opened."))
                     .setPositiveButton(android.R.string.ok, (dialog, which) -> finish())
@@ -125,7 +146,7 @@ public final class TerminalActivity extends Activity {
             confirmed = true;
             return;
         }
-        AlertDialog prompt = new AlertDialog.Builder(this)
+        prompt = new AlertDialog.Builder(host)
                 .setTitle(tr("打开本地终端？", "Open local terminal?"))
                 .setMessage(workspace.getAbsolutePath() + "\n\n" + tr(
                         "终端命令以应用权限运行。返回后继续运行，关闭标签才结束。",
@@ -148,7 +169,7 @@ public final class TerminalActivity extends Activity {
         File candidate = requestedPath.getCanonicalFile();
         File storage = new File("/storage").getCanonicalFile();
         File shared = Environment.getExternalStorageDirectory().getCanonicalFile();
-        File privateWorkspace = new File(getFilesDir(), "workspace").getCanonicalFile();
+        File privateWorkspace = new File(host.getFilesDir(), "workspace").getCanonicalFile();
         if (!candidate.isDirectory() || !candidate.canRead()
                 || !(strictlyInside(storage, candidate) || strictlyInside(shared, candidate)
                         || strictlyInside(privateWorkspace, candidate) || privateWorkspace.equals(candidate))) {
@@ -167,7 +188,7 @@ public final class TerminalActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     private void buildWebView() {
-        web = new WebView(this);
+        web = new WebView(host);
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setAllowFileAccess(false);
@@ -190,7 +211,7 @@ public final class TerminalActivity extends Activity {
                         && ORIGIN.getEncodedAuthority().equals(url.getEncodedAuthority())
                         && url.getQuery() == null) {
                     try {
-                        InputStream asset = getAssets().open("web/terminal" + url.getPath());
+                        InputStream asset = host.getAssets().open("web/terminal" + url.getPath());
                         return new WebResourceResponse(mime, "UTF-8", 200, "OK", ASSET_HEADERS, asset);
                     } catch (IOException ignored) {
                         // Return a local error rather than a network fallback.
@@ -226,7 +247,6 @@ public final class TerminalActivity extends Activity {
             }
         });
         lastStatus = tr("等待打开终端", "Waiting to open terminal");
-        setContentView(web);
         web.loadUrl(INDEX);
     }
 
@@ -278,7 +298,7 @@ public final class TerminalActivity extends Activity {
                 case "end":
                     if (current == null) return;
                     Tab target = current;
-                    new AlertDialog.Builder(this).setMessage(tr("结束终端 #", "End terminal #") + target.id + "?")
+                    new AlertDialog.Builder(host).setMessage(tr("结束终端 #", "End terminal #") + target.id + "?")
                         .setNegativeButton(android.R.string.cancel, null)
                         .setPositiveButton(android.R.string.ok, (dialog, which) -> {
                             target.closed = true;
@@ -294,7 +314,7 @@ public final class TerminalActivity extends Activity {
                     if (current == null) return;
                     Tab selected = current;
                     if (selected.shared) { selected.shared = false; renderTabs(); break; }
-                    new AlertDialog.Builder(this).setTitle("AI · #" + selected.id)
+                    new AlertDialog.Builder(host).setTitle("AI · #" + selected.id)
                         .setMessage(tr("允许本机 Codex 读取此标签的近期输出并输入命令，直到关闭共享或结束标签。请留意输出中的敏感信息。",
                             "Allow local Codex to read recent output and enter commands until sharing is disabled or this tab ends. Output may include sensitive data."))
                         .setNegativeButton(android.R.string.cancel, null)
@@ -380,7 +400,7 @@ public final class TerminalActivity extends Activity {
         volatile Size requestedSize;
         volatile Process process;
         volatile boolean closed;
-        TerminalActivity owner;
+        TerminalPanel owner;
         boolean shared, ai, active, started;
         final Runnable clearIndicator = () -> {
             ai = false;
@@ -392,8 +412,8 @@ public final class TerminalActivity extends Activity {
         long first, cursor;
         boolean inFlight, scheduled;
 
-        Tab(TerminalActivity activity) {
-            context = activity.getApplicationContext();
+        Tab(TerminalPanel activity) {
+            context = activity.host.getApplicationContext();
             workspace = activity.workspace;
             lastStatus = tr("正在启动…", "Starting…");
         }
@@ -692,18 +712,15 @@ public final class TerminalActivity extends Activity {
     }
 
 
-    @Override
-    public void onConfigurationChanged(Configuration configuration) {
-        super.onConfigurationChanged(configuration);
-        theme.updateContext(this);
-        theme.applyToActivity(this);
+    public void refreshTheme() {
+        theme.updateContext(host);
         if (web != null) theme.applyToWebView(web);
         send("theme", theme.getTheme());
     }
 
-    @Override
-    protected void onDestroy() {
+    public void dispose() {
         closed = true;
+        if (prompt != null) prompt.dismiss();
         main.removeCallbacksAndMessages(null);
         if (current != null && current.owner == this) current.owner = null;
         if (channel != null) {
@@ -721,6 +738,5 @@ public final class TerminalActivity extends Activity {
             web.destroy();
             web = null;
         }
-        super.onDestroy();
     }
 }

@@ -122,12 +122,14 @@ public final class AndroidBridge {
         return isAuthorized(token) && path != null && ui.chooseViewer(path);
     }
 
-    /** Opens the native terminal prompt. Shell input is accepted only by that activity. */
+    /** The main WebView can place the renderer but cannot send shell input. */
     @JavascriptInterface
-    public boolean openNativeTerminal(String token, String workspacePath) {
+    public boolean positionTerminal(String token, String workspacePath, int x, int y, int width, int height) {
         if (!isAuthorized(token) || workspacePath == null || workspacePath.length() > 4096
                 || workspacePath.indexOf('\0') >= 0) return false;
-        return ui.openNativeTerminal(workspacePath);
+        if (!workspacePath.isEmpty() && (x < 0 || y < 0 || width <= 0 || height <= 0
+                || width > 10000 - x || height > 10000 - y)) return false;
+        return ui.positionTerminal(workspacePath, x, y, width, height);
     }
 
     @JavascriptInterface

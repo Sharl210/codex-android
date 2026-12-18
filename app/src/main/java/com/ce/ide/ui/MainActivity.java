@@ -32,6 +32,7 @@ import com.ce.ide.shell.ShizukuBridge;
 import com.ce.ide.theme.ThemeManager;
 import com.ce.ide.ui.lifecycle.AppLifecycle;
 import com.ce.ide.ui.lifecycle.BackNavigator;
+import com.ce.ide.ui.terminal.TerminalPanel;
 import com.ce.ide.ui.lifecycle.ThemeRefresher;
 import com.ce.ide.ui.splash.SplashController;
 import com.ce.ide.ui.webview.AgyWebChromeClient;
@@ -73,6 +74,34 @@ public class MainActivity extends Activity
     private WebViewHost webViewHost;
     private SplashController splash;
     private FrameLayout rootLayout;
+    private TerminalPanel terminalPanel;
+    private final BackNavigator backNavigator = new BackNavigator();
+
+    public void positionTerminal(String path, int x, int y, int width, int height) {
+        android.webkit.WebView view = webViewHost == null ? null : webViewHost.getWebView();
+        if (path.isEmpty() || view == null) {
+            clearTerminal();
+            return;
+        }
+        if (terminalPanel != null && !terminalPanel.matches(path)) clearTerminal();
+        if (terminalPanel == null) {
+            terminalPanel = new TerminalPanel(this, rootLayout, path, () -> {
+                clearTerminal();
+                view.evaluateJavascript("window.dispatchEvent(new Event('ce:terminal-close'))", null);
+            });
+        }
+        FrameLayout.LayoutParams bounds = new FrameLayout.LayoutParams(
+                Math.round(width * view.getWidth() / 10000f), Math.round(height * view.getHeight() / 10000f));
+        bounds.gravity = android.view.Gravity.TOP | android.view.Gravity.LEFT;
+        bounds.leftMargin = view.getLeft() + Math.round(x * view.getWidth() / 10000f);
+        bounds.topMargin = view.getTop() + Math.round(y * view.getHeight() / 10000f);
+        terminalPanel.place(bounds);
+    }
+
+    private void clearTerminal() {
+        if (terminalPanel != null) terminalPanel.dispose();
+        terminalPanel = null;
+    }
 
     private boolean appLoaded = false;
     private int loadedGeneration = -1;
@@ -238,6 +267,7 @@ public class MainActivity extends Activity
 
     @Override
     protected void onDestroy() {
+        clearTerminal();
         if (activeActivity == this) {
             activeActivity = null;
         }
@@ -285,6 +315,7 @@ public class MainActivity extends Activity
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        if (terminalPanel != null) terminalPanel.refreshTheme();
         com.ce.ide.ui.webview.LocalAssetServer.setHostLocaleHint(
                 com.ce.ide.core.CoreEnvironment.resolveSystemLocaleTag());
         refreshTheme();
@@ -364,9 +395,13 @@ public class MainActivity extends Activity
 
     @Override
     public void onBackPressed() {
-        if (!BackNavigator.handle(webViewHost != null ? webViewHost.getWebView() : null)) {
-            super.onBackPressed();
-        }
+        backNavigator.handle(this, webViewHost == null ? null : webViewHost.getWebView());
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) backNavigator.reset();
+        return super.dispatchTouchEvent(event);
     }
 
     private void requestStoragePermissions() {

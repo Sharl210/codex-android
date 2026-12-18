@@ -482,8 +482,9 @@
     renderBreadcrumb();
     renderPreview();
     return { setWorkspace, refresh, back() {
-      if (!selected) return false;
-      jump(parentOf(selected));
+      if (!selected && !breadcrumbPath) return false;
+      if (!selected) expanded.delete(breadcrumbPath);
+      jump(parentOf(selected || breadcrumbPath));
       return true;
     }};
   }
