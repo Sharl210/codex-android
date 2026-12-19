@@ -9,20 +9,51 @@ MENU = "assets/async/391223.eff55bab8c.js"
 ASSETS = (COMPOSER, REQUEST, SETTINGS, CATALOG, NAVIGATION, MENU)
 
 # The dropdown owns its trigger, focus trap and post-close command queue.
+APPEARANCE = br"""
+function CePreferences({input=false,searchTargetId}) {
+  const [,refresh]=f.useReducer(v=>v+1,0);
+  f.useEffect(()=>{
+    window.addEventListener("ce:preferences",refresh);
+    return ()=>window.removeEventListener("ce:preferences",refresh);
+  },[]);
+  const {groups,preview,reset,change}=window.__ceAppearanceRows(input);
+  f.useEffect(()=>{
+    if(!searchTargetId)return;
+    const name=/code/.test(searchTargetId)?"codeSize":/font/.test(searchTargetId)?"size":/motion/.test(searchTargetId)?"motion":"theme";
+    document.getElementById("ce-pref-"+name)?.scrollIntoView({block:"center"});
+  },[searchTargetId]);
+  const row=({name,label,value,values})=>{
+    const triggerButton=(0,n.jsx)(eg.v,{children:values.find(([id])=>id===value)?.[1]??value});
+    const control=(0,n.jsx)(_.A,{align:"end",triggerButton,children:values.map(([id,text])=>
+      (0,n.jsx)(_.m.Item,{rightIconAsset:id===value?o.G:void 0,onSelect:()=>change(name,id),children:text},id))});
+    return (0,n.jsx)(w.G,{entry:{id:"ce-pref-"+name,title:{localizedText:label}},control},name);
+  };
+  return (0,n.jsxs)(er.X.Content,{className:"ce-appearance",children:[
+    !input&&(0,n.jsxs)("div",{className:"ce-type-preview",children:[
+      (0,n.jsx)("strong",{children:preview[0]}),(0,n.jsx)("p",{children:preview[1]}),(0,n.jsx)("code",{children:"let n = 1;"})]}),
+    ...groups.map(({title,rows})=>(0,n.jsxs)(er.X,{children:[
+      (0,n.jsx)(er.X.Header,{title}),(0,n.jsx)(er.X.Content,{children:(0,n.jsx)(B.t,{children:rows.map(row)})})
+    ]},title)),
+    !input&&(0,n.jsx)(T.$,{color:"ghost",onClick:()=>change("reset"),children:reset})
+  ]});
+}
+"""
+
 MENU_LEVEL = br"""
 function ceMenuGlyph(item) {
-  if (item.icon || item.message?.id!=="android.thread.label") return item.icon;
+  if (item.icon && item.id!=="delete-thread") return item.icon;
   const paths={
     "delete-thread":"M4 7H20M9 7V4H15V7M6 7L7 20H17L18 7M10 11V16M14 11V16",
     "select":"M4 4H20V20H4ZM8 12L11 15L16 9",
     "move-thread-to-project":"M3 5H10L12 8H21V19H3Z",
     "move-to-custom-section":"M4 6H20M4 12H13M4 18H13M17 10L21 14L17 18M13 14H21",
     "share-thread":"M5 12V20H19V12M12 15V3M7 8L12 3L17 8",
-    "open-in-new-window":"M10 5H4V20H19V14M12 12L21 3M14 3H21V10",
+    "pin-thread":"M7 4H17L16 6V12L19 15H5L8 12V6ZM12 15V21",
+    "unpin-thread":"M4 4L20 20M9 4H17L16 6V11M8 9V12L5 15H15M12 15V21",
     "fork":"M6 3V21M6 16Q18 16 18 5M14 8L18 4L22 8"
   };
   const path=paths[item.id];
-  return path?(0,r.jsx)("svg",{width:18,height:18,viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",
+  return path?(0,r.jsx)("svg",{"data-ce-action":item.id,width:18,height:18,viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",
     strokeWidth:1.7,strokeLinejoin:"round",strokeLinecap:"round",children:(0,r.jsx)("path",{d:path})}):void 0;
 }
 function CeMenuLevel({items, render}) {
@@ -164,11 +195,10 @@ CHANGES = {
     ],
     SETTINGS: [
         (b'function e0(e){let t,s,a,l,i,o,d,u,g,h,p=(0,r.c)(25)',
-         b'function e0(e){return window.__ceAppearanceRows?(0,n.jsx)(er.X.Content,{children:'
-         b'(0,n.jsx)("section",{ref:window.__ceAppearanceRows,"data-target":e.searchTargetId})}):'
+         APPEARANCE + b'function e0(e){return window.__ceAppearanceRows?(0,n.jsx)(CePreferences,e):'
          b'(0,n.jsx)(CeOriginalAppearance,e)}function CeOriginalAppearance(e){let t,s,a,l,i,o,d,u,g,h,p=(0,r.c)(25)'),
         (b'title:s,children:[e,a]}),i[6]=e',
-         b'title:s,children:[e,(0,n.jsx)("section",{ref:window.__ceInputRows}),a]}),i[6]=e'),
+         b'title:s,children:[e,window.__ceAppearanceRows&&(0,n.jsx)(CePreferences,{input:true}),a]}),i[6]=e'),
         (b'checked:S.has("persistent"),disabled:z||!C,onChange:e=>A("persistent",e)',
          b'checked:S.has("persistent"),disabled:N,onChange:e=>A("persistent",e)'),
     ],

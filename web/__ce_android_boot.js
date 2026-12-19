@@ -34,7 +34,7 @@
   var STRINGS = {
     timedOut: { es: "Tiempo de espera agotado", en: "Timed out", ar: "انتهت مهلة الانتظار" },
     selectWsAria: { es: "Seleccionar carpeta de trabajo", en: "Select workspace folder", ar: "اختيار مجلد العمل" },
-    workspaceTitle: { es: "Espacio de trabajo", en: "Workspace", ar: "مساحة العمل" },
+    workspaceTitle: { zh: "工作区", es: "Espacio de trabajo", en: "Workspace", ar: "مساحة العمل" },
     wsToastPrefix: { es: "Carpeta: ", en: "Workspace: ", ar: "مجلد العمل: " },
     wsSwitchErr: { es: "No se pudo cambiar la carpeta", en: "Failed to switch folder", ar: "تعذّر تغيير المجلد" },
     newFolder: { es: "Nueva carpeta…", en: "New folder…", ar: "مجلد جديد…" },
@@ -79,18 +79,18 @@
     saveErr: { es: "Error al guardar", en: "Save failed", ar: "فشل الحفظ" },
     attachFolder: { es: "Adjuntar carpeta", en: "Attach folder", ar: "إرفاق مجلد" },
     fileTooLargePrefix: { es: "Archivo mayor de 11 MB: ", en: "File exceeds 11 MB: ", ar: "الملف يتجاوز 11 ميجابايت: " },
-    otaChecking: { es: "Comprobando GitHub Releases…", en: "Checking GitHub Releases…", ar: "جارٍ التحقق من إصدارات GitHub…" },
-    otaDownloadingPrefix: { es: "Descargando v", en: "Downloading v", ar: "جارٍ تنزيل v" },
-    otaReadyPrefix: { es: "Nueva versión v", en: "New release v", ar: "الإصدار الجديد v" },
-    otaReadySuffix: { es: " verificada y lista para instalar", en: " verified and ready to install", ar: " تم التحقق منه وجاهز للتثبيت" },
-    otaIdleSuffix: { es: "Actualizaciones vía GitHub Releases", en: "GitHub Releases OTA", ar: "تحديثات هوائية عبر GitHub Releases" },
-    otaTitle: { es: "Actualizaciones de Codex", en: "Codex App Updates", ar: "تحديثات تطبيق Codex" },
-    otaInstallVerPrefix: { es: "Instalar v", en: "Install v", ar: "تثبيت v" },
-    otaCheckBtn: { es: "Buscar actualizaciones", en: "Check for updates", ar: "التحقق من التحديثات" },
-    otaBannerPrefix: { es: "Actualización v", en: "Update v", ar: "التحديث v" },
-    otaBannerSuffix: { es: " lista", en: " ready", ar: " جاهز" },
-    installBtn: { es: "Instalar", en: "Install", ar: "تثبيت" },
-    changesTitle: { es: "Diferencias", en: "Changes", ar: "التغييرات" }
+    otaChecking: { zh: "正在检查更新…", es: "Comprobando GitHub Releases…", en: "Checking GitHub Releases…", ar: "جارٍ التحقق من إصدارات GitHub…" },
+    otaDownloadingPrefix: { zh: "正在下载 v", es: "Descargando v", en: "Downloading v", ar: "جارٍ تنزيل v" },
+    otaReadyPrefix: { zh: "新版本 v", es: "Nueva versión v", en: "New release v", ar: "الإصدار الجديد v" },
+    otaReadySuffix: { zh: " 已可安装", es: " verificada y lista para instalar", en: " verified and ready to install", ar: " تم التحقق منه وجاهز للتثبيت" },
+    otaIdleSuffix: { zh: "通过 GitHub Releases 更新", es: "Actualizaciones vía GitHub Releases", en: "GitHub Releases OTA", ar: "تحديثات هوائية عبر GitHub Releases" },
+    otaTitle: { zh: "Codex 应用更新", es: "Actualizaciones de Codex", en: "Codex App Updates", ar: "تحديثات تطبيق Codex" },
+    otaInstallVerPrefix: { zh: "安装 v", es: "Instalar v", en: "Install v", ar: "تثبيت v" },
+    otaCheckBtn: { zh: "检查更新", es: "Buscar actualizaciones", en: "Check for updates", ar: "التحقق من التحديثات" },
+    otaBannerPrefix: { zh: "新版本 v", es: "Actualización v", en: "Update v", ar: "التحديث v" },
+    otaBannerSuffix: { zh: " 已就绪", es: " lista", en: " ready", ar: " جاهز" },
+    installBtn: { zh: "安装", es: "Instalar", en: "Install", ar: "تثبيت" },
+    changesTitle: { zh: "更新内容", es: "Diferencias", en: "Changes", ar: "التغييرات" }
   };
 
   function t(key) {
@@ -939,9 +939,7 @@
     if (accent) rules.push("html,body,#root {accent-color:"+accent+";--vscode-focusBorder:"+accent+"!important;--vscode-button-background:"+accent+"!important;--vscode-textLink-foreground:"+accent+"!important} .ce-wb-running{border-top-color:"+accent+"!important}");
     style.textContent=rules.join("\n");
     for (const field of document.querySelectorAll(".ProseMirror,textarea[data-pending-input-initialized]")) spellCheck(field,a.spell);
-    document.querySelectorAll(".ce-appearance select").forEach(el=>{
-      el.value=el.name==="theme"?themeMode():a[el.name];
-    });
+    window.dispatchEvent(new Event("ce:preferences"));
   }
   const originalSpell=new WeakMap();
   function spellCheck(field,value) {
@@ -974,57 +972,40 @@
   }
   window.__cePaintAppearance=paintAppearance;
   window.addEventListener("storage",e=>{if (e.key===appearanceKey) paintAppearance();});
-  window.__ceInputRows = box => window.__ceAppearanceRows(box,true);
-  window.__ceAppearanceRows = function (box,input=false) {
-    if (!box) return;
-    box.replaceChildren();
-    box.classList.add("ce-appearance");
+  window.__ceAppearanceRows = function (input=false) {
+    const groups=[],valuesNow=appearance();
     const tr=(zh,en)=>isZh?zh:en;
     const system=["system",tr("跟随系统","System")];
     const families=[["system",tr("默认","Default")],["sans",tr("无衬线","Sans serif")],
       ["serif",tr("衬线","Serif")],["monospace",tr("等宽","Monospace")],["rounded",tr("圆体","Rounded")]];
     const sizes=[11,12,13,14,15,16,17,18,20,22,24,26,28,32].map(i=>[i,i+" px"]);
-    const row=(name,label,values)=>{
-      const line=optionNode(box,"label");
-      optionNode(line,"span",label);
-      const select=optionNode(line,"select");
-      select.name=name;
-      for (const [key,text] of values) optionNode(select,"option",text).value=key;
-      select.value=name==="theme"?themeMode():appearance()[name];
-      select.onchange=()=>setAppearance(name,select.value);
-    };
+    const heading=title=>groups.push({title,rows:[]});
+    const row=(name,label,values)=>groups.at(-1).rows.push({
+      name,label,values:values.map(([id,text])=>[String(id),text]),
+      value:String(name==="theme"?themeMode():valuesNow[name])
+    });
+    const model={groups,change:setAppearance,reset:tr("恢复外观默认设置","Reset appearance"),
+      preview:[tr("新聊天","New chat"),tr("今天想做点什么？","What would you like to work on?")]};
     if (input) {
-      optionNode(box,"h3",tr("输入","Input"));
+      heading(tr("输入","Input"));
       row("spell",tr("输入拼写检查","Spell check"),[system,["on",tr("开启","On")],["off",tr("关闭","Off")]]);
-      return;
+      return model;
     }
-    const preview=optionNode(box,"div");
-    preview.className="ce-type-preview";
-    optionNode(preview,"strong",tr("新聊天","New chat"));
-    optionNode(preview,"p",tr("今天想做点什么？","What would you like to work on?"));
-    optionNode(preview,"code","const hello = 'Codex';");
-    optionNode(box,"h3",tr("配色","Colors"));
+    heading(tr("配色","Colors"));
     row("theme",tr("主题","Theme"),[system,["light",tr("浅色","Light")],["dark",tr("深色","Dark")]]);
-    optionNode(box,"h3",tr("字体与字号","Typography"));
+    heading(tr("字体与字号","Typography"));
     row("ui",tr("界面字体","UI font"),families);
     row("chat",tr("正文字体","Text font"),families);
     row("size",tr("界面与正文字号","Text size"),sizes);
     row("code",tr("代码字体","Code font"),families.slice(1));
     row("codeSize",tr("代码字号","Code size"),sizes);
     row("weight",tr("字重","Weight"),[["normal",tr("常规","Normal")],["medium",tr("中等","Medium")]]);
-    optionNode(box,"h3",tr("显示与动效","Display and motion"));
+    heading(tr("显示与动效","Display and motion"));
     row("accent",tr("强调色","Accent"),[families[0],["blue",tr("蓝色","Blue")],["green",tr("绿色","Green")],["orange",tr("橙色","Orange")],["purple",tr("紫色","Purple")]]);
     row("contrast",tr("对比度","Contrast"),[["normal",tr("标准","Normal")],["high",tr("高","High")]]);
     row("motion",tr("动态效果","Motion"),[system,["reduce",tr("减少动画","Reduce motion")]]);
     if (matchMedia("(any-pointer:fine)").matches) row("pointer",tr("鼠标指针","Pointer"),[system,["on",tr("手形","Hand")]]);
-    const target=box.dataset.target;
-    if (target) requestAnimationFrame(()=>{
-      const key=/code/.test(target)?"codeSize":/font/.test(target)?"size":/motion/.test(target)?"motion":"theme";
-      box.querySelector('select[name="'+key+'"]')?.scrollIntoView({block:"center"});
-    });
-    const reset=optionNode(box,"button",tr("恢复外观默认设置","Reset appearance"));
-    reset.type="button";
-    reset.onclick=()=>setAppearance("reset");
+    return model;
   };
 
   let returnFromPage;
@@ -1622,6 +1603,11 @@
   var activeSubPanelId = null;
   var settingsFrameTimer = null;
   var settingsPanel = false;
+  let loadingPrefs;
+  window.__ceSettingsReady=()=>{
+    clearTimeout(loadingPrefs);
+    document.getElementById("ce-settings-load")?.remove();
+  };
 
   function openSubPanelSheet(panelId, title) {
     if (!subSheetEl) {
@@ -1653,7 +1639,19 @@
     }
     activeSubPanelId = panelId;
     settingsPanel = /Codex Settings|设置|Settings|الإعدادات|Configuración/i.test(title || "");
-    subTitleEl.textContent = title || "Codex";
+    subTitleEl.textContent = settingsPanel && isZh ? "设置" : title || "Codex";
+    window.__ceSettingsReady();
+    if (settingsPanel && !samePanel) {
+      const load=document.createElement("button");
+      load.id="ce-settings-load";
+      load.textContent=isZh?"正在加载设置…":"Loading settings…";
+      load.style.cssText="background:transparent;color:inherit;padding:10px;border:none";
+      subFrameEl.before(load);
+      loadingPrefs=setTimeout(()=>{
+        load.textContent=isZh?"设置未加载，点此重试":"Retry loading settings";
+        load.onclick=()=>{subFrameEl.src=subFrameEl.src;load.textContent=isZh?"重新加载":"Reload";};
+      },9000);
+    }
     if (!samePanel) subFrameEl.src =
       "/?panel=" + encodeURIComponent(panelId) +
       "&subpanel=1&theme=" + encodeURIComponent(currentTheme) +
@@ -1666,6 +1664,11 @@
 
   function closeSubPanelSheet(skipHistoryBack) {
     if (!subSheetEl || !subSheetEl.classList.contains("open")) return;
+    if (settingsPanel && subFrameEl.contentWindow?.__ceSettingsBack?.()) {
+      if (skipHistoryBack===true) pushOverlayHistory("subpanel");
+      return;
+    }
+    window.__ceSettingsReady();
     subSheetEl.classList.remove("open");
     if (settingsPanel && activeSubPanelId) {
       settingsFrameTimer = setTimeout(releaseSubPanel, 120000);
@@ -2025,8 +2028,48 @@
   }
   window.__ceOnUpdaterStateChanged = handleUpdaterState;
 
+  let settingsDetail=false,settingsScroll=0;
+  function syncMobileSettings() {
+    const list=document.querySelector("[data-settings-nav-scroll-container]");
+    const nav=list?.closest("nav");
+    if (!nav) return;
+    window.parent.__ceSettingsReady?.();
+    let side=nav;
+    while (side.parentElement && side.parentElement.id!=="root") {
+      const peers=[...side.parentElement.children].filter(node=>node!==side &&
+        !node.matches("style,script,[hidden]") && (node.matches("main,[data-settings-panel]") ||
+        node.querySelector("main,[data-settings-panel],[data-settings-search-entry],.ce-appearance") ||
+        node.classList.contains("ce-pref-body") || node.classList.contains("flex-1")));
+      if (peers.length) {
+        side.classList.add("ce-pref-nav");
+        for (const peer of peers) peer.classList.add("ce-pref-body");
+        break;
+      }
+      side=side.parentElement;
+    }
+    if (nav.dataset.ceBound) return;
+    nav.dataset.ceBound="true";
+    nav.addEventListener("click",event=>{
+      const row=event.target.closest("[data-settings-panel-slug],button,[role=button],a");
+      if (!row || !list.contains(row) || row.matches(":disabled,[aria-disabled=true],a[target=_blank]") ||
+          !matchMedia("(max-width:700px)").matches || !side.classList.contains("ce-pref-nav")) return;
+      settingsScroll=list.scrollTop;
+      settingsDetail=true;
+      document.body.classList.add("ce-pref-detail");
+    },true);
+  }
+  window.__ceSettingsBack=()=>{
+    if (!settingsDetail) return false;
+    settingsDetail=false;
+    document.body.classList.remove("ce-pref-detail");
+    const list=document.querySelector("[data-settings-nav-scroll-container]");
+    if (list) list.scrollTop=settingsScroll;
+    return matchMedia("(max-width:700px)").matches;
+  };
+
   function syncDomIntegrations() {
     if (IS_SUBPANEL) {
+      syncMobileSettings();
       syncNativeArm64Marketplace();
       syncOtaSettingsCard();
     } else {
@@ -2132,8 +2175,10 @@
     paintAppearance();
     if (WORKBENCH_ENABLED && typeof window.__ceMountWorkbench === "function") {
       workbench = window.__ceMountWorkbench({
+        holdTime: getBridge()?.holdDelay?.(BRIDGE_TOKEN),
+        haptic: () => getBridge()?.holdFeedback?.(BRIDGE_TOKEN),
         drawerEdges: enabled => getBridge()?.drawerEdges?.(BRIDGE_TOKEN, enabled),
-        openPage: address => getBridge()?.openShortcutAuth?.(BRIDGE_TOKEN,address),
+        openPage: (address,rows) => getBridge()?.openShortcutAuth?.(BRIDGE_TOKEN,address,rows),
         share: (title,text) => getBridge()?.shareChatAuth?.(BRIDGE_TOKEN,title,text),
         locale: currentLocale,
         workspace: currentWorkspace,

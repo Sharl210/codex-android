@@ -15,7 +15,6 @@ import android.webkit.WebViewClient;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 
-import com.ce.ide.ui.webview.DrawerGesture;
 import com.ce.ide.theme.ActivityPainter;
 import com.ce.ide.theme.ThemeResolver;
 
@@ -23,6 +22,7 @@ import com.ce.ide.theme.ThemeResolver;
 public final class ShortcutActivity extends Activity {
     private static boolean configured;
     private WebView web;
+    private ShortcutDrawer navigation;
     private boolean zh;
     private boolean dark;
     private int mode;
@@ -80,9 +80,10 @@ public final class ShortcutActivity extends Activity {
                 return !allowed(request.getUrl().toString());
             }
         });
-        new DrawerGesture(web, false, left -> drawer()).enable(true);
         layout.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
-        setContentView(layout);
+        navigation = new ShortcutDrawer(this,layout,web,dark,zh);
+        setContentView(navigation);
+        setResult(RESULT_OK);
         web.loadUrl(address);
     }
 
@@ -97,12 +98,13 @@ public final class ShortcutActivity extends Activity {
             final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             @Override protected void onDraw(Canvas canvas) {
                 canvas.scale(getWidth()/48f, getHeight()/48f);
+                canvas.scale(.72f,.72f,24,24);
                 paint.setStrokeCap(Paint.Cap.ROUND);
                 paint.setStrokeWidth(1.65f);
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setColor(fg);
                 if (sidebar) {
-                    canvas.drawRoundRect(14,15,34,33,3,3,paint);
+                    canvas.drawRoundRect(14,15,34,33,1,1,paint);
                     canvas.drawLine(21,15,21,33,paint);
                 } else if (action == Action.REFRESH) {
                     canvas.drawArc(15,15,33,33,0,315,false,paint);
@@ -122,8 +124,7 @@ public final class ShortcutActivity extends Activity {
     }
 
     private void drawer() {
-        setResult(RESULT_OK);
-        finish();
+        navigation.settle(true);
     }
 
     private void external() {
@@ -144,6 +145,7 @@ public final class ShortcutActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
+        if (navigation != null && navigation.close()) return;
         if (web != null && web.canGoBack()) web.goBack();
         else finish();
     }

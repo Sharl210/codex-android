@@ -70,7 +70,15 @@
       return true;
     };
     window.__ceCloseThreadActions = close;
+    let origin, dismiss;
+    document.addEventListener("pointerdown",event=>{
+      dismiss=active && origin?.contains(event.target) ? origin : null;
+    },true);
     async function popup(anchor,build,point) {
+      const toggle=active && origin===anchor || dismiss===anchor;
+      dismiss=null;
+      if (toggle) return close();
+      origin=anchor;
       close();
       const index=ticket, rect=anchor.getBoundingClientRect();
       active=true;
@@ -187,7 +195,7 @@
     }
     function extend(items,entry) {
       const {id,title,pinned}=entry;
-      const result=items.map(action=>{
+      const result=mobileItems(items).map(action=>{
         if (action.id==="delete-thread") return {...action,...item(action.id,tr("永久删除","Permanently delete"),
           ()=>archive([id],true,title),{tone:"destructive"})};
         if (action.id==="archive-thread") return {...action,selectAfterClose:true,onSelect:safely(()=>archive([id],false,title))};
@@ -203,6 +211,7 @@
         const at=result.findIndex(e=>["archive-thread","delete-thread"].includes(e.id));
         result.splice(at<0?result.length:at,0,action);
       };
+      if (!has("rename-thread")) add(item("rename-thread",tr("重命名","Rename"),()=>host.rename(entry)));
       if (!has("pin-thread") && !has("unpin-thread"))
         add(item(pinned?"unpin-thread":"pin-thread",pinned?host.unpin:host.pin,()=>host.changePin(id,!pinned)));
       if (!has("share-thread") && !has("share")) add(item("share-thread",tr("分享","Share"),async()=>{
@@ -215,16 +224,29 @@
         add(item("select",tr("多选","Select chats"),()=>begin(entry)));
       }
       if (!has("fork-into-local")) add(item("fork",tr("分叉","Fork"),()=>host.fork(entry)));
-      add(item("open-in-new-window",tr("在新窗口中打开","Open in new window"),()=>host.newWindow(id)));
+
       if (!has("delete-thread")) result.push(item("delete-thread",tr("永久删除","Permanently delete"),
         ()=>archive([id],true,title),{tone:"destructive"}));
       return result;
     }
+    function mobileItems(items) {
+      return items.flatMap(item=>{
+        if (/new[-_]?window/i.test(item.id) || /newWindow/i.test(item.message?.id)) return [];
+        if (!Array.isArray(item.submenu)) return [item];
+        const submenu=mobileItems(item.submenu);
+        if (!submenu.length) return [];
+        return [submenu.length===item.submenu.length && submenu.every((v,i)=>v===item.submenu[i])?item:{...item,submenu}];
+      });
+    }
     window.__ceExtendMenu=async(items,id)=>{
+      items=mobileItems(items);
       if (!UUID.test(id)) return items;
       try {
         const entry=host.sessions().find(e=>e.id===id) || await host.session(id);
-        return entry?.id===id ? extend(items,entry) : items;
+        const result=entry?.id===id ? extend(items,entry) : items;
+        const settings=document.querySelector("[data-ce-settings]");
+        if (settings && innerWidth<840) result.push(item("ce-settings",tr("设置","Settings"),()=>window.dispatchEvent(new Event("ce:profile"))));
+        return result;
       } catch { return items; }
     };
     function show(entry,line,point) {
@@ -276,6 +298,7 @@
       if (archiving) header.querySelectorAll("button").forEach(b=>b.disabled=true);
     }
     function projectMenu(line,path,entries) {
+      movable(line,{kind:"project",key:"projects",id:path},()=>line.lastChild.click());
       line.append(more(tr("项目操作","Project actions"),()=>[
         destinations(["project:"+path]),...actionsFor(entries.map(e=>e.id),{project:path},path)
       ]));
@@ -305,57 +328,170 @@
           ...actionsFor(ids,{section:name},name),create([]),
           item("remove",tr("移除分区","Remove section"),()=>rename(name,true))
         ]));
+        if (!selected && !sorting) movable(head,{kind:"section",key:"groups",id:name},()=>head.lastChild.click());
         box.dataset.ceGroup=name;
         box.append(head);
         list.append(box);
         if (collapsed) continue;
-        for (const p of host.projects()) if (groupOf(p.path)===name) renderProject(box,p);
+        for (const p of projectList()) if (groupOf(p.path)===name) renderProject(box,p);
         for (const entry of ordered(group,entries.filter(e=>info(e.id).section===name))) box.append(renderRow(entry));
       }
     }
-    function grip(id) {
+    const lane=e=>e.pinned?"pins":info(e.id).section?"section:"+info(e.id).section:"chats:"+(projectOf(e)||"");
+    const orderFor=key=>key.startsWith("section:")?sections().find(g=>g.name===key.slice(8)):meta.$order?.[key];
+    const byLane=(key,entries)=>ordered(orderFor(key)||{},entries);
+    const projectList=()=>byLane("projects",host.projects().map(p=>({...p,id:p.path})));
+    const inLane=key=>byLane(key,host.sessions().filter(e=>lane(e)===key));
+    function reorder(from,to,after) {
+      const {kind,id}=from;
+      const key=to.key;
+      const group=key.startsWith("section:") && orderFor(key);
+      if (group?.sort && group.sort!=="manual" &&
+        !confirm(tr("切换为手动排序？","Switch to manual sorting?"))) return;
+      const ids=kind==="section"?sections().map(g=>g.name):kind==="project"?
+        projectList().map(p=>p.path):inLane(key).map(e=>e.id);
+      if (to.id===id || (to.id!=null && !ids.includes(to.id))) return;
+      if (ids.includes(id)) ids.splice(ids.indexOf(id),1);
+      ids.splice(to.id==null?ids.length:ids.indexOf(to.id)+Number(after),0,id);
+      update(data=>{
+        if (kind==="section") {
+          const groups=new Map(data.$sections.map(g=>[g.name,g]));
+          data.$sections=ids.map(name=>groups.get(name));
+        } else if (group) {
+          for (const g of data.$sections) {
+            if (g.name===group.name) Object.assign(g,{order:ids,sort:"manual",collapsed:false});
+            else if (g.order) g.order=g.order.filter(v=>v!==id);
+          }
+          data[id]={...data[id],project:null,section:group.name};
+        } else {
+          data.$order??={};
+          data.$order[key]={order:ids};
+        }
+      });
+    }
+
+    let press=null;
+    const rows=new WeakMap();
+    function cancelPress() {
+      const p=press;
+      if (!p) return;
+      press=null;
+      clearTimeout(p.timer);
+      cancelAnimationFrame(p.frame);
+      p.line.classList.remove("ce-held");
+      p.mark?.classList.remove("ce-before","ce-after","ce-drop");
+      p.ghost?.remove();
+    }
+    function aim(p) {
+      const rect=p.scroll.getBoundingClientRect();
+      const y=Math.min(rect.bottom-1,Math.max(rect.top+1,p.cy));
+      const el=document.elementFromPoint(p.cx,y);
+      p.mark?.classList.remove("ce-before","ce-after","ce-drop");
+      p.mark=p.to=null;
+      if (!el || !p.scroll.contains(el)) return;
+      const head=el.closest("[data-ce-group]")?.querySelector(".ce-group-head");
+      const line=p.kind==="section"?head:el.closest(".ce-wb-line");
+      let row=rows.get(line);
+      if (!row || row.id===p.id && row.kind===p.kind) return;
+      let zone=false;
+      if (p.kind==="chat" && p.key!=="pins" && row.kind==="section" && p.key!=="section:"+row.id) {
+        row={key:"section:"+row.id};
+        zone=true;
+      } else if (row.kind!==p.kind || p.key!==row.key ||
+        (p.kind==="project" && groupOf(row.id)!==groupOf(p.id))) return;
+      p.to=row;
+      p.mark=line;
+      const r=line.getBoundingClientRect();
+      p.after=y>r.top+r.height/2;
+      line.classList.add(zone?"ce-drop":p.after?"ce-after":"ce-before");
+    }
+    function follow(p) {
+      if (press!==p || !p.line.isConnected) return cancelPress();
+      const r=p.scroll.getBoundingClientRect();
+      if (p.cy<r.top+40) p.scroll.scrollTop-=8;
+      else if (p.cy>r.bottom-40) p.scroll.scrollTop+=8;
+      aim(p);
+      p.frame=requestAnimationFrame(()=>follow(p));
+    }
+    function hold(p) {
+      if (press!==p || !p.line.isConnected) return;
+      p.held=true;
+      p.line.classList.add("ce-held");
+      host.haptic?.();
+    }
+    function movable(line,row,menu) {
+      rows.set(line,row);
+      line.classList.add("ce-movable");
+      line.addEventListener("pointerdown",e=>{
+        if (!e.isPrimary || e.button!==0 || e.target.closest(".ce-wb-icon:not(.ce-grip)")) return;
+        cancelPress();
+        const p=press={...row,line,menu,x:e.clientX,y:e.clientY,pointer:e.pointerId,
+          scroll:line.closest(".ce-wb-scroll")};
+        if (e.target.closest(".ce-grip")) hold(p);
+        else p.timer=setTimeout(()=>hold(p),host.holdTime||460);
+      });
+      line.addEventListener("contextmenu",e=>{
+        e.preventDefault();
+        if (e.pointerType==="touch" || press) return;
+        menu({x:e.clientX,y:e.clientY});
+      });
+      line.addEventListener("keydown",e=>{
+        if (e.key==="ContextMenu" || (e.shiftKey && e.key==="F10")) {
+          e.preventDefault(); menu();
+        }
+      });
+    }
+    // A touchmove listener must be non-passive before the first scroll delta.
+    document.addEventListener("touchmove",e=>{
+      if (!press?.held) return;
+      if (!e.cancelable || e.touches.length!==1) return cancelPress();
+      e.preventDefault();
+    },{capture:true,passive:false});
+    document.addEventListener("pointermove",e=>{
+      const p=press;
+      if (!p || p.pointer!==e.pointerId) return;
+      const dy=e.clientY-p.y;
+      if (!p.held) {
+        if (Math.hypot(e.clientX-p.x,dy)>12) cancelPress();
+        return;
+      }
+      if (!p.ghost && Math.abs(dy)<7) return;
+      p.cx=e.clientX;
+      p.cy=e.clientY;
+      if (!p.ghost) {
+        const rect=p.line.getBoundingClientRect();
+        p.ghost=element("div","ce-floating-row",p.line.querySelector(".ce-wb-ellip")?.textContent);
+        p.ghost.setAttribute("aria-hidden","true");
+        Object.assign(p.ghost.style,{left:rect.left+"px",width:rect.width+"px",top:rect.top+"px"});
+        document.body.append(p.ghost);
+        follow(p);
+      }
+      p.ghost.style.transform="translateY("+dy+"px)";
+    },true);
+    document.addEventListener("pointerup",e=>{
+      const p=press;
+      if (!p || p.pointer!==e.pointerId) return;
+      if (p.ghost) {p.cx=e.clientX;p.cy=e.clientY;aim(p);}
+      cancelPress();
+      if (!p.held || !p.line.isConnected) return;
+      const block=ev=>{
+        if (ev.detail && p.line.contains(ev.target)) {ev.preventDefault();ev.stopImmediatePropagation();}
+      };
+      document.addEventListener("click",block,true);
+      const release=()=>document.removeEventListener("click",block,true);
+      document.addEventListener("pointerdown",release,{once:true,capture:true});
+      setTimeout(release,550);
+      if (!p.ghost) p.menu({x:p.x,y:p.y});
+      else if (p.to) safely(()=>reorder(p,p.to,p.after))();
+    },true);
+    document.addEventListener("pointercancel",cancelPress,true);
+    document.addEventListener("pointerdown",e=>{if (!e.isPrimary) cancelPress();},true);
+    window.addEventListener("blur",cancelPress);
+    document.addEventListener("visibilitychange",cancelPress);
+    function grip() {
       const handle=button(tr("拖动排序","Reorder"),null,null,"icon");
       handle.classList.add("ce-grip");
       handle.textContent="⠿";
-      let target;
-      function clear() { target?.classList.remove("ce-drop"); target=null; }
-      handle.onpointerdown=e=>{
-        if (!e.isPrimary || e.button!==0) return;
-        e.stopPropagation();
-        handle.setPointerCapture(e.pointerId);
-      };
-      handle.onpointermove=e=>{
-        if (!handle.hasPointerCapture(e.pointerId)) return;
-        clear();
-        const el=document.elementFromPoint(e.clientX,e.clientY);
-        const group=el?.closest("[data-ce-group]");
-        if (group) {
-          target=el.closest("[data-ce-direct]") || group;
-          target.classList.add("ce-drop");
-        }
-        const scroll=handle.closest(".ce-wb-scroll");
-        const rect=scroll.getBoundingClientRect();
-        if (e.clientY<rect.top+32) scroll.scrollTop-=15;
-        else if (e.clientY>rect.bottom-32) scroll.scrollTop+=15;
-      };
-      handle.onlostpointercapture=clear;
-      handle.onpointercancel=clear;
-      handle.onpointerup=e=>{
-        if (!target) return;
-        const box=target.closest("[data-ce-group]");
-        const name=box.dataset.ceGroup;
-        const before=target.dataset.ceDirect;
-        const after=e.clientY>target.getBoundingClientRect().top+target.offsetHeight/2;
-        clear();
-        if (before===id) return;
-        const order=Array.from(box.querySelectorAll("[data-ce-direct]"),el=>el.dataset.ceDirect).filter(i=>i!==id);
-        order.splice(before ? order.indexOf(before)+Number(after) : order.length,0,id);
-        update(data=>{
-          data[id]={...data[id],project:null,section:name};
-          const group=data.$sections.find(s=>s.name===name);
-          Object.assign(group,{order,sort:"manual",collapsed:false});
-        });
-      };
       return handle;
     }
 
@@ -382,46 +518,10 @@
         line.dataset.ceDirect=entry.id;
         if (sorting) line.prepend(grip(entry.id));
       }
-      let timer, point, held = false;
-      function cancel() { clearTimeout(timer); point = null; }
-      function open() {
-        if (held || !line.isConnected) return;
-        held = true;
-        const release=e=>{
-          if (e.detail && !e.target.closest('[role=menu]')) { e.preventDefault(); e.stopImmediatePropagation(); }
-          document.removeEventListener("click",release,true);
-        };
-        document.addEventListener("click",release,true);
-        setTimeout(()=>document.removeEventListener("click",release,true),550);
-        show(entry,line,point);
-        cancel();
-      }
-      line.addEventListener("pointerdown",e=>{
-        cancel();
-        if (!e.isPrimary || e.button !== 0) return;
-        held = false;
-        point = {x:e.clientX,y:e.clientY};
-        timer = setTimeout(open,460);
-      });
-      line.addEventListener("pointermove",e=>{
-        if (point && Math.hypot(point.x-e.clientX,point.y-e.clientY)>9) cancel();
-      });
-      for (const name of ["pointerup","pointercancel","pointerleave"]) line.addEventListener(name,cancel);
-      line.addEventListener("contextmenu",e=>{
-        e.preventDefault();
-        if (point || e.pointerType !== "touch") open();
-      });
-      line.addEventListener("click",e=>{
-        if (held && e.detail !== 0) { e.preventDefault(); e.stopImmediatePropagation(); }
-      },true);
-      line.addEventListener("keydown",e=>{
-        if (e.key==="ContextMenu" || (e.shiftKey && e.key==="F10")) {
-          e.preventDefault(); held=false; open();
-        }
-      });
+      movable(line,{kind:"chat",id:entry.id,key:lane(entry)},point=>show(entry,line,point));
     }
 
-    return {chosen:id=>!!selected?.has(id) && selected.size===1,editing:()=>!!(selected || sorting),cancel(){if(!selected && !sorting)return false;select(null);return true;},bind,info,controls,drawGroups,projectMenu,groupOf,projectOf,
+    return {holding:()=>!!press?.held,cancelPress,projectList,byLane,sections,chosen:id=>!!selected?.has(id) && selected.size===1,editing:()=>!!(selected || sorting),cancel(){if(press){cancelPress();return true;}if(!selected && !sorting)return false;select(null);return true;},bind,info,controls,drawGroups,projectMenu,groupOf,projectOf,
       newSection:()=>move([],null,null,true),
       read(id) { if (info(id).unread) set(id,{unread:false}); }};
   };

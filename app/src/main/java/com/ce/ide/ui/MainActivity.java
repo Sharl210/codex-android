@@ -85,9 +85,11 @@ public class MainActivity extends Activity
         if (edges != null) edges.enable(enabled);
     }
 
-    public void openShortcut(String address) {
+    public void openShortcut(String address, String rows) {
         if (!hasWindowFocus()) return;
-        startActivityForResult(new Intent(this, ShortcutActivity.class)
+        Bundle navigation = new Bundle();
+        navigation.putBinder("rows", new ShortcutDrawer.Labels(rows));
+        startActivityForResult(new Intent(this, ShortcutActivity.class).putExtras(navigation)
                 .putExtra("address", address).putExtra("mode", themeManager.mode()), REQUEST_SHORTCUT);
     }
 
@@ -213,7 +215,7 @@ public class MainActivity extends Activity
         setContentView(rootLayout);
 
         rootLayout.addView(webViewHost.getWebView(), ViewParams.full());
-        edges = new com.ce.ide.ui.webview.DrawerGesture(getWebView(), true, null);
+        edges = new com.ce.ide.ui.webview.DrawerGesture(getWebView());
 
         splash = new SplashController(this, themeManager, rootLayout);
         splash.setRetryListener(this::retryCore);
@@ -630,7 +632,8 @@ public class MainActivity extends Activity
         if (requestCode == REQUEST_SHORTCUT) {
             WebView web = getWebView();
             if (resultCode == RESULT_OK && web != null) {
-                web.post(() -> web.evaluateJavascript("window.__ceShowChats?.()", null));
+                int index = data == null ? -1 : data.getIntExtra("row", -1);
+                web.post(() -> web.evaluateJavascript("window.__ceShortcutResult?.(" + index + ")", null));
             }
             return;
         }

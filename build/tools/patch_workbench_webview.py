@@ -156,6 +156,7 @@ function CeMenuPortal() {
     const manager = () => n("Dgwo").V(scope,"local");
     const bridge = {
       open:set,
+      hydrate:id=>manager().ensureConversationHistoryLoaded(id,[],{force:true,includeDeferredItems:true}),
       read:id => actions.markThreadAsRead({conversationId:id,hostId:"local"}),
       async markdown(id) {
         const rpc = manager();
@@ -237,11 +238,12 @@ def patch_asset(name, original):
         if original.count(title) != 1:
             raise ValueError(f"Missing title action in {name}")
         original = original.replace(title, title.replace(b"onClick:" + handler,
-            b'"data-ce-outline-title":"",onClick:event=>window.__ceOpenOutline?.()||'
-            b'window.__ceRenameConversation?.(event.currentTarget.textContent)'))
+            b'"data-ce-outline-title":"",onClick:()=>window.__ceToggleOutline?.()'))
         if "360989" in name:
             # Keep rw's account-scoped subscriptions and the virtual history controller.
             for before, after in [
+                (b'(nw||nI)&&(0,r.jsx)(rw,{bookmarkKey:n,enabled:nw&&(eP||null!=rd)',
+                 b'(nw||nI||window.__CE_WORKBENCH_ENABLED__)&&(0,r.jsx)(rw,{bookmarkKey:n,enabled:nw&&(eP||null!=rd)'),
                 (b'function rm(e){let t,n,i,a,l,o,u,d,h=(0,s.c)(20)',
                  (Path(__file__).resolve().parents[2] / "web/__ce_outline.js").read_bytes() +
                  b'function rm(e){let t,n,i,a,l,o,u,d,h=(0,s.c)(20)'),
@@ -269,6 +271,10 @@ def patch_asset(name, original):
         (SIDE_ANCHOR, SIDE_ANCHOR + SIDE_BRIDGE),
         (SIDE_MOUNT, b'children:[n,o,l,s,d,(0,r.jsx)(CeAndroidSide,{})]}),u[22]'),
         (settings, b'"data-ce-settings":"",' + settings),
+        (b'let el=A;L[21]!==D||L[22]!==V',
+         b'let el=A;d.useEffect(()=>{if($!==void 0)return;const show=()=>el(true);'
+         b'window.addEventListener("ce:profile",show);return()=>window.removeEventListener("ce:profile",show)},[el,$]);'
+         b'L[21]!==D||L[22]!==V'),
         (task_picker.SCOPE, task_picker.SCOPE + task_picker.ROUTER_BRIDGE + MENU_PORTAL),
         (task_picker.ROUTE, task_picker.ROUTE_PATCH.replace(
             b'(0,r.jsx)(CeTaskPortal,{})', b'(0,r.jsx)(CeTaskPortal,{}),(0,r.jsx)(CeMenuPortal,{})')),

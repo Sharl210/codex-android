@@ -114,11 +114,26 @@ public final class AndroidBridge {
     }
 
     @JavascriptInterface
-    public boolean openShortcutAuth(String token, String address) {
+    public int holdDelay(String token) {
+        return isAuthorized(token) ? android.view.ViewConfiguration.getLongPressTimeout() : 0;
+    }
+
+    @JavascriptInterface
+    public void holdFeedback(String token) {
+        if (!isAuthorized(token)) return;
+        mainHandler.post(() -> {
+            MainActivity host = MainActivity.activeActivity;
+            if (host != null && host.hasWindowFocus() && isAuthorized(token))
+                host.getWindow().getDecorView().performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+        });
+    }
+
+    @JavascriptInterface
+    public boolean openShortcutAuth(String token, String address, String rows) {
         if (!isAuthorized(token) || !com.ce.ide.ui.ShortcutActivity.allowed(address)) return false;
         mainHandler.post(() -> {
             MainActivity host = MainActivity.activeActivity;
-            if (host != null && isAuthorized(token)) host.openShortcut(address);
+            if (host != null && isAuthorized(token)) host.openShortcut(address, rows);
         });
         return true;
     }

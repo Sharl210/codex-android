@@ -141,13 +141,27 @@
       },
       chooseViewer: (ws, path) => options.chooseViewer(ws, path) || showError()
     });
-    window.__ceRenameConversation = title => {
-      const id = threadId;
-      if (!id || !window.__ceSetTitle) return showError();
-      options.rename(title, async value => {
-        if (!await window.__ceSetTitle(id,value)) throw Error(error);
-        await loadSessions();
-      });
+    let loadingOutline;
+    window.__ceToggleOutline=()=>{
+      if (loadingOutline) {loadingOutline();return;}
+      if (window.__ceOpenOutline?.()) return;
+      const id=threadId || root.dataset.ceActiveThread;
+      const status=button(locale==="zh"?"正在加载提问…":"Loading messages…",()=>loadingOutline?.(),null,"toast");
+      status.classList.add("ce-wb");
+      document.body.append(status);
+      const start=performance.now();
+      const done=()=>{clearInterval(check);status.remove();loadingOutline=null;};
+      const check=setInterval(()=>{
+        if ((threadId || root.dataset.ceActiveThread)!==id || drawer) return done();
+        if (window.__ceOpenOutline?.()) return done();
+        if (performance.now()-start>6500) {
+          clearInterval(check);
+          status.textContent=locale==="zh"?"未能载入提问，点此重试":"Unable to load messages. Retry";
+          status.onclick=()=>{done();window.__ceToggleOutline();};
+        }
+      },100);
+      loadingOutline=done;
+      if (id) window.__ceCodexMenu?.hydrate?.(id).catch(showError);
     };
     const parents = [];
     const terminalBody = element("div", "ce-terminal-slot");
@@ -189,6 +203,7 @@
       onError: showError
     });
     const chatActions = window.__ceCreateChatActions({
+      holdTime:options.holdTime,haptic:options.haptic,
       locale, pin, unpin, changePin, notify, share:options.share, render:renderSessions,
       sessions:()=>sessions, load:loadSessions, button, element,
       projects:()=>projects, form:options.rename,
@@ -210,10 +225,6 @@
         await api("refresh",{id:entry.id});
         await loadSessions();
       }),
-      async newWindow(id) {
-        if (!wide.matches && drawer) closeDrawer();
-        await api("window",{id});
-      },
       async fork(entry) {
         const page = await rpc("thread/turns/list",{
           threadId:entry.id,limit:2,sortDirection:"desc",itemsView:"full"
@@ -284,7 +295,7 @@
           ? composer.dataset.conversationId.toLowerCase() : null);
       }
       const visible = node => node.getClientRects().length && !node.closest('[inert],[aria-hidden="true"]');
-      const anchor = [...root.querySelectorAll("[data-ce-history], [data-ce-settings]"),
+      const anchor = [...root.querySelectorAll("[data-ce-outline-title], [data-ce-history], [data-ce-settings]"),
         ...[...root.querySelectorAll(".sr-only[aria-live=polite]")].map(el => el.closest("button")).filter(Boolean)]
         .find(node => visible(node) && node.getBoundingClientRect().top < 80);
       let row = anchor?.parentElement;
@@ -297,6 +308,11 @@
       const header = (row !== root && row) || [...root.querySelectorAll("[data-app-shell-main-titlebar], [data-app-shell-header-toolbar], [data-app-shell-titlebar]")].find(visible);
       if (header) {
         header.classList.add("ce-wb-embedded");
+        const title=header.querySelector("[data-ce-outline-title]");
+        title?.classList.toggle("ce-title-path",/^(?:[a-z]:[\\/]|\/|~\/)/i.test(title.textContent));
+        const actions=header.querySelector("[data-ce-history]")?.parentElement;
+        if (actions?.querySelector("[data-ce-settings]") && actions!==header && !actions.contains(title))
+          actions.classList.add("ce-title-extras");
         const start = header.querySelector('[data-app-shell-header-slot="start"]') || header;
         const end = header.querySelector('[data-app-shell-header-slot="end"]') || header;
         if (leading.parentElement !== start) start.prepend(leading);
@@ -435,6 +451,7 @@
 
     function setThread(id, followWorkspace = true) {
       if (id === threadId) return;
+      loadingOutline?.();
       threadId = id;
       if (id) chatActions.read(id);
       if (tool === "chat") {
@@ -582,6 +599,10 @@
       }, entry.pinned ? "pinned" : "pin", "icon");
       togglePin.setAttribute("aria-pressed", String(entry.pinned));
       if (/^(?:[a-z]:[\\/]|\/|~\/)/i.test(row.title)) row.lastChild.classList.add("ce-path");
+      if (duplicates.has(entry.title) && entry.updatedAt) {
+        const date=new Date(entry.updatedAt*(entry.updatedAt<1e12?1000:1));
+        if (Number.isFinite(+date)) row.append(element("small","ce-when",date.toLocaleString(undefined,{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})));
+      }
       line.append(row);
       if (entry.pinned) line.append(togglePin);
       chatActions.bind(line,entry);
@@ -601,7 +622,57 @@
       catch { return []; }
     }
 
+    const duplicates=new Set();
+    // The isolated pages process receives display labels and opaque row numbers.
+    let shortcuts=[];
+    function openShortcut(page) {
+      const labels=[];
+      shortcuts=[];
+      const add=(name,action,level=0,current=false)=>{
+        labels.push([name,level,current]);
+        shortcuts.push(action);
+      };
+      add(newChat,()=>createSession(workspace));
+      add(plugins,()=>{closeDrawer("left");options.openPlugins();});
+      add(locale==="zh"?"自动化":"Automations",()=>options.openAutomations(threadId));
+      for (const link of pages()) add(link.name,()=>openShortcut(link),0,link.url===page.url);
+      const threads=(entries,level=1)=>{
+        for (const entry of entries) add(entry.title || untitled,()=>openSession(entry.id),level);
+      };
+      const pinned=sessions.filter(e=>e.pinned);
+      if (pinned.length) {add(pinnedLabel,null,-1); threads(chatActions.byLane("pins",pinned));}
+      const others=sessions.filter(e=>!e.pinned);
+      const projects=chatActions.projectList();
+      const projectRows=section=>{
+        for (const project of projects.filter(p=>(chatActions.groupOf(p.path)||null)===section)) {
+          add(project.name || labelFor(project.path),null,-1);
+          threads(chatActions.byLane("chats:"+project.path,others.filter(e=>!chatActions.info(e.id).section && chatActions.projectOf(e)===project.path)));
+        }
+      };
+      for (const {name} of chatActions.sections()) {
+        add(name,null,-1);
+        threads(chatActions.byLane("section:"+name,others.filter(e=>chatActions.info(e.id).section===name)));
+        projectRows(name);
+      }
+      projectRows(null);
+      threads(chatActions.byLane("chats:",others.filter(e=>!chatActions.info(e.id).section && !chatActions.projectOf(e))));
+      if (!options.openPage(page.url,JSON.stringify(labels))) showError();
+    }
+    window.__ceShortcutResult=index=>{
+      const action=shortcuts[index];
+      shortcuts=[];
+      if (typeof action==="function") action();
+      else window.__ceShowChats();
+    };
+
     function renderSessions() {
+      if (chatActions.holding()) return;
+      duplicates.clear();
+      const titles=new Set();
+      for (const e of sessions) {
+        if (titles.has(e.title)) duplicates.add(e.title);
+        titles.add(e.title);
+      }
       const list = document.createDocumentFragment();
       left.header.hidden=chatActions.editing();
       if (!left.header.hidden) list.append(
@@ -615,15 +686,12 @@
         }, "automation", "action")
       );
       if (!left.header.hidden) for (const page of pages()) {
-        list.append(button(page.name, () => {
-          if (!options.openPage(page.url)) return showError();
-          closeDrawer("left");
-        }, "web", "action"));
+        list.append(button(page.name, () => openShortcut(page), "web", "action"));
       }
       const pinned = sessions.filter(entry => entry.pinned);
       if (pinned.length) {
         const box = section(list, pinnedLabel);
-        box.append(...pinned.map(threadRow));
+        box.append(...chatActions.byLane("pins",pinned).map(threadRow));
       }
       const unpinned = sessions.filter(entry => !entry.pinned);
       chatActions.controls(batch,footer,unpinned);
@@ -638,14 +706,14 @@
           renderSessions();
           document.getElementById(folder.id)?.focus({ preventScroll: true });
         }, "folder");
-        folder.id = "ce-wb-project-" + projects.indexOf(project);
+        folder.id = "ce-wb-project-" + projects.findIndex(p=>p.path===project.path);
         folder.title = project.path;
         folder.setAttribute("aria-expanded", String(expanded));
         if (project.path === workspace) folder.classList.add("ce-wb-current-project");
         line.classList.add("ce-project-head");
         line.append(folder);
         if (!chatActions.editing()) line.append(button(projectChat, () => createSession(project.path), "plus", "icon"));
-        const groupSessions = regular.filter(entry => groupPath(entry) === project.path);
+        const groupSessions = chatActions.byLane("chats:"+project.path,regular.filter(entry => groupPath(entry) === project.path));
         if (!chatActions.editing()) chatActions.projectMenu(line,project.path,groupSessions);
         group.append(line);
         if (!expanded) return;
@@ -667,12 +735,12 @@
       }
       chatActions.drawGroups(list,unpinned,threadRow,renderProject);
       const group = section(list, projectsLabel);
-      for (const project of projects) if (!chatActions.groupOf(project.path)) renderProject(group,project);
+      for (const project of chatActions.projectList()) if (!chatActions.groupOf(project.path)) renderProject(group,project);
       const other = regular.filter(entry => !groupPath(entry));
       if (other.length || !sessions.length) {
         const latest = section(list, recent);
         if (!sessions.length) note(latest, noThreads);
-        else latest.append(...other.map(threadRow));
+        else latest.append(...chatActions.byLane("chats:",other).map(threadRow));
       }
       sessionBody.replaceChildren(list);
       if (locate && !left.outer.inert) {
@@ -724,15 +792,17 @@
       const end = cancel => {
         const state=drag;
         drag=null;
-        if (!state?.claimed) return;
-        const {panel,opening,edge,offset,velocity,time}=state;
-        const speed=performance.now()-time<90?velocity:0;
-        const commit=!cancel && (Math.abs(speed)>.48 ? speed>0 : offset>=panel.offsetWidth/3);
+        if (!state?.panel) return;
+        const {panel,edge,opening,offset,samples}=state;
+        const last=samples.at(-1), first=samples[0];
+        const speed=performance.now()-last.t<90 ? (last.x-first.x)/Math.max(16,last.t-first.t) : 0;
+        const open=Math.abs(speed)>.46 ? speed>0 :
+          offset>=state.width*(opening ? .32 : .68);
         panel.classList.remove("ce-tracking");
         scrim.classList.remove("ce-tracking");
         panel.style.removeProperty("transform");
         scrim.style.removeProperty("opacity");
-        if (commit) {
+        if (!cancel && open===opening) {
           if (opening) activate(edge==="left"?"left":"tools");
           else closeDrawer(edge);
         }
@@ -747,48 +817,57 @@
           (window.visualViewport?.scale ?? 1)>1.01 || !window.getSelection()?.isCollapsed ||
           e.target.closest('input,textarea,select,[role=slider],canvas,video,[contenteditable=true],.ce-grip,.ce-outline-pop,.ce-terminal-slot')) return;
         const {clientX:x,clientY:y}=e.touches[0];
-        const area=Math.min(innerWidth*.24,88);
-        if (y<8 || y>innerHeight-20 || (!drawer && x>area && x<innerWidth-area)) return;
-        const rtl=getComputedStyle(root).direction==="rtl";
-        const edge=drawer || ((x<innerWidth/2)!==rtl?"left":"right");
-        const sign=((edge==="left")!==rtl?1:-1)*(drawer?-1:1);
-        for (let el=e.target;el && el!==root;el=el.parentElement) {
-          const range=el.scrollWidth-el.clientWidth;
-          if (range<=2 || !/auto|scroll/.test(getComputedStyle(el).overflowX)) continue;
-          const pos=el.scrollLeft+(getComputedStyle(el).direction==="rtl"?range:0);
-          if (sign>0?pos>1:pos<range-1) return;
+        if (y<8 || y>innerHeight-20) return;
+        for (let el=e.target;el && el!==root && el!==document.body;el=el.parentElement) {
+          if (el.scrollWidth>el.clientWidth+2 && /auto|scroll/.test(getComputedStyle(el).overflowX)) return;
         }
-        drag={panel:edge==="left"?left.outer:right.outer,edge,opening:!drawer,
-          sign,x,y,offset:0,time:performance.now(),velocity:0,claimed:false};
+        drag={x,y,target:e.target,time:performance.now(),opening:!drawer,edge:drawer};
       }, {capture:true,passive:true});
       document.addEventListener("touchmove",e=>{
         if (!drag) return;
-        if (e.touches.length!==1 || !e.cancelable) return end(true);
+        if (e.touches.length!==1 || !e.cancelable || chatActions.holding()) return end(true);
         const d=drag, {clientX,clientY}=e.touches[0];
-        const dx=(clientX-d.x)*d.sign,dy=Math.abs(clientY-d.y);
-        if (!d.claimed) {
-          if (Math.max(Math.abs(dx),dy)<6) return;
-          if (dx<dy*.95 || dx<=0 || modalOpen() || !window.getSelection()?.isCollapsed) return end(true);
-          d.claimed=true;
+        const dx=clientX-d.x, ax=Math.abs(dx), dy=Math.abs(clientY-d.y);
+        if (!d.panel) {
+          if (Math.max(ax,dy)<5) return;
+          if (dy>ax*1.25 || (d.target.closest(".ce-rail") && dy>=ax) ||
+            modalOpen() || !window.getSelection()?.isCollapsed) return end(true);
+          if (ax<dy*1.08 && ax<13) return;
+          if (ax<dy*.93) return end(true);
+          const rtl=getComputedStyle(root).direction==="rtl";
+          // A second drag may catch a panel partway through its transition.
+          const moving=[left.outer,right.outer].find(p=>p.getAnimations?.().some(a=>a.transitionProperty==="transform"));
+          if (!d.edge) d.edge=moving?(moving===left.outer?"left":"right"):((dx>0)!==rtl?"left":"right");
+          d.sign=(d.edge==="left")!==rtl?1:-1;
+          const panel=d.edge==="left"?left.outer:right.outer;
+          if (!d.opening && dx*d.sign>0 && panel!==moving) return end(true);
+          d.panel=panel;
+          d.width=panel.offsetWidth || 1;
+          d.start=d.opening?0:d.width;
+          if (panel===moving) {
+            const bounds=panel.getBoundingClientRect();
+            d.start=Math.max(0,Math.min(d.width,d.sign>0?bounds.right:innerWidth-bounds.left));
+          }
+          d.samples=[{x:d.start,t:d.time}];
+          chatActions.cancelPress();
           if (d.opening && d.edge==="left" && !sessionBody.hasChildNodes()) renderSessions();
           if (d.opening && d.edge==="right") {
             chatBody.hidden=tool!=="chat";
             toolBody.hidden=false;
             if (!tool || tool==="files") fileBody.hidden=workspaceFailed || workspaceSwitching;
           }
-          d.panel.classList.add("ce-tracking");
+          panel.classList.add("ce-tracking");
           scrim.classList.add("ce-tracking");
           if (placed) { options.positionTerminal("",0,0,0,0); placed=""; }
           window.__ceOutlineBack?.();
         }
         e.preventDefault();
-        const width=d.panel.offsetWidth || 1, now=performance.now();
-        const offset=Math.min(width,Math.max(0,dx));
-        d.velocity=(offset-d.offset)/Math.max(1,now-d.time);
-        d.offset=offset;
-        d.time=now;
-        d.panel.style.transform="translateX("+d.sign*(offset-(d.opening?width:0))+"px)";
-        scrim.style.opacity=String(d.opening?offset/width:1-offset/width);
+        const now=performance.now();
+        d.offset=Math.min(d.width,Math.max(0,d.start+d.sign*dx));
+        d.samples.push({x:d.offset,t:now});
+        while (d.samples.length>2 && now-d.samples[0].t>85) d.samples.shift();
+        d.panel.style.transform="translate3d("+d.sign*(d.offset-d.width)+"px,0,0)";
+        scrim.style.opacity=String(d.offset/d.width);
       },{capture:true,passive:false});
       document.addEventListener("touchend",()=>end(false),true);
       document.addEventListener("touchcancel",()=>end(true),true);

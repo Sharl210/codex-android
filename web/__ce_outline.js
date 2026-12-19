@@ -9,9 +9,62 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
   const [active,show]=c.useState(false);
   const panel=c.useRef(null), finger=c.useRef(null);
   const index=c.useMemo(()=>new Map(items.map((item,i)=>[item.id,i])),[items]);
-  const close=()=>{operation.current?.abort();setPending(false);setView(null);setNotice("");};
+  const close=()=>{search("");operation.current?.abort();setPending(false);setView(null);setNotice("");};
   const local=()=>document.getElementById("root")?.dataset.ceActiveThread===thread;
   const list=view==="all" || view==="saved";
+  const [query,search]=c.useState(""), [retry,reload]=c.useState(0);
+  const [history,receive]=c.useState(null);
+  const term=query.trim().toLocaleLowerCase();
+  const sparse=items.some(item=>item.isLoaded===false);
+  const scan=active && list && !!term && sparse;
+  c.useEffect(()=>{
+    if (!scan) {receive(null);return;}
+    let cancelled=false;
+    const timer=setTimeout(async()=>{
+      const turns=new Map(),seen=new Set();
+      try {
+        let cursor;
+        do {
+          if (seen.has(cursor)) throw Error();
+          seen.add(cursor);
+          const page=await window.__ceSideRequest("thread/turns/list",{
+            threadId:thread,limit:24,cursor,sortDirection:"desc",itemsView:"full"
+          });
+          if (cancelled || !local()) return;
+          for (const turn of page.data) {
+            turns.set(turn.id,turn.items.filter(v=>v.type==="userMessage").map(v=>({
+              id:v.id,text:v.content.filter(part=>part.type==="text").map(part=>part.text).join("\n")
+            })));
+          }
+          cursor=page.nextCursor;
+        } while(cursor);
+        receive({turns});
+      } catch {
+        if (!cancelled) receive({failed:true});
+      }
+    },180);
+    return ()=>{cancelled=true;clearTimeout(timer);};
+  },[scan,thread,retry]);
+  const full=c.useMemo(()=>{
+    const map=new Map(),counts=new Map();
+    for (const item of items) {
+      const i=counts.get(item.turnKey)||0;
+      counts.set(item.turnKey,i+1);
+      if (item.isLoaded!==false) continue;
+      const messages=history?.turns?.get(item.turnKey);
+      const match=messages?.find(v=>v.id && item.bookmarkId?.endsWith(":"+v.id)) || messages?.[i];
+      if (match) map.set(item.id,match.text);
+    }
+    return map;
+  },[items,history]);
+  const searching=scan && !history;
+  const incomplete=scan && history && (history.failed || items.some(i=>i.isLoaded===false && !full.has(i.id)));
+  const text=item=>full.get(item.id) ?? item.getLabel() ?? "";
+  const excerpt=item=>{
+    const value=text(item);
+    const at=value.toLocaleLowerCase().indexOf(term);
+    return term && at>22 ? "…"+value.slice(at-18,at+100) : (value.trim() || label(item)).slice(0,160);
+  };
   const preview=view?.id!=null?items[index.get(view.id)]:null;
   const ready=item=>item.isLoaded!==false || item.bookmarkId!=null;
   const label=item=>item.getLabel()?.trim() || (item.previewState==="unavailable"?
@@ -27,7 +80,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
   },[thread]);
   c.useLayoutEffect(()=>{
     if (!active) {close();setOrigin(null);return;}
-    const open=()=>{setView("all");return true;};
+    const open=()=>{if(list) close();else {search("");setView("all");}return true;};
     const back=()=>{if (!view && !pending) return false;close();return true;};
     const outside=e=>{
       if (!e.target.closest(".ce-outline,[data-ce-outline-title],.ce-message-save")) back();
@@ -70,10 +123,13 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
         button.setAttribute("aria-label",bookmark(item));
         button.setAttribute("aria-pressed",!!item.isBookmarked);
         button.onclick=e=>{e.stopPropagation();if (local()) onBookmarkChange(item,!item.isBookmarked);};
-        bubble.after(button);
+        const actions=[...el.querySelectorAll("button")].find(b=>!bubble.contains(b) &&
+          !b.classList.contains("ce-message-save") && b.querySelector("svg") && b.parentElement?.querySelectorAll("button").length>=2);
+        if (actions) actions.parentElement.append(button);
+        else bubble.after(button);
         buttons.set(bubble,button);
       }
-      for (const [bubble,button] of buttons) if (!root.contains(bubble)) {button.remove();buttons.delete(bubble);}
+      for (const [bubble,button] of buttons) if (!root.contains(bubble) || !button.isConnected) {button.remove();buttons.delete(bubble);}
       if (last || first) highlight(last || first);
     };
     const schedule=()=>{if (!frame) frame=requestAnimationFrame(update);};
@@ -155,6 +211,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
         setTimeout(()=>node.classList.remove("ce-revealed"),1300);
       } else if (restore) root.scrollTop=restore.top;
       setView(null);
+      search("");
       setOrigin(restore?null:before);
     } catch {
       if (valid()) setNotice(tr("无法定位这条提问，请重试","Message unavailable. Try again."));
@@ -163,7 +220,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
   const btn=(text,onClick,props={})=>h("button",{type:"button",onClick,...props},text);
   const row=item=>h("div",{key:item.id,className:"ce-outline-row","aria-current":item.id===current,
     "data-preview":item.id},
-    btn(h("span",null,label(item)),()=>jump(item),{className:"ce-jump",disabled:pending}),
+    btn(h("span",null,excerpt(item)),()=>jump(item),{className:"ce-jump",disabled:pending}),
     onBookmarkChange && btn(h("svg",{viewBox:"0 0 24 24",width:19,height:19,"aria-hidden":true},
       h("path",{d:"M6 4Q6 3 7 3H17Q18 3 18 4V21L12 17L6 21Z",fill:item.isBookmarked?"currentColor":"none",stroke:"currentColor",strokeWidth:1.7})),
       ()=>{if (local()) onBookmarkChange(item,!item.isBookmarked);},
@@ -173,9 +230,9 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
     const i=Math.max(0,Math.min(items.length-1,Math.floor(items.length*(e.clientY-rect.top)/rect.height)));
     setView({id:items[i].id,y:Math.max(80,Math.min(innerHeight-170,e.clientY-32))});
   };
-  const rows=view==="saved"?items.filter(e=>e.isBookmarked):items;
+  const rows=items.filter(e=>(view!=="saved" || e.isBookmarked) && (!term || text(e).toLocaleLowerCase().includes(term)));
   return portal(h("div",{className:"ce-outline"},
-    items.length>=4 && !list && h("button",{type:"button",className:"ce-rail","aria-label":tr("对话目录","Conversation outline"),
+    items.length>=2 && !list && h("button",{type:"button",className:"ce-rail","aria-label":tr("对话目录","Conversation outline"),
       style:{height:"min(48dvh,"+Math.max(90,items.length*17)+"px)"},
       onPointerDown:e=>{finger.current=[e.clientX,e.clientY];e.currentTarget.setPointerCapture(e.pointerId);},
       onPointerMove:e=>{
@@ -192,8 +249,13 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
       list && h("header",null,btn(tr("全部提问","All"),()=>setView("all"),{"aria-pressed":view==="all"}),
         btn(tr("书签","Bookmarks"),()=>setView("saved"),{"aria-pressed":view==="saved"}),
         btn("×",close,{"aria-label":tr("关闭","Close")})),
+      list && h("input",{type:"search",value:query,className:"ce-outline-search",
+        placeholder:tr("搜索本对话中我的提问","Search my messages"),
+        "aria-label":tr("搜索我的提问","Search my messages"),onChange:e=>search(e.target.value)}),
+      list && searching && h("p",{role:"status"},tr("正在搜索历史提问…","Searching history…")),
+      list && incomplete && btn(tr("部分历史未加载，点此重试","Some history unavailable. Retry"),()=>{receive(null);reload(i=>i+1);}),
       preview?row(preview):h("div",{className:"ce-outline-rows"},rows.length?rows.map(row):
-        h("p",null,view==="saved"?tr("暂无书签","No bookmarks"):tr("暂无提问","No messages")))),
+        searching || incomplete ? null : h("p",null,term?tr("没有匹配的提问","No matches"):view==="saved"?tr("暂无书签","No bookmarks"):tr("暂无提问","No messages")))),
     pending?btn(tr("正在定位 · 取消","Locating · Cancel"),close,{className:"ce-return"}):
       notice?h("div",{className:"ce-return",role:"status"},notice):
       !view && origin && btn(tr("回到原位置","Return to previous position"),()=>jump(origin.item,origin),{className:"ce-return"})
