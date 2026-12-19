@@ -72,9 +72,10 @@ public final class RootProtection {
     public static boolean busy() { return busy.get(); }
 
     public static void describe(Context context, JSONObject data) throws JSONException {
-        if (su() == null) return;
+        if (su() == null && !terminalEnabled(context)) return;
         SharedPreferences prefs = BackgroundProtection.prefs(context);
         data.put("rootAvailable", true);
+        data.put("rootTerminal", terminalFlag(context).isFile());
         for (Option option : Option.values()) {
             String key = option.key;
             boolean managed = prefs.getBoolean(key, false);
@@ -89,7 +90,52 @@ public final class RootProtection {
         }
     }
 
+    private static File terminalFlag(Context context) {
+        return new File(context.getNoBackupFilesDir(), "ce-root-terminal");
+    }
+
+    public static boolean terminalEnabled(Context context) {
+        return terminalFlag(context).isFile();
+    }
+
     public static boolean request(Activity host, String key, boolean on, Runnable refresh) {
+        if ("rootTerminal".equals(key)) {
+            if (!host.hasWindowFocus() || !busy.compareAndSet(false, true)) {
+                refresh.run();
+                return true;
+            }
+            Runnable done = () -> {
+                busy.set(false);
+                if (!host.isFinishing() && !host.isDestroyed()) refresh.run();
+            };
+            if (!on) {
+                File flag = terminalFlag(host);
+                if (!flag.delete() && flag.exists()) {
+                    Toast.makeText(host, "未能关闭 ROOT 终端", Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(host, "已打开的终端权限不变，请关闭原有 ROOT 标签页", Toast.LENGTH_LONG).show();
+                }
+                done.run();
+                return true;
+            }
+            new AlertDialog.Builder(host)
+                    .setTitle("默认使用 ROOT 终端？")
+                    .setMessage("新终端和聊天模型的 Shell 命令将能读写系统和其他应用的数据，错误命令可能损坏设备。仅在信任当前项目和模型时开启。定时任务仍为只读。")
+                    .setNegativeButton(android.R.string.cancel, (d, which) -> done.run())
+                    .setOnCancelListener(d -> done.run())
+                    .setPositiveButton("验证并开启", (d, which) -> new Thread(() -> {
+                        try {
+                            if (!"0".equals(execute("/system/bin/id -u").trim())) throw new IOException();
+                            File flag = terminalFlag(host);
+                            if (!flag.createNewFile() && !flag.isFile()) throw new IOException();
+                        } catch (Exception denied) {
+                            host.runOnUiThread(() -> Toast.makeText(host, "未获得 ROOT 权限", Toast.LENGTH_LONG).show());
+                        } finally {
+                            host.runOnUiThread(done);
+                        }
+                    }, "TerminalGrant").start()).show();
+            return true;
+        }
         for (Option option : Option.values()) {
             if (!option.key.equals(key)) continue;
             if (!host.hasWindowFocus() || su() == null || !busy.compareAndSet(false, true)) {

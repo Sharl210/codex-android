@@ -77,7 +77,30 @@ public class MainActivity extends Activity
     private AndroidBridge androidBridge;
     private WebViewHost webViewHost;
     private SplashController splash;
+    private static final int REQUEST_SHORTCUT = 8142;
+    private com.ce.ide.ui.webview.DrawerGesture edges;
     private FrameLayout rootLayout;
+
+    public void enableEdges(boolean enabled) {
+        if (edges != null) edges.enable(enabled);
+    }
+
+    public void openShortcut(String address) {
+        if (!hasWindowFocus()) return;
+        startActivityForResult(new Intent(this, ShortcutActivity.class)
+                .putExtra("address", address), REQUEST_SHORTCUT);
+    }
+
+    public void shareChat(String title, String text) {
+        if (!hasWindowFocus()) return;
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TEXT, text);
+        try {
+            startActivity(Intent.createChooser(send, title));
+        } catch (RuntimeException error) {
+            android.widget.Toast.makeText(this, "无法分享，请尝试复制对话", android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
     private TerminalPanel terminalPanel;
     private final BackNavigator backNavigator = new BackNavigator();
 
@@ -188,6 +211,8 @@ public class MainActivity extends Activity
         setContentView(rootLayout);
 
         rootLayout.addView(webViewHost.getWebView(), ViewParams.full());
+        edges = new com.ce.ide.ui.webview.DrawerGesture(getWebView(), true, left ->
+                getWebView().evaluateJavascript("window.__ceDrawerSwipe?.(" + left + ")", null));
 
         splash = new SplashController(this, themeManager, rootLayout);
         splash.setRetryListener(this::retryCore);
@@ -600,6 +625,13 @@ public class MainActivity extends Activity
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQUEST_SHORTCUT) {
+            WebView web = getWebView();
+            if (resultCode == RESULT_OK && web != null) {
+                web.post(() -> web.evaluateJavascript("window.__ceShowChats?.()", null));
+            }
+            return;
+        }
         if (requestCode == OPTION_SETTINGS) {
             finishOption(true);
             return;

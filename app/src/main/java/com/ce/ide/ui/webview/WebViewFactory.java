@@ -2,7 +2,6 @@ package com.ce.ide.ui.webview;
 
 import android.content.Context;
 import android.os.Build;
-import android.view.MotionEvent;
 import android.view.View;
 import android.webkit.WebView;
 
@@ -24,16 +23,6 @@ public final class WebViewFactory {
         view.requestFocus(View.FOCUS_DOWN);
         com.ce.ide.core.BackgroundProtection.applyLayer(view);
         view.addJavascriptInterface(bridge, bridge.getRawInterfaceName());
-        // Android WebView needs an explicit focus grant for the soft keyboard to show.
-        view.setOnTouchListener(new View.OnTouchListener() {
-            @Override
-            public boolean onTouch(View v, MotionEvent event) {
-                if (event.getAction() == MotionEvent.ACTION_DOWN) {
-                    ((WebView) v).requestFocus(View.FOCUS_DOWN);
-                }
-                return false;
-            }
-        });
 
         WebSettingsFactory.configure(view);
 

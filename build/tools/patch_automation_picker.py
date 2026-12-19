@@ -11,9 +11,8 @@ ROUTER_BRIDGE = b"""
 class CeTaskBoundary extends f.Component {
   state = {failed:false};
   static getDerivedStateFromError() { return {failed:true}; }
-  render() { return this.state.failed ? (0,r.jsx)("button",{
-    type:"button", className:"cea-soft", onClick:this.props.request.restart, children:this.props.request.retry
-  }) : this.props.children; }
+  componentDidCatch() { this.props.request.loadCatalog(); }
+  render() { return this.state.failed ? null : this.props.children; }
 }
 function CeTaskPortal() {
   const [request, set] = f.useState(null);
@@ -24,7 +23,7 @@ function CeTaskPortal() {
     return () => window.removeEventListener("ce-task-picker", sync);
   }, []);
   if (!request?.slot.isConnected) return null;
-  const Picker = n("AKdv").CeTaskPicker;
+  const Picker = () => (0,r.jsx)(n("AKdv").CeTaskPicker,{request});
   return g.createPortal((0,r.jsx)(CeTaskBoundary, {request,
     children:(0,r.jsx)(f.Suspense, {fallback:request.loading,
       children:(0,r.jsx)(Picker,{request})})
@@ -32,7 +31,7 @@ function CeTaskPortal() {
 }
 """
 
-# U.i and ek.Y are the composer's picker and catalog. Do not call the composer
+# U.i and ek.W are the composer's picker and catalog. Do not call the composer
 # preference setters: task changes live only in the draft until it is saved.
 PICKER = br"""
 function CeTaskPicker({request:q}) {
@@ -40,22 +39,19 @@ function CeTaskPicker({request:q}) {
   const [open, setOpen] = y.useState(false);
   const [view, setView] = y.useState("advanced");
   const anchor = y.useRef(null), content = y.useRef(null);
-  const [target, setTarget] = y.useState(q.target);
+  const target = q.target;
   const intl = b.w();
   const effortLabels = d.L(a.W(eV.x, "default"));
   const supported = d.L(a.L(eA.p));
-  const {data, status, refetch} = ek.Y({
+  const {catalog,isEnabled} = ek.W({
     hostId:"local", conversationId:target || null,
     additionalAvailableModels:new Set(choice.model ? [choice.model] : []),
-    enabledReasoningEfforts:v._.options.filter(level => level !== "persistent" || supported.has(level))
+    enabledReasoningEfforts:v._.options
   });
+  const {data:current,status} = a.S(ek.z,catalog,{enabled:isEnabled});
+  const cached = d.N(a.W(ek.X,catalog));
+  const data = current ?? cached;
   const {serviceTierAccess:access, isLoading} = ey.B({hostId:"local"});
-  y.useLayoutEffect(() => {
-    q.setTarget = setTarget;
-    setTarget(q.target);
-    q.ready();
-    return () => { delete q.setTarget; };
-  },[q]);
   y.useLayoutEffect(() => {
     q.closeMenu = open ? () => setOpen(false) : null;
     return () => { q.closeMenu = null; };
@@ -89,14 +85,17 @@ function CeTaskPicker({request:q}) {
     choice.serviceTier === "fast" ? "Fast" : choice.serviceTier === "default" ? q.standard : null
   ].filter(Boolean).join(" \u00b7 ");
   const jsx = r.jsx;
-  if (!visible.length) return status === "pending" ? q.loading :
-    jsx("button",{type:"button",className:"cea-soft",onClick:()=>refetch(),children:q.retry});
+  y.useLayoutEffect(() => {
+    if (visible.length) q.ready();
+    else if (status !== "pending") q.loadCatalog();
+  },[visible.length,status,q,target]);
+  if (!visible.length) return null;
   const power = eG.C(visible.filter(m => !m.disabledByAdmin),{stripGptPrefix:true})
     .filter(p => supported.has(p.reasoningEffort) || p.reasoningEffort === choice.effort);
   const picker = jsx(U.i, {
     portalContainer:q.popup, align:"start", triggerRef:anchor, contentRef:content,
     menuView:view, onToggleMenuView:setView, open, onOpenChange:setOpen,
-    models, modelOptions:options, isTeamCatalog:data.isTeamCatalog,
+    models, modelOptions:options, isTeamCatalog:data?.isTeamCatalog,
     model:choice.model || "", selectedLabel:label, reasoningEffort:choice.effort || null,
     selectionMode:choice.model ? "model" : "default", powerSelections:power,
     onSelectDefault:()=>update({model:"",effort:"",serviceTier:""}),

@@ -931,6 +931,76 @@
           getBridge().workbenchOptionAuth(BRIDGE_TOKEN,key,on);
         };
       }
+      group(zh ? "侧栏网页" : "Sidebar pages");
+      const links = optionNode(box,"div");
+      links.className = "ce-page-links";
+      const redraw = () => {
+        links.replaceChildren();
+        const entries = workbench.pages();
+        for (const [index, item] of entries.entries()) {
+          const line = optionNode(links, "div");
+          const edit = optionNode(line,"button",item.name);
+          optionNode(edit,"small",new URL(item.url).host);
+          edit.onclick = () => editPage(index);
+          const remove = optionNode(line,"button",zh ? "移除" : "Remove");
+          remove.onclick = () => {
+            if (!confirm((zh ? "移除侧栏网页「" : "Remove “") + item.name + (zh ? "」？" : "”?"))) return;
+            workbench.savePages(entries.filter((_,i) => i !== index));
+            redraw();
+          };
+        }
+        optionNode(links,"button",zh ? "＋ 添加侧栏网页" : "＋ Add sidebar page").onclick = () => editPage();
+      };
+      function editPage(index) {
+        const entries = workbench.pages();
+        const item = entries[index];
+        const dialog = optionNode(box,"dialog");
+        dialog.className = "ce-edit-page";
+        const title = item ? (zh ? "编辑侧栏网页" : "Edit page") : (zh ? "添加侧栏网页" : "Add page");
+        dialog.setAttribute("aria-label",title);
+        optionNode(dialog,"strong",title);
+        const form = optionNode(dialog,"form");
+        const name = optionNode(optionNode(form,"label",zh ? "名称（最多 10 个字）" : "Name (up to 10 characters)"),"input");
+        name.value = item?.name || "";
+        name.required = true;
+        const url = optionNode(optionNode(form,"label",zh ? "网址" : "URL"),"input");
+        url.type = "url";
+        url.value = item?.url || "";
+        url.placeholder = "http://localhost:3000";
+        url.required = true;
+        const error = optionNode(form,"small");
+        error.setAttribute("role","alert");
+        const actions = optionNode(form,"footer");
+        const cancel = optionNode(actions,"button",zh ? "取消" : "Cancel");
+        cancel.type = "button";
+        cancel.onclick = () => dialog.close();
+        optionNode(actions,"button",zh ? "保存" : "Save").type = "submit";
+        form.onsubmit = e => {
+          e.preventDefault();
+          const page = {name:name.value.trim(), url:url.value.trim()};
+          if (!page.name || [...page.name].length > 10) {
+            error.textContent = zh ? "请输入 1 到 10 个字" : "Enter 1–10 characters";
+            name.focus();
+            return;
+          }
+          if (!workbench.validPage(page)) {
+            error.textContent = zh ? "请填写不含账号密码的 HTTP 或 HTTPS 网址" : "Enter an HTTP or HTTPS URL without credentials";
+            url.focus();
+            return;
+          }
+          entries[item ? index : entries.length] = {...page,url:new URL(page.url).href};
+          if (!workbench.savePages(entries)) {
+            error.textContent = zh ? "无法保存，请检查可用空间" : "Check available storage";
+            return;
+          }
+          dialog.close();
+          redraw();
+        };
+        dialog.onclose = () => dialog.remove();
+        dialog.showModal();
+        name.focus();
+      }
+      redraw();
       group(zh ? "显示" : "Display");
       row("gpu",zh ? "GPU 图层加速" : "GPU layers",zh ? "用于网页和终端，可能增加显存占用" : "Web and terminal");
       group(zh ? "后台保护" : "Background");
@@ -941,9 +1011,11 @@
       group(zh ? "系统授权" : "System access");
       row("notify",zh ? "运行通知" : "Notifications");
       row("battery",zh ? "不受电池优化限制" : "Battery exemption");
-      const rootHeader = group(zh ? "ROOT 后台增强" : "ROOT background access");
+      const rootHeader = group("ROOT");
       rootHeader.hidden = true;
       const rootRows = {
+        rootTerminal: [zh ? "默认使用 ROOT 终端" : "Use ROOT by default",
+          zh ? "仅影响新终端和聊天模型的 Shell 命令，不改变已打开的终端" : "New terminals and chat shell commands only"],
         rootIdle: [zh ? "休眠白名单" : "Doze exemption", zh ? "允许 Codex 在休眠期间使用网络" : "Allow network access during Doze"],
         rootBackground: [zh ? "允许后台运行" : "Allow background activity", zh ? "放宽 Codex 的后台运行限制" : "Reduce background restrictions for Codex"],
         rootServices: [zh ? "允许后台服务" : "Allow background services", zh ? "放宽 Codex 的后台服务限制" : "Reduce service restrictions for Codex"]
@@ -968,7 +1040,7 @@
           } else if (data[key + "Changed"]) {
             hint.textContent = zh ? "系统权限已变更，点按重新授权" : "Permission changed. Tap to reapply.";
           } else if (!data[key] && data[key + "Allowed"]) {
-            hint.textContent = zh ? "系统已允许" : "Already allowed by Android";
+            btn.style.display = "none";
           } else hint.textContent = rootRows[key][1];
         });
       };
@@ -1817,6 +1889,9 @@
   }
 
   window.__ceSystemBack = function () {
+    if (window.__ceCloseThreadActions?.()) return;
+    const editor = document.querySelector(".ce-edit-page[open]");
+    if (editor) return editor.close();
     if (window.__ceAutomationBack?.(false)) return;
     if (workbench?.cancelExit()) return;
     if (wsPopoverEl?.classList.contains("open")) return closeWorkspacePopover();
@@ -1909,6 +1984,8 @@
     if (WORKBENCH_ENABLED && typeof window.__ceMountWorkbench === "function") {
       workbench = window.__ceMountWorkbench({
         drawerEdges: enabled => getBridge()?.drawerEdges?.(BRIDGE_TOKEN, enabled),
+        openPage: address => getBridge()?.openShortcutAuth?.(BRIDGE_TOKEN,address),
+        share: (title,text) => getBridge()?.shareChatAuth?.(BRIDGE_TOKEN,title,text),
         locale: currentLocale,
         workspace: currentWorkspace,
         theme: function () { return currentTheme; },

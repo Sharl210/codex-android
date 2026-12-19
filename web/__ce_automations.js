@@ -94,6 +94,7 @@
 
     let picker;
     function updatePicker(next) {
+      picker?.dispose?.();
       picker = window.__ceTaskPicker = next;
       window.dispatchEvent(new Event("ce-task-picker"));
     }
@@ -466,10 +467,7 @@
       }
       function renderSelection() {
         target.value = resume ? bound : "standalone";
-        if (picker) {
-          picker.target = resume ? bound : null;
-          picker.setTarget?.(picker.target);
-        }
+        if (picker && picker.target !== (resume ? bound : null)) mountPicker();
         independent.setAttribute("aria-pressed",String(!resume));
         follow.setAttribute("aria-pressed",String(resume));
         cwd.disabled = cwd.parentElement.hidden = resume;
@@ -593,6 +591,8 @@
 
       node(form,"h3",null,tr("模型与速度","Model and speed"));
       const slot = node(form,"div","model");
+      const native = node(slot,"div");
+      const modelList = node(slot,"div");
       const popup = node(page,"div","popup");
       const choice = {
         model:(t ? t.model : opts.model) || "", effort:(t ? t.effort : opts.effort) || "",
@@ -600,8 +600,10 @@
       };
       function mountPicker() {
         if (!form.isConnected) return;
+        let timer, loading = false, fallback = false;
+        const targetId = resume ? bound : null;
         const request = {
-          slot,popup,key:++pickerId,choice:{...choice},target:resume ? bound : null,
+          slot:native,popup,key:++pickerId,choice:{...choice},target:targetId,
           loading:tr("正在加载模型…","Loading models…"),
           retry:tr("重试加载模型","Reload models"),restart:mountPicker,
           defaultLabel:tr("选择模型","Choose model"),standard:tr("标准","Standard"),
@@ -613,9 +615,89 @@
             Object.assign(choice,value);
             request.choice = {...value};
           },
-          ready() { slot.removeAttribute("aria-busy"); }
+          ready() {
+            if (picker !== request || fallback) return;
+            clearTimeout(timer);
+            modelList.replaceChildren();
+            slot.removeAttribute("aria-busy");
+          },
+          dispose() { clearTimeout(timer); },
+          async loadCatalog() {
+            if (picker !== request || loading || !slot.isConnected) return;
+            loading = true;
+            const models = [];
+            const seen = new Set();
+            let cursor = null;
+            try {
+              const meta = targetId ? await window.__ceSideRequest("thread/read",{threadId:targetId,includeTurns:false}).catch(()=>null) : null;
+              const modelProvider = meta?.thread?.modelProvider;
+              do {
+                if (seen.has(cursor)) throw Error();
+                seen.add(cursor);
+                const page = await window.__ceSideRequest("model/list",{limit:100,cursor,includeHidden:false,modelProvider});
+                if (picker !== request || !slot.isConnected) return;
+                models.push(...page.data.filter(m => m.model && !m.hidden && !m.disabledByAdmin));
+                cursor = page.nextCursor;
+              } while (cursor);
+              if (!models.length) throw Error();
+              if (!slot.hasAttribute("aria-busy") && native.childElementCount) return;
+              fallback = true;
+              native.hidden = true;
+              modelList.replaceChildren();
+              const select = node(modelList,"select");
+              select.setAttribute("aria-label",tr("模型","Model"));
+              select.add(new Option(tr("默认模型","Default model"),""));
+              for (const m of models) select.add(new Option(m.displayName || m.model,m.model));
+              if (choice.model && !models.some(m=>m.model === choice.model)) select.add(new Option(choice.model,choice.model));
+              select.value = choice.model;
+              const detail = node(modelList,"div");
+              const draw = () => {
+                detail.replaceChildren();
+                const m = models.find(m=>m.model===choice.model) || (!choice.model && models.find(m=>m.isDefault));
+                if (m?.supportedReasoningEfforts?.length) {
+                  const level = node(detail,"select");
+                  level.setAttribute("aria-label",tr("推理强度","Reasoning effort"));
+                  level.add(new Option(efforts[""],""));
+                  for (const {reasoningEffort:e} of m.supportedReasoningEfforts) {
+                    if (e && (e !== "persistent" || localStorage.getItem("ce:android:persistent")==="1"))
+                      level.add(new Option(efforts[e] || e,e));
+                  }
+                  level.value = choice.effort;
+                  level.onchange = () => request.commit({...choice,effort:level.value});
+                }
+                const fast = m?.serviceTiers?.some(t=>t.id==="fast" || t.id==="priority");
+                if (fast || choice.serviceTier==="fast") {
+                  const speed = button(detail,fast ? request.fast : request.unavailable,()=>{
+                    request.commit({...choice,serviceTier:choice.serviceTier==="fast" ? "default":"fast"});
+                    draw();
+                  },"toggle");
+                  speed.setAttribute("role","switch");
+                  speed.setAttribute("aria-checked",String(choice.serviceTier==="fast"));
+                }
+              };
+              select.onchange = () => {
+                request.commit({model:select.value,effort:"",serviceTier:select.value ? "default":""});
+                draw();
+              };
+              draw();
+            } catch {
+              if (picker !== request || (!slot.hasAttribute("aria-busy") && native.childElementCount)) return;
+              modelList.replaceChildren();
+              node(modelList,"p","hint",tr("未获取到可用模型，请检查登录和模型配置。","No models. Check sign-in and model settings."));
+              button(modelList,request.retry,mountPicker,"soft");
+            } finally {
+              if (picker === request) {
+                loading = false;
+                clearTimeout(timer);
+                slot.removeAttribute("aria-busy");
+              }
+            }
+          }
         };
         slot.setAttribute("aria-busy","true");
+        native.hidden = false;
+        modelList.textContent = request.loading;
+        timer = setTimeout(() => request.loadCatalog(), 4500);
         updatePicker(request);
       }
       mountPicker();

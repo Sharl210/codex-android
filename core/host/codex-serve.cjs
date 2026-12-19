@@ -440,8 +440,8 @@ async function servePakAsset(req, res, relPath) {
   const meta = pakIndex[clean];
   if (!meta) return false;
   const [offset, length, isGz, mime] = meta;
-  const patched = /(?:381003|885943|360989|258045|575697|752753|464700|143703|442182)\.[a-f0-9]+\.js$/.test(clean);
-  const version = patched ? 'W/"' + offset + '-' + length + '-265121507"' : null;
+  const patched = /(?:381003|698949|885943|360989|258045|575697|752753|464700|143703|442182)\.[a-f0-9]+\.js$/.test(clean);
+  const version = patched ? 'W/"' + offset + '-' + length + '-265121508"' : null;
   if (version && req.headers["if-none-match"] === version) {
     res.writeHead(304, {"ETag":version, "Cache-Control":"no-cache"});
     res.end();
@@ -1715,7 +1715,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (route === "file") return sendJson(res, 200, await workbenchTools.readFile(relative));
       }
-      if (req.method === "POST" && ["pin", "open", "new", "save"].includes(route)) {
+      if (req.method === "POST" && ["pin", "open", "new", "save", "window", "refresh"].includes(route)) {
         const body = await readJsonBody(req);
         if (!body || typeof body !== "object" || Array.isArray(body)) {
           return sendJson(res, 400, { error: "Invalid request" });
@@ -1727,7 +1727,11 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 200, await workbenchTools.saveFile(body));
         }
         if (route === "pin") return sendJson(res, 200, await workbenchSessions.setPinned(body.id, body.pinned));
-        if (route === "open") {
+        if (route === "refresh") {
+          await workbenchSessions.invalidate(body.id, body.removed === true);
+          return sendJson(res, 200, {ok:true});
+        }
+        if (route === "open" || route === "window") {
           if (typeof body.id !== "string" || !WORKBENCH_THREAD_ID.test(body.id)) {
             return sendJson(res, 400, { error: "Invalid thread ID" });
           }
@@ -1739,6 +1743,11 @@ const server = http.createServer(async (req, res) => {
             if (!parent?.agents.some((agent) => agent.id === body.id)) {
               return sendJson(res, 404, { error: "Session not found" });
             }
+          }
+          if (route === "window") {
+            await shim.vscodeApi.commands.executeCommand("vscode.openWith",
+              "openai-codex://route/local/" + body.id, "chatgpt.conversationEditor");
+            return sendJson(res, 200, {ok:true});
           }
           if (session?.workspace) switchActiveWorkspace(session.workspace);
           await shim.dispatchUri(`vscode://openai.chatgpt/local/${body.id}`);

@@ -18,4 +18,9 @@ export BROWSER="${BROWSER:-$RBIN/xdg-open}"
 export PATH="$RBIN:$PREFIX/bin:$HOME/.local/bin:/system/bin"
 /system/bin/mkdir -p "$TMPDIR" "$CODEX_HOME" 2>/dev/null || true
 
+# Codex resolves its default login shell from SHELL or PATH.
+if [ "$CE_READ_ONLY_TASK" != 1 ]; then
+  export SHELL="$RBIN/bash"
+  export CE_CHAT_SHELL=1
+fi
 exec "$RBIN/codex.elf" "$@"

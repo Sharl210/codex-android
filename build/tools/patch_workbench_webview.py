@@ -13,7 +13,8 @@ HISTORY_BUTTONS = {
     "assets/async/258045.daaf7e163e.js": b'"aria-label":H,children:[y,w]',
 }
 MANAGER_ASSET = "assets/async/885943.e8ad8941e7.js"
-WORKBENCH_ASSETS = ("assets/async/381003.69acfc58ce.js", MANAGER_ASSET, task_picker.ASSET, *HISTORY_BUTTONS, *mobile.ASSETS)
+HEADER_ASSET = "assets/async/698949.29e71a1332.js"
+WORKBENCH_ASSETS = ("assets/async/381003.69acfc58ce.js", HEADER_ASSET, MANAGER_ASSET, task_picker.ASSET, *HISTORY_BUTTONS, *mobile.ASSETS)
 
 # Keep recovery inside the manager's fork transaction. This way the manager still
 # registers the new thread, establishes its streams and inherits the parent's tier.
@@ -110,6 +111,8 @@ ROUTER_REPLACEMENT = b"""let eB=k;
       ).map(t => t.conversationId);
     } finally { work?.[Symbol.dispose]?.(); }
   };
+  window.__ceRemoveThread = (id,remove) => remove ? manager().deleteConversation(id) :
+    manager().archiveConversation(id,{cleanupWorktree:false});
   window.__ceSideRequest = (method, params) => eA.get(w.n, "local").sendRequest(method, params);
   window.__ceSetTitle = (id, title) =>
     manager().setThreadTitle(id, title, {source:"manual", requireAcknowledgement:true});
@@ -133,6 +136,7 @@ ROUTER_REPLACEMENT = b"""let eB=k;
   return () => {
     root.removeAttribute("data-ce-active-thread");
     delete window.__ceThreadRunning;
+    delete window.__ceRemoveThread;
     delete window.__ceSideRequest;
     delete window.__ceSourceSettings;
     delete window.__ceSetTitle;
@@ -162,6 +166,12 @@ def patch_asset(name, original):
         return patch_paste_file.patch(name, original)
     if name == task_picker.ASSET:
         return task_picker.patch(original)
+    if name == HEADER_ASSET:
+        anchor = b'ref:t5,"aria-label":re,children:"toolbar"===tV'
+        if original.count(anchor) != 1:
+            raise ValueError("Missing conversation header menu")
+        return original.replace(anchor,
+            b'ref:t5,"data-ce-thread-menu":!tX&&nf==="local"?ts:void 0,"aria-label":re,children:"toolbar"===tV')
     if name == MANAGER_ASSET:
         if original.count(FORK_ANCHOR) != 1:
             raise ValueError(f"Missing side chat fork request in {name}")

@@ -268,11 +268,21 @@ function createWorkbenchSessions({ codexDir, storageDir, normalizeWorkspace, isA
     return sessions.sort((a, b) => a.updatedAt - b.updatedAt);
   }
 
-  function setPinned(id, pinned) {
+  async function invalidate(id, removed) {
+    const key = sessionId(id);
+    if (removed && key) {
+      await changePins(key, false, true);
+    } else {
+      await Promise.allSettled([recent.pending, full.pending]);
+      recent.value = full.value = null;
+    }
+  }
+
+  function changePins(id, pinned, removed = false) {
     const normalized = sessionId(id);
     const update = pinWrite.then(async () => {
-      const session = normalized && await get(normalized);
-      if (!session || session.isSubagent) {
+      const session = !removed && normalized && await get(normalized);
+      if (!removed && (!session || session.isSubagent)) {
         const error = new Error("Session not found");
         error.statusCode = 404;
         throw error;
@@ -309,7 +319,7 @@ function createWorkbenchSessions({ codexDir, storageDir, normalizeWorkspace, isA
     return update;
   }
 
-  return { list, get, listChildren, setPinned };
+  return { list, get, listChildren, invalidate, setPinned: (id,pinned) => changePins(id,pinned) };
 }
 
 module.exports = { createWorkbenchSessions };

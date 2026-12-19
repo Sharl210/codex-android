@@ -286,3 +286,40 @@ body.ce-wb-right-open:has(.ce-wb-chat:not([hidden])) > .ce-wb-scrim { z-index:44
   animation: ce-wb-progress .8s linear infinite;
 }
 @keyframes ce-wb-progress { to { transform: rotate(360deg); } }
+
+.ce-wb-actions button[hidden] { display: none; }
+.ce-wb-actions .ce-wb-more path { stroke-width: 3; }
+.ce-thread, .ce-thread * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: pan-y; }
+.ce-unread .ce-wb-row { font-weight: 600; }
+.ce-unread .ce-wb-row::before { content: ""; width: 7px; height: 7px; flex: none; border-radius: 50%; background:#3988ed; }
+dialog.ce-chat-actions, dialog.ce-edit-page {
+  position: fixed; border: 1px solid #8883; border-radius: 18px; color: var(--ce-fg-primary);
+  background: var(--ce-bg-primary); box-shadow: 0 4px 24px #0002, 0 1px 4px #0001;
+  max-height: calc(100dvh - 20px); overflow: auto; overscroll-behavior: contain;
+}
+dialog.ce-chat-actions {
+  inset: auto; margin: 0; padding: 6px; width: min(228px, calc(100vw - 16px));
+  font-size: 15px; user-select: none;
+}
+dialog.ce-chat-actions::backdrop { background: #0001; }
+dialog.ce-chat-actions button {
+  min-height: 42px; padding: 8px 10px; width: 100%; display:flex;
+  align-items: center; gap: 10px; text-align: start; overflow-wrap:anywhere;
+}
+dialog.ce-chat-actions button.ce-danger { color: var(--vscode-errorForeground,#ef394e); }
+dialog.ce-chat-actions svg { fill:none; stroke:currentColor; stroke-width:1.6; stroke-linejoin:round; stroke-linecap:round; }
+dialog.ce-chat-actions hr { height:1px; border:0; background:#8883; margin:4px 6px; }
+dialog.ce-chat-actions .ce-more::after { content:"›"; margin-inline-start:auto; font-size:20px; opacity:.6; }
+.ce-page-links > div { display:flex; align-items:center; gap:8px; }
+.ce-page-links button { color:inherit; background:none; padding:10px 0; border:none; text-align:start; font-size:15px; }
+.ce-page-links div button:first-child { flex:1; min-width:0; }
+.ce-page-links div button:last-child { color: var(--vscode-errorForeground,#ef394e); }
+.ce-page-links > button { font-weight:550; width:100%; }
+dialog.ce-edit-page { margin:auto; width:min(360px, 90vw); padding:20px; }
+dialog.ce-edit-page::backdrop { background:#0005; }
+.ce-edit-page form { margin-bottom:0; }
+.ce-edit-page footer { justify-content: flex-end; }
+.ce-edit-page footer button { min-width:72px; }
+.ce-edit-page footer button[type=button] { background:var(--ce-bg-hover); color:inherit; }
+.ce-edit-page [role=alert] { color:var(--vscode-errorForeground,#ef394e); opacity:1; }
+.ce-edit-page [role=alert]:empty { display:none; }

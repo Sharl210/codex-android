@@ -503,13 +503,17 @@ public final class TerminalPanel {
                 Size initial = requestedSize;
                 // This fixed command runs in the slave PTY. No workspace or WebView input is
                 // interpolated into it. All subsequent keystrokes go to the PTY unchanged.
+                boolean root = com.ce.ide.core.RootProtection.terminalEnabled(context);
                 ProcessBuilder builder = new ProcessBuilder(script.getPath(), "-q", "-f", "-e", "-c",
                         "\"$PREFIX/bin/stty\" rows \"$CE_TERM_ROWS\" cols \"$CE_TERM_COLS\"; "
                                 + "\"$PREFIX/bin/tty\" > \"$CE_TERM_CONTROL/tty\"; "
-                                + "exec \"$SHELL\" --noprofile --norc -i", "/dev/null");
+                                + (root ? "exec \"$CE_ROOT_LAUNCHER\" -i"
+                                        : "exec \"$SHELL\" --noprofile --norc -i"), "/dev/null");
                 builder.directory(workspace).redirectErrorStream(true);
                 configureEnvironment(builder.environment(), prefix, bash, controlDir, initial);
 
+                if (root) builder.environment().put("CE_ROOT_LAUNCHER",
+                        new File(new RuntimePaths(context).getBinDir(), "ce-root-shell").getPath());
                 Process session;
                 synchronized (processLock) {
                     if (closed) return;

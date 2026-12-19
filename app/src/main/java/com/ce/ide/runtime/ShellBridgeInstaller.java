@@ -34,7 +34,7 @@ public final class ShellBridgeInstaller {
     };
 
     private static final String[] SPECIAL_SHIMS = {
-            "codex", "codex-code-mode-host", "codex-host", "node", "node.elf", "bwrap"
+            "codex", "ce-root-shell", "codex-code-mode-host", "codex-host", "node", "node.elf", "bwrap"
     };
 
     private static final String BRIDGE_MARKER = ".ce-bridges";
@@ -611,6 +611,11 @@ public final class ShellBridgeInstaller {
         sb.append("export TMPDIR=\"$PREFIX/tmp\"\n");
         sb.append("export JDK_JAVA_OPTIONS=\"-Duser.home=$HOME -Djava.io.tmpdir=$PREFIX/tmp\"\n");
         sb.append("export TERM=\"xterm-256color\"\n");
+        if ("bash".equals(target)) {
+            sb.append("if [ \"$CE_CHAT_SHELL\" = 1 ] && [ \"$CE_READ_ONLY_TASK\" != 1 ] && [ -f \"$HOME/../no_backup/ce-root-terminal\" ]; then\n");
+            sb.append("  case \"$1\" in -c|-lc|-cl) exec \"$HOME/runtime/bin/ce-root-shell\" \"$@\" ;; esac\n");
+            sb.append("fi\n");
+        }
         sb.append(buildLdPreloadSnippet());
         sb.append("export LD_LIBRARY_PATH=\"$PREFIX/lib\"\n");
         sb.append("export PATH=\"$PREFIX/bin:").append(rbin).append(":$HOME/.local/bin:/system/bin\"\n");

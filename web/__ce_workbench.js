@@ -22,6 +22,8 @@
     file: "M6 3h8l4 4v14H6z M14 3v5h4",
     chat: "M3 4h18v13H9l-5 4v-4H3z",
     automation: "M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0 M12 6v6l4 2",
+    more: "M5 12h.1m6.9 0h.1m6.9 0h.1",
+    web: "M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0 M3 12h18 M12 3c-5 5-5 13 0 18 5-5 5-13 0-18",
     plugins: "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M17 13v8 M13 17h8"
   };
 
@@ -178,6 +180,54 @@
       label: { pin, unpin },
       onError: showError
     });
+    const chatActions = window.__ceCreateChatActions({
+      locale, pin, unpin, changePin, notify, rpc, share:options.share, render:renderSessions,
+      projects:()=>projects,
+      fail:e=>notify(e?.userMessage || (locale==="zh" ? "操作失败，请检查会话是否可用" : error)),
+      session:id=>api("session?id="+encodeURIComponent(id)),
+      rename:entry=>options.rename(entry.title, async value=>{
+        if (!await window.__ceSetTitle(entry.id,value)) throw Error(error);
+        await api("refresh",{id:entry.id});
+        await loadSessions();
+      }),
+      async newWindow(id) {
+        if (!wide.matches && drawer) closeDrawer();
+        await api("window",{id});
+      },
+      async fork(entry) {
+        const page = await rpc("thread/turns/list",{
+          threadId:entry.id,limit:2,sortDirection:"desc",itemsView:"full"
+        });
+        const last = page.data.find(t=>t.status!=="inProgress");
+        if (!last?.id) throw {userMessage:locale==="zh" ? "请等首轮回复完成后再分叉" : "Wait for a completed turn"};
+        const result = await saveBase(entry.id,last.id,{cwd:entry.workspace || undefined});
+        const id = result.thread?.id;
+        if (!UUID.test(id) || id===entry.id || result.thread.ephemeral) throw Error(error);
+        await rpc("thread/name/set",{threadId:id,name:(locale==="zh" ? "分叉 · " : "Fork · ")+entry.title}).catch(showError);
+        if (!wide.matches && drawer) closeDrawer();
+        navigate("/local/"+id);
+        await api("refresh",{id});
+        await loadSessions();
+      },
+      async remove(id,permanent) {
+        const [status, active] = await Promise.all([api("running"), window.__ceThreadRunning?.()]);
+        if (status.active.includes(id) || status.scheduled.includes(id) || (active ? active.includes(id) : live.has(id)) || sideChats.has(id)) {
+          throw {userMessage:locale==="zh" ? "请先结束运行中的任务或侧边聊天" : "Finish running tasks and side chats first"};
+        }
+        await window.__ceRemoveThread(id,permanent);
+        if (id===threadId) {
+          parents.length = 0;
+          setThread(null);
+          navigate("/");
+        }
+        await api("refresh",{id,removed:true});
+        await loadSessions();
+      }
+    });
+    const more = button(locale==="zh" ? "对话操作" : "Chat actions",()=>chatActions.show(threadId,more),"more","icon");
+    more.classList.add("ce-wb-more");
+    more.hidden = true;
+    trailing.prepend(more);
     updatePanels();
 
     function layoutTerminal() {
@@ -228,6 +278,7 @@
         row = row.parentElement;
       }
       const header = (row !== root && row) || [...root.querySelectorAll("[data-app-shell-main-titlebar], [data-app-shell-header-toolbar], [data-app-shell-titlebar]")].find(visible);
+      more.hidden = !threadId || [...root.querySelectorAll("[data-ce-thread-menu]")].some(visible);
       if (header) {
         header.classList.add("ce-wb-embedded");
         const start = header.querySelector('[data-app-shell-header-slot="start"]') || header;
@@ -356,6 +407,7 @@
     function setThread(id, followWorkspace = true) {
       if (id === threadId) return;
       threadId = id;
+      if (id) chatActions.read(id);
       if (tool === "chat") {
         chatBody.replaceChildren();
         if (sideChats.has(id)) chatBody.append(sideChats.get(id).view);
@@ -441,6 +493,7 @@
         if (parentId) parents.push({id, parentId});
         else parents.length = 0;
         updateWorkspace(result.workspace);
+        chatActions.read(id);
         setThread(id, false);
         if (!wide.matches) closeDrawer();
       } catch (_) { showError(); }
@@ -493,7 +546,21 @@
       }, entry.pinned ? "pinned" : "pin", "icon");
       togglePin.setAttribute("aria-pressed", String(entry.pinned));
       line.append(row, togglePin);
+      chatActions.bind(line,entry);
       return line;
+    }
+
+    const pageKey = "ce:sidebar-pages";
+    function validPage(entry) {
+      try {
+        const url = new URL(entry.url);
+        return typeof entry.name === "string" && !!entry.name.trim() && [...entry.name].length <= 10 &&
+          ["http:", "https:"].includes(url.protocol) && !url.username && !url.password;
+      } catch { return false; }
+    }
+    function pages() {
+      try { return JSON.parse(localStorage.getItem(pageKey) || "[]").filter(validPage); }
+      catch { return []; }
     }
 
     function renderSessions() {
@@ -508,11 +575,27 @@
           options.openAutomations(threadId);
         }, "automation", "action")
       );
+      for (const page of pages()) {
+        list.append(button(page.name, () => {
+          if (!options.openPage(page.url)) return showError();
+          closeDrawer("left");
+        }, "web", "action"));
+      }
       const pinned = sessions.filter(entry => entry.pinned);
       if (pinned.length) {
         const box = section(list, pinnedLabel);
         box.append(...pinned.map(threadRow));
       }
+      const unpinned = sessions.filter(entry => !entry.pinned);
+      for (const name of chatActions.groups()) {
+        const entries = unpinned.filter(entry=>chatActions.info(entry.id).section===name);
+        if (entries.length) section(list,name).append(...entries.map(threadRow));
+      }
+      const regular = unpinned.filter(entry=>!chatActions.info(entry.id).section);
+      const groupPath = entry => {
+        const project = chatActions.info(entry.id).project;
+        return project && projects.some(p=>p.path===project) ? project : entry.workspace;
+      };
       const group = section(list, projectsLabel);
       for (const project of projects) {
         const line = element("div", "ce-wb-line");
@@ -531,12 +614,12 @@
         group.append(line);
         if (!expanded) continue;
         const children = element("div", "ce-wb-project-threads");
-        const groupSessions = sessions.filter(entry => !entry.pinned && entry.workspace === project.path);
+        const groupSessions = regular.filter(entry => groupPath(entry) === project.path);
         if (groupSessions.length) children.append(...groupSessions.map(threadRow));
         else note(children, noThreads);
         group.append(children);
       }
-      const other = sessions.filter(entry => !entry.pinned && !entry.workspace);
+      const other = regular.filter(entry => !groupPath(entry));
       if (other.length || !sessions.length) {
         const latest = section(list, recent);
         if (!sessions.length) note(latest, noThreads);
@@ -574,48 +657,33 @@
       void sync();
     }
 
+    function modalOpen() {
+      return [...document.querySelectorAll('dialog[open],#ce-dialog-backdrop.open,#ce-subpanel-sheet.open,[aria-modal=true],[role=menu]')]
+        .some(el => el.getClientRects().length && !el.closest('[hidden],[inert],[aria-hidden=true],[data-state=closed]'));
+    }
+
     function syncEdges() {
-      options.drawerEdges?.(!wide.matches && !drawer && !document.hidden &&
-        !document.querySelector('dialog[open],[aria-modal="true"]:not([aria-hidden="true"])'));
+      options.drawerEdges?.(!wide.matches && !drawer && !document.hidden && !modalOpen());
     }
 
     function bindEdges() {
-      let swipe;
-      const cancel = () => { swipe = null; };
-      window.addEventListener("resize", () => { cancel(); syncEdges(); });
-      document.addEventListener("visibilitychange", () => { cancel(); syncEdges(); watchRunning(); });
+      let blocked = false;
+      window.addEventListener("resize", syncEdges);
+      document.addEventListener("visibilitychange", () => { syncEdges(); watchRunning(); });
       document.addEventListener("toggle", syncEdges, true);
       document.addEventListener("touchstart", e => {
-        cancel();
-        if (e.touches.length !== 1 || wide.matches || drawer || e.defaultPrevented ||
-            (visualViewport?.scale ?? 1) > 1.01) return;
-        const { clientX:x, clientY:y } = e.touches[0];
-        const dir = x <= 32 ? 1 : x >= innerWidth - 32 ? -1 : 0;
-        if (!dir || y < 12 || y > innerHeight - 24 ||
-            !root.contains(e.target) || e.target.closest('input,textarea,[contenteditable=true],select,video,canvas,[role=slider]') ||
-            document.querySelector('dialog[open],[aria-modal=true]:not([aria-hidden=true]),[role=menu]:not([hidden])')) return;
-        for (let node = e.target; node && node !== root; node = node.parentElement) {
-          if (node.scrollWidth > node.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(node).overflowX)) return;
+        blocked = e.touches.length > 1 || !!e.target.closest('input,textarea,select,[role=slider],canvas,video');
+        for (let el = e.target; !blocked && el && el !== root; el = el.parentElement) {
+          blocked = el.scrollWidth > el.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(el).overflowX);
         }
-        swipe = {x, y, dir, locked:false};
       }, {capture:true, passive:true});
-      document.addEventListener("touchmove", e => {
-        if (!swipe || e.touches.length !== 1 || drawer) return cancel();
-        const dx = (e.touches[0].clientX - swipe.x) * swipe.dir;
-        const dy = Math.abs(e.touches[0].clientY - swipe.y);
-        if (!swipe.locked && Math.max(Math.abs(dx),dy) < 7) return;
-        if (dx < 0 || dy > dx * (swipe.locked ? 0.85 : 0.6)) return cancel();
-        if (!swipe.locked && !e.cancelable) return cancel();
-        swipe.locked = true;
-        if (e.cancelable) e.preventDefault();
-        if (dx >= 44) {
-          const start = (swipe.dir > 0) !== (getComputedStyle(root).direction === "rtl");
-          cancel();
-          activate(start ? "left" : "tools");
-        }
-      }, {capture:true, passive:false});
-      document.addEventListener("touchend", cancel, true);
-      document.addEventListener("touchcancel", cancel, true);
+      window.__ceShowChats = () => {
+        if (left.outer.inert && !modalOpen()) activate("left");
+      };
+      window.__ceDrawerSwipe = leftEdge => {
+        if (blocked || drawer || wide.matches || modalOpen() || (window.visualViewport?.scale ?? 1) > 1.01) return;
+        activate(leftEdge !== (getComputedStyle(root).direction === "rtl") ? "left" : "tools");
+      };
     }
 
     async function loadSessions() {
@@ -949,6 +1017,14 @@
 
     return {
       sync,
+      pages, validPage,
+      savePages(entries) {
+        if (!entries.every(validPage)) return false;
+        try { localStorage.setItem(pageKey, JSON.stringify(entries)); }
+        catch { return false; }
+        renderSessions();
+        return true;
+      },
       closeIfOpen() {
         if (!drawer) return false;
         return closeDrawer();

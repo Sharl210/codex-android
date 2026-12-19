@@ -1,0 +1,39 @@
+#!/system/bin/sh
+# Only the foreground chat shell and a newly opened PTY use this launcher.
+set -eu
+bin=${0%/*}
+home=${bin%/runtime/bin}
+[ -f "$home/../no_backup/ce-root-terminal" ] && [ "${CE_READ_ONLY_TASK:-}" != 1 ] || exit 126
+unset LD_LIBRARY_PATH LD_PRELOAD BASH_ENV ENV
+for su in /system/bin/su /system/xbin/su /sbin/su /su/bin/su /vendor/bin/su; do
+    [ -x "$su" ] && break
+done
+if [ ! -x "$su" ]; then
+    echo 'ROOT unavailable' >&2
+    exit 126
+fi
+
+# su -c accepts a single string. Preserve argument boundaries, including trailing newlines.
+quote() {
+    printf "'"
+    printf '%s' "$1" | /system/bin/sed "s/'/'\\\\''/g"
+    printf "'"
+}
+
+cwd=$(pwd -P) || exit 126
+prefix=$home/usr
+cmd='[ "$(/system/bin/id -u)" = 0 ] || exit 126'
+cmd="$cmd; cd $(quote "$cwd") || exit 126; export HOME=$(quote "$home") PREFIX=$(quote "$prefix")"
+cmd="$cmd; export PATH=$(quote "$bin:$prefix/bin:/system/bin") LD_LIBRARY_PATH=$(quote "$prefix/lib")"
+cmd="$cmd; export SHELL=$(quote "$prefix/bin/bash") TMPDIR=$(quote "$prefix/tmp") HISTFILE=/dev/null"
+cmd="$cmd; export TERM=xterm-256color TERMINFO=$(quote "$prefix/share/terminfo") LANG=C.UTF-8"
+cmd="$cmd; export PS1='[ROOT] \w # '; exec $(quote "$prefix/bin/bash") --noprofile --norc"
+case "$1" in
+    -i) cmd="$cmd -i" ;;
+    -c|-lc|-cl)
+        shift
+        cmd="$cmd -c"
+        for arg in "$@"; do cmd="$cmd $(quote "$arg")"; done ;;
+    *) exit 126 ;;
+esac
+exec "$su" -c "$cmd"

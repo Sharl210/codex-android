@@ -274,7 +274,7 @@ module.exports = function automations({ storage, binary, workspace, allowed, pro
         if (task.serviceTier) args.push('-c','service_tier=' + JSON.stringify(task.serviceTier));
         args.push('-');
       }
-      const child = ticket.child = spawn(binary, args, {cwd, stdio:['pipe',task.threadId ? 'pipe' : 'ignore','pipe']});
+      const child = ticket.child = spawn(binary, args, {cwd, env:{...process.env, CE_READ_ONLY_TASK:'1'}, stdio:['pipe',task.threadId ? 'pipe' : 'ignore','pipe']});
       child.stderr.setEncoding('utf8').on('data', text => {
         if (/bwrap|sandbox denied|operation not permitted/i.test(text)) diagnostic = '设备不支持这次只读操作';
         else if (/unauthorized|not logged in|invalid api key/i.test(text)) diagnostic = '请检查登录状态';
