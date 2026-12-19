@@ -73,6 +73,7 @@ public final class BackgroundProtection {
 
     private void sync() {
         handler.removeCallbacks(check);
+        TaskProtection.refresh(service);
         SharedPreferences state = prefs(service);
         int wanted = 0;
         for (String key : new String[]{"wake", "overlay", "audio", "location"}) {
@@ -158,6 +159,7 @@ public final class BackgroundProtection {
 
     void close() {
         current = null;
+        TaskProtection.stop();
         handler.removeCallbacks(check);
         for (String key : new String[]{"location", "overlay", "audio", "wake"}) stop(key);
     }

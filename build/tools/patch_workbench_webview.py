@@ -145,6 +145,57 @@ ROUTER_REPLACEMENT = b"""let eB=k;
   };
 }, [S, k, eA, eP, eT.pathname]);
 eC[11]!==S"""
+
+# Use the same provider, host manager, item factory and dropdown as ZbbI.
+MENU_PORTAL = br"""
+function CeMenuPortal() {
+  const scope = c.g(et.u);
+  const actions = n("ronC").D();
+  const [request, set] = f.useState(null);
+  f.useLayoutEffect(() => {
+    const manager = () => n("Dgwo").V(scope,"local");
+    const bridge = {
+      open:set,
+      read:id => actions.markThreadAsRead({conversationId:id,hostId:"local"}),
+      async markdown(id) {
+        const rpc = manager();
+        await rpc.ensureConversationHistoryLoaded(id,[],{force:true,includeDeferredItems:true});
+        const parent = (await rpc.getConversationAncestry(id))?.parentThreadId ?? null;
+        if (parent) await rpc.ensureConversationHistoryLoaded(parent,[],{force:true,includeDeferredItems:true});
+        return n("iYfO").d(scope,{conversationId:id,hostId:"local",parentConversationId:parent},
+          new AbortController().signal);
+      },
+      items(entry,callbacks) {
+        return n("T4qv").h({scope,actions,surface:"sidebar",isRowMenu:true,
+          target:{conversationId:entry.id,hostId:"local",cwd:entry.workspace},...callbacks});
+      }
+    };
+    window.__ceCodexMenu = bridge;
+    return () => {
+      if (window.__ceCodexMenu === bridge) delete window.__ceCodexMenu;
+    };
+  }, [scope,actions]);
+  if (!request) return null;
+  const done = () => {
+    set(current => current === request ? null : current);
+    request.closed();
+  };
+  const menu = (0,r.jsx)(n("rmk3").t,{
+    trigger:"click", defaultOpen:true, items:request.items, align:"start",
+    onCloseAutoFocus:event=>{event.preventDefault();done()},
+    children:(0,r.jsx)("button",{tabIndex:-1,style:{position:"fixed",pointerEvents:"none",
+      left:request.x,top:request.y,width:1,height:1,padding:0,opacity:0}})
+  },request.key);
+  return g.createPortal(menu,document.body);
+}
+"""
+
+HEADER_MENU = br"""let ra=async (...args)=>{
+  const items=await e8(...args);
+  if(!ts || nf!=="local" || !window.__ceExtendMenu) return items;
+  return window.__ceExtendMenu(items,ts);
+};"""
+
 THREAD_MENU_ANCHOR = b"let nO=ts;tC[175]!==nj"
 THREAD_MENU_REPLACEMENT = b"""let nO=async (...args) => {
   const items = await ts(...args);
@@ -167,11 +218,10 @@ def patch_asset(name, original):
     if name == task_picker.ASSET:
         return task_picker.patch(original)
     if name == HEADER_ASSET:
-        anchor = b'ref:t5,"aria-label":re,children:"toolbar"===tV'
-        if original.count(anchor) != 1:
+        anchor = b'let ra=e8;'
+        if original.count(anchor) != 1 or b'getItems:ra' not in original:
             raise ValueError("Missing conversation header menu")
-        return original.replace(anchor,
-            b'ref:t5,"data-ce-thread-menu":!tX&&nf==="local"?ts:void 0,"aria-label":re,children:"toolbar"===tV')
+        return original.replace(anchor, HEADER_MENU)
     if name == MANAGER_ASSET:
         if original.count(FORK_ANCHOR) != 1:
             raise ValueError(f"Missing side chat fork request in {name}")
@@ -202,8 +252,9 @@ def patch_asset(name, original):
         (SIDE_ANCHOR, SIDE_ANCHOR + SIDE_BRIDGE),
         (SIDE_MOUNT, b'children:[n,o,l,s,d,(0,r.jsx)(CeAndroidSide,{})]}),u[22]'),
         (settings, b'"data-ce-settings":"",' + settings),
-        (task_picker.SCOPE, task_picker.SCOPE + task_picker.ROUTER_BRIDGE),
-        (task_picker.ROUTE, task_picker.ROUTE_PATCH),
+        (task_picker.SCOPE, task_picker.SCOPE + task_picker.ROUTER_BRIDGE + MENU_PORTAL),
+        (task_picker.ROUTE, task_picker.ROUTE_PATCH.replace(
+            b'(0,r.jsx)(CeTaskPortal,{})', b'(0,r.jsx)(CeTaskPortal,{}),(0,r.jsx)(CeMenuPortal,{})')),
         (ROUTER_ANCHOR, ROUTER_REPLACEMENT),
         (THREAD_MENU_ANCHOR, THREAD_MENU_REPLACEMENT),
     ):

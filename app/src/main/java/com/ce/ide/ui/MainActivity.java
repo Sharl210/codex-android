@@ -88,7 +88,7 @@ public class MainActivity extends Activity
     public void openShortcut(String address) {
         if (!hasWindowFocus()) return;
         startActivityForResult(new Intent(this, ShortcutActivity.class)
-                .putExtra("address", address), REQUEST_SHORTCUT);
+                .putExtra("address", address).putExtra("mode", themeManager.mode()), REQUEST_SHORTCUT);
     }
 
     public void shareChat(String title, String text) {
@@ -404,6 +404,7 @@ public class MainActivity extends Activity
             data.put("battery", exempt());
             data.put("notify", getSystemService(android.app.NotificationManager.class).areNotificationsEnabled());
             RootProtection.describe(this, data);
+            com.ce.ide.core.TaskProtection.describe(this, data);
             data.put("busy", pendingOption != null || RootProtection.busy());
             view.evaluateJavascript("window.__ceOptions?.(" + data + ")", null);
         } catch (org.json.JSONException error) {

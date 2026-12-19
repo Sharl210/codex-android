@@ -441,7 +441,7 @@ async function servePakAsset(req, res, relPath) {
   if (!meta) return false;
   const [offset, length, isGz, mime] = meta;
   const patched = /(?:381003|698949|885943|360989|258045|575697|752753|464700|143703|442182)\.[a-f0-9]+\.js$/.test(clean);
-  const version = patched ? 'W/"' + offset + '-' + length + '-265121508"' : null;
+  const version = patched ? 'W/"' + offset + '-' + length + '-265121509"' : null;
   if (version && req.headers["if-none-match"] === version) {
     res.writeHead(304, {"ETag":version, "Cache-Control":"no-cache"});
     res.end();
@@ -1154,6 +1154,7 @@ function renderPanelHtml(panel, themeHint, isSubPanelView, localeHint) {
     </script>${bootTag}
   `;
 
+  if (useWorkbench) html = html.replace(/<head\b[^>]*>/i, '$&<script src="/__ce_paste.js"></script>');
   const headClose = html.indexOf("</head>");
   if (headClose !== -1) {
     html = html.slice(0, headClose) + bridgeScript + html.slice(headClose);
@@ -1590,6 +1591,7 @@ const server = http.createServer(async (req, res) => {
       pathname === "/__ce_automations.css" ||
       pathname === "/__ce_file_explorer.js" ||
       pathname === "/__ce_file_explorer.css" ||
+      pathname === "/__ce_paste.js" ||
       pathname === "/__ce_thread_menu.js" ||
       pathname === "/__ce_plugins_catalog.json" ||
       pathname === "/codex-icon.png"

@@ -139,7 +139,7 @@ public final class TerminalPanel {
         try {
             workspace = validatedWorkspace(path);
         } catch (IOException err) {
-            new AlertDialog.Builder(host)
+            com.ce.ide.theme.AppDialogs.builder(host)
                     .setTitle(tr("终端", "Terminal"))
                     .setMessage(tr("无法打开当前工作区。", "The current workspace could not be opened."))
                     .setPositiveButton(android.R.string.ok, (dialog, which) -> finish())
@@ -153,7 +153,7 @@ public final class TerminalPanel {
             confirmed = true;
             return;
         }
-        prompt = new AlertDialog.Builder(host)
+        prompt = com.ce.ide.theme.AppDialogs.builder(host)
                 .setTitle(tr("打开本地终端？", "Open local terminal?"))
                 .setMessage(workspace.getAbsolutePath() + "\n\n" + tr(
                         "终端命令以应用权限运行。返回后继续运行，关闭标签才结束。",
@@ -319,7 +319,7 @@ public final class TerminalPanel {
                 case "end":
                     if (current == null) return;
                     Tab target = current;
-                    new AlertDialog.Builder(host).setMessage(tr("结束终端 #", "End terminal #") + target.id + "?")
+                    com.ce.ide.theme.AppDialogs.builder(host).setMessage(tr("结束终端 #", "End terminal #") + target.id + "?")
                         .setNegativeButton(android.R.string.cancel, null)
                         .setPositiveButton(android.R.string.ok, (dialog, which) -> {
                             target.closed = true;
@@ -335,7 +335,7 @@ public final class TerminalPanel {
                     if (current == null) return;
                     Tab selected = current;
                     if (selected.shared) { selected.shared = false; renderTabs(); break; }
-                    new AlertDialog.Builder(host).setTitle("AI · #" + selected.id)
+                    com.ce.ide.theme.AppDialogs.builder(host).setTitle("AI · #" + selected.id)
                         .setMessage(tr("允许本机 Codex 读取此标签的近期输出并输入命令，直到关闭共享或结束标签。请留意输出中的敏感信息。",
                             "Allow local Codex to read recent output and enter commands until sharing is disabled or this tab ends. Output may include sensitive data."))
                         .setNegativeButton(android.R.string.cancel, null)

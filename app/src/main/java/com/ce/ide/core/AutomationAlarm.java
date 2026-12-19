@@ -78,6 +78,7 @@ public final class AutomationAlarm extends BroadcastReceiver {
             observer = new FileObserver(dir.getAbsolutePath(),
                     FileObserver.MOVED_TO | FileObserver.CLOSE_WRITE | FileObserver.DELETE) {
                 @Override public void onEvent(int event, String name) {
+                    if ("active-task".equals(name)) TaskProtection.refresh(app);
                     if (FILE.equals(name)) QUEUE.execute(() -> update(app, null));
                 }
             };

@@ -93,6 +93,7 @@ public final class CoreProcessSupervisor {
                 }
 
                 int code = ProcessUtils.exitCode(proc);
+                if (!stopping) TaskProtection.recordExit(appContext, code);
                 if (System.currentTimeMillis() - readyAt >= CoreRestartPolicy.SUSTAINED_READY_MS) {
                     attempt = 0;
                 }
@@ -140,6 +141,7 @@ public final class CoreProcessSupervisor {
             }
             if (!ProcessUtils.isAlive(proc)) {
                 int code = ProcessUtils.exitCode(proc);
+                if (!stopping) TaskProtection.recordExit(appContext, code);
                 ProcessUtils.sleep(200);
                 String lastLogs = getLastLinesFromLog(appContext.getFilesDir(), 12);
                 CoreRuntimeState.lastError = "Codex exited before becoming ready (exit code " + code + ")"

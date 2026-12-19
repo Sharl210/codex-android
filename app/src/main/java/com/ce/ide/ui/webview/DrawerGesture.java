@@ -57,8 +57,9 @@ public final class DrawerGesture implements View.OnTouchListener {
             claimed = false;
             x = event.getX();
             y = event.getY();
-            left = x <= 32*density;
-            tracking = enabled && (left || (both && x >= v.getWidth()-32*density))
+            float edge = Math.min(80*density, v.getWidth() * .22f);
+            left = x <= edge;
+            tracking = enabled && (left || (both && x >= v.getWidth()-edge))
                     && y >= 8*density && y < v.getHeight()-20*density;
             return false;
         }
@@ -71,11 +72,11 @@ public final class DrawerGesture implements View.OnTouchListener {
         float dx = (event.getX()-x)*(left ? 1 : -1);
         float dy = Math.abs(event.getY()-y);
         if (Math.max(Math.abs(dx),dy) < slop) return false;
-        if (dx <= 0 || dy > dx * 0.65f) {
+        if (dx < -2*slop || (dy > Math.max(24*density, 2*slop) && dy > dx*1.6f)) {
             tracking = false;
             return false;
         }
-        if (dx < 40*density) return false;
+        if (dx < Math.max(32*density, 2*slop) || dy > dx*1.05f) return false;
         tracking = false;
         claimed = true;
         MotionEvent cancel = MotionEvent.obtain(event);

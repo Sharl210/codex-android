@@ -179,3 +179,18 @@ html, body, #root {
 [data-home-beacon-banner] {
   display: none !important;
 }
+
+.ce-appearance {
+  margin:16px 0; color:var(--ce-fg-primary); font:inherit;
+}
+.ce-appearance h3 { font-weight:600; margin:0 0 8px; }
+.ce-appearance label {
+  display:flex; gap:8px; align-items:center; justify-content:space-between;
+  min-height:46px; padding:3px 0; border-bottom:1px solid var(--ce-border);
+}
+.ce-appearance select,.ce-appearance button {
+  font:inherit; color:inherit; padding:6px 10px; border-radius:9px; border:1px solid var(--ce-border);
+  background:var(--ce-bg-secondary); min-height:36px;
+}
+.ce-appearance select { max-width:55%; }
+.ce-appearance button { margin-top:12px; }

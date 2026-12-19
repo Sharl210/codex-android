@@ -21,7 +21,7 @@ PASTE = br"""
     const request = new AbortController();
     const operation = cv.M(on, {id, hostId:iH, onCancel:() => request.abort()});
     pending.add(operation);
-    const current = () => mounted && sv.isInputActive && operation.isPending() &&
+    const current = () => mounted && operation.isPending() &&
       dM.current === generation && on.get(td.T) === revision && to.a(on) === ra;
     try {
       const label = sF.formatMessage({
@@ -29,10 +29,19 @@ PASTE = br"""
       });
       td.l1(on, [slot]);
       dk(files => [...files, {id, label}]);
+      const parts = [];
+      for (let i=0;i<text.length;) {
+        let end = Math.min(i+262144,text.length);
+        if (end<text.length && /[\uD800-\uDBFF]/.test(text[end-1])) end--;
+        parts.push(new Blob([text.slice(i,end)]));
+        i=end;
+        if (i<text.length) await new Promise(resolve=>setTimeout(resolve,0));
+        if (!current()) return;
+      }
       const response = await fetch("/api/workbench/paste", {
         method:"POST", credentials:"same-origin", redirect:"error",
         headers:{"Content-Type":"text/plain; charset=utf-8"},
-        body:text, signal:request.signal
+        body:new Blob(parts), signal:request.signal
       });
       if (!response.ok) throw Error();
       const {path, name, error} = await response.json();
@@ -57,29 +66,14 @@ PASTE = br"""
     }
   }
 
-  function capture(event) {
-    if (event.defaultPrevented || !event.cancelable || !sv.isInputActive ||
-        !view.editable || dom.closest("[inert]")) return;
-    if (event.type === "beforeinput" && event.inputType !== "insertFromPaste") return;
-    const data = event.clipboardData ?? event.dataTransfer;
-    if (data?.files?.length || (data && tc.a(data))) return;
-    const text = data?.getData("text/plain") || event.data;
-    if (!text || (text.length <= 5120 && new TextEncoder().encode(text).byteLength <= 5120)) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    void attach(text);
-  }
-
+  const unbind = window.__ceBindPaste?.(dom, attach);
   for (const text of sv.cePendingText?.splice(0) ?? []) void attach(text);
-  dom.addEventListener("paste", capture, true);
-  dom.addEventListener("beforeinput", capture, true);
   return () => {
     mounted = false;
-    dom.removeEventListener("paste", capture, true);
-    dom.removeEventListener("beforeinput", capture, true);
+    unbind?.();
     for (const operation of pending) operation.fail();
   };
-}, [sv, on, ra, rs, iH, dM, dA, dH, dk, sF]);
+}, [sv, on, ra, rs, iH, dM, dA]);
 """
 
 

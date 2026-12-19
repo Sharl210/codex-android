@@ -69,7 +69,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  width: min(390px, calc(100% - 26px));
+  width: min(390px, 70%, calc(100% - 56px));
   border-inline: 1px solid var(--ce-border, var(--ce-bg-active));
   box-shadow: 0 12px 40px #0003;
   pointer-events: none;
@@ -288,28 +288,16 @@ body.ce-wb-right-open:has(.ce-wb-chat:not([hidden])) > .ce-wb-scrim { z-index:44
 @keyframes ce-wb-progress { to { transform: rotate(360deg); } }
 
 .ce-wb-actions button[hidden] { display: none; }
-.ce-wb-actions .ce-wb-more path { stroke-width: 3; }
+body.ce-wb-left-open > .ce-wb-scrim { z-index:44; }
+.ce-wb-left.ce-wb-visible { z-index:45; }
 .ce-thread, .ce-thread * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: pan-y; }
 .ce-unread .ce-wb-row { font-weight: 600; }
 .ce-unread .ce-wb-row::before { content: ""; width: 7px; height: 7px; flex: none; border-radius: 50%; background:#3988ed; }
-dialog.ce-chat-actions, dialog.ce-edit-page {
+dialog.ce-edit-page {
   position: fixed; border: 1px solid #8883; border-radius: 18px; color: var(--ce-fg-primary);
   background: var(--ce-bg-primary); box-shadow: 0 4px 24px #0002, 0 1px 4px #0001;
   max-height: calc(100dvh - 20px); overflow: auto; overscroll-behavior: contain;
 }
-dialog.ce-chat-actions {
-  inset: auto; margin: 0; padding: 6px; width: min(228px, calc(100vw - 16px));
-  font-size: 15px; user-select: none;
-}
-dialog.ce-chat-actions::backdrop { background: #0001; }
-dialog.ce-chat-actions button {
-  min-height: 42px; padding: 8px 10px; width: 100%; display:flex;
-  align-items: center; gap: 10px; text-align: start; overflow-wrap:anywhere;
-}
-dialog.ce-chat-actions button.ce-danger { color: var(--vscode-errorForeground,#ef394e); }
-dialog.ce-chat-actions svg { fill:none; stroke:currentColor; stroke-width:1.6; stroke-linejoin:round; stroke-linecap:round; }
-dialog.ce-chat-actions hr { height:1px; border:0; background:#8883; margin:4px 6px; }
-dialog.ce-chat-actions .ce-more::after { content:"›"; margin-inline-start:auto; font-size:20px; opacity:.6; }
 .ce-page-links > div { display:flex; align-items:center; gap:8px; }
 .ce-page-links button { color:inherit; background:none; padding:10px 0; border:none; text-align:start; font-size:15px; }
 .ce-page-links div button:first-child { flex:1; min-width:0; }
@@ -323,3 +311,13 @@ dialog.ce-edit-page::backdrop { background:#0005; }
 .ce-edit-page footer button[type=button] { background:var(--ce-bg-hover); color:inherit; }
 .ce-edit-page [role=alert] { color:var(--vscode-errorForeground,#ef394e); opacity:1; }
 .ce-edit-page [role=alert]:empty { display:none; }
+
+.ce-group-head { margin-block-start:12px; color:var(--ce-fg-secondary); }
+.ce-group-head > .ce-wb-row { font-weight:600; font-size:13px; }
+.ce-group-head > .ce-wb-row::before { content:"›"; transform:rotate(90deg); }
+.ce-group-head > .ce-wb-row[aria-expanded=false]::before { transform:none; }
+.ce-batch { position:sticky; top:0; background:var(--ce-bg-primary); z-index:1; }
+.ce-batch strong { flex:1; text-align:center; font-size:13px; }
+.ce-wb .ce-grip { touch-action:none; cursor:grab; font-size:20px; }
+.ce-drop { box-shadow:inset 0 0 0 2px var(--ce-fg-secondary); border-radius:10px; }
+.ce-mark { width:18px; height:18px; margin-inline:10px; border:1px solid currentColor; border-radius:50%; text-align:center; line-height:16px; }

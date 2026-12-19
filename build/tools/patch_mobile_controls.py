@@ -74,22 +74,6 @@ function ceLevels(levels, enabled) {
 
 # The pre-hydration textarea is swapped for a scoped editor. Transfer its
 # queue along the same path as the extension's initial image attachments.
-EARLY = b"""
-if (t.target === e && t.cancelable && !t.defaultPrevented &&
-    (t.type === "paste" || t.type === "beforeinput" && t.inputType === "insertFromPaste")) {
-  const data = t.clipboardData ?? t.dataTransfer;
-  const text = data?.getData("text/plain") || t.data;
-  if (!data?.files?.length && !data?.types?.includes("Files") && text &&
-      (text.length > 5120 || new TextEncoder().encode(text).byteLength > 5120)) {
-    t.preventDefault();
-    t.stopImmediatePropagation();
-    (e.cePendingText ??= []).push(text);
-    e.dispatchEvent(new Event("pending-input-ready"));
-    return;
-  }
-}
-"""
-
 CHANGES = {
     COMPOSER: [
         (b'function rh(e){let t,n,r,s,i,l,d,c,u,m,p,g=(0,a.c)(29)',
@@ -102,6 +86,8 @@ CHANGES = {
          b'summaryProduct:f,ceManualConfirm:!0,isImmediateResponse:!0,autoResolution:_,fitViewport:c'),
     ],
     SETTINGS: [
+        (b'title:s,children:[e,a]}),i[6]=e',
+         b'title:s,children:[e,(0,n.jsx)("section",{ref:window.__ceAppearanceRows}),a]}),i[6]=e'),
         (b'checked:S.has("persistent"),disabled:z||!C,onChange:e=>A("persistent",e)',
          b'checked:S.has("persistent"),disabled:N,onChange:e=>A("persistent",e)'),
     ],
@@ -122,8 +108,6 @@ CHANGES = {
          b'v.F,{ceManualConfirm:!0,fitViewport:s,isBusy:L,submissionDisabled:Q'),
     ],
     "assets/async/575697.1bb949a677.js": [
-        (b'let m=t=>{let r;if(s=!1,t.target!==e)',
-         b'let m=t=>{let r;' + EARLY + b'if(s=!1,t.target!==e)'),
         (b'e.value=M.value,"true"===M.dataset.edited', b'e.cePendingText=M.cePendingText,e.value=M.value,"true"===M.dataset.edited'),
         (b'i.initialPaste=t?.pendingPaste),et.current=', b'i.initialPaste=t?.pendingPaste),i.cePendingText=t?.cePendingText,et.current='),
         (b's.U,{productSurface:"chatgpt",embedded:D,onMinimize:q',

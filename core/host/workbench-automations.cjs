@@ -135,6 +135,21 @@ module.exports = function automations({ storage, binary, workspace, allowed, pro
     unavailable = true;
   }
 
+  // A stale marker expires independently of the core and never contains chat text.
+  const marker = path.join(storage,'active-task');
+  const previous = (()=>{ try { return fs.statSync(marker).mtimeMs; } catch { return 0; } })();
+  let heartbeat;
+  function activity() {
+    const active = !!running || activeChats.size>0;
+    try {
+      if (active) fs.writeFileSync(marker,'1',{mode:0o600});
+      else fs.rmSync(marker,{force:true});
+    } catch (e) { console.warn('[schedule] activity marker',e.code); }
+    if (active && !heartbeat) heartbeat=setInterval(activity,30000).unref();
+    if (!active && heartbeat) { clearInterval(heartbeat); heartbeat=null; }
+  }
+  activity();
+
   function commit(next) {
     const tmp = file + '.' + randomUUID();
     try {
@@ -228,10 +243,12 @@ module.exports = function automations({ storage, binary, workspace, allowed, pro
     change(task.id, {last:now, state:'running', next, result:'', enabled:task.enabled && !!next});
     const ticket = {id:task.id,threadId:task.threadId};
     running = ticket;
+    activity();
     let diagnostic = '';
     function finish(ok, reason) {
       if (running !== ticket) return;
       running = null;
+      activity();
       const state = ticket.stopped ? 'interrupted' : ok ? 'done' : 'failed';
       let result = ticket.stopped ? '已手动停止' : ticket.answer || ticket.error || diagnostic || reason;
       if (ok && !ticket.stopped && ticket.output) {
@@ -404,15 +421,15 @@ module.exports = function automations({ storage, binary, workspace, allowed, pro
     const status = method === 'thread/started' ? params.thread?.status?.type :
       method === 'thread/status/changed' ? params.status?.type : null;
     if (method === 'turn/started' || status === 'active') {
-      activeChats.add(id);
+      if (!activeChats.has(id)) { activeChats.add(id); activity(); }
       if (running?.threadId === id) running.conflict?.();
     } else if (method === 'turn/completed' || method === 'thread/closed' ||
         ['idle','notLoaded','systemError'].includes(status)) {
-      if (activeChats.delete(id)) setImmediate(tick);
+      if (activeChats.delete(id)) { activity(); setImmediate(tick); }
     }
   };
   handle.runningThreads = () => ({
-    active: [...activeChats],
+    previous, active: [...activeChats],
     scheduled: running?.threadId ? [running.threadId] : []
   });
   return handle;

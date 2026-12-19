@@ -7,6 +7,11 @@ import android.os.Build;
 import android.os.Message;
 import android.util.Log;
 import android.webkit.ConsoleMessage;
+import android.webkit.JsPromptResult;
+import android.webkit.JsResult;
+import android.widget.EditText;
+import android.app.AlertDialog;
+import com.ce.ide.theme.AppDialogs;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -43,6 +48,48 @@ public final class AgyWebChromeClient extends WebChromeClient {
 
     public AgyWebChromeClient(PopupWindowHandler popupHandler) {
         this(popupHandler, null, null);
+    }
+
+    private AlertDialog.Builder dialog(WebView view, String url, JsResult result) {
+        MainActivity activity = MainActivity.activeActivity;
+        if (bridge == null || activity == null || activity.isFinishing() || activity.isDestroyed()
+                || activity.getWebView() != view || !LoopbackHost.isCoreOriginUrl(url, bridge.getEnginePort())) return null;
+        return AppDialogs.builder(activity).setOnCancelListener(d -> result.cancel());
+    }
+
+    @Override public boolean onJsPrompt(WebView view, String url, String message, String initial, JsPromptResult result) {
+        AlertDialog.Builder builder = dialog(view, url, result);
+        if (builder == null) return false;
+        EditText text = new EditText(builder.getContext());
+        text.setSingleLine();
+        text.setText(initial);
+        text.selectAll();
+        int pad = Math.round(20 * view.getResources().getDisplayMetrics().density);
+        android.widget.FrameLayout body = new android.widget.FrameLayout(builder.getContext());
+        body.setPadding(pad, pad / 2, pad, 0);
+        body.addView(text);
+        AlertDialog prompt = builder.setTitle(message).setView(body)
+                .setNegativeButton(android.R.string.cancel, (d,i) -> result.cancel())
+                .setPositiveButton(android.R.string.ok, (d,i) -> result.confirm(text.getText().toString()))
+                .show();
+        text.requestFocus();
+        prompt.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        return true;
+    }
+
+    @Override public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
+        AlertDialog.Builder builder = dialog(view, url, result);
+        if (builder == null) return false;
+        builder.setMessage(message).setNegativeButton(android.R.string.cancel,(d,i) -> result.cancel())
+                .setPositiveButton(android.R.string.ok,(d,i) -> result.confirm()).show();
+        return true;
+    }
+
+    @Override public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
+        AlertDialog.Builder builder = dialog(view, url, result);
+        if (builder == null) return false;
+        builder.setMessage(message).setPositiveButton(android.R.string.ok,(d,i) -> result.confirm()).show();
+        return true;
     }
 
     @Override

@@ -16,12 +16,17 @@ import android.widget.LinearLayout;
 import android.widget.Toast;
 
 import com.ce.ide.ui.webview.DrawerGesture;
+import com.ce.ide.theme.ActivityPainter;
+import com.ce.ide.theme.ThemeResolver;
 
 /** Runs in :pages, with its own WebView storage and no JavaScript bridge. */
 public final class ShortcutActivity extends Activity {
     private static boolean configured;
     private WebView web;
     private boolean zh;
+    private boolean dark;
+    private int mode;
+    private enum Action { CHATS, REFRESH, BROWSER }
 
     public static boolean allowed(String address) {
         if (address == null || address.indexOf('\\') >= 0) return false;
@@ -32,7 +37,11 @@ public final class ShortcutActivity extends Activity {
     }
 
     @Override protected void onCreate(Bundle state) {
+        mode = getIntent().getIntExtra("mode",0);
+        dark = ThemeResolver.isDark(mode,this);
+        setTheme(dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(state);
+        ActivityPainter.apply(this,dark);
         String address = getIntent().getStringExtra("address");
         if (!allowed(address)) { finish(); return; }
         if (!configured) {
@@ -40,8 +49,8 @@ public final class ShortcutActivity extends Activity {
             configured = true;
         }
         zh = "zh".equals(java.util.Locale.getDefault().getLanguage());
-        boolean dark = (getResources().getConfiguration().uiMode & 48) == 32;
-        int bg = dark ? 0xff191919 : 0xfffafafa;
+
+        int bg = dark ? 0xff0d0d0d : 0xffffffff;
         int fg = dark ? 0xffeeeeee : 0xff252525;
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
@@ -49,13 +58,17 @@ public final class ShortcutActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         int size = Math.round(48*getResources().getDisplayMetrics().density);
-        bar.addView(control(true, fg), size, size);
+        bar.addView(control(Action.CHATS, fg), size, size);
         bar.addView(new View(this), new LinearLayout.LayoutParams(0, size, 1));
-        bar.addView(control(false, fg), size, size);
+        bar.addView(control(Action.REFRESH, fg), size, size);
+        bar.addView(control(Action.BROWSER, fg), size, size);
         layout.addView(bar, -1, size);
         web = new WebView(this);
         web.setBackgroundColor(bg);
         WebSettings settings = web.getSettings();
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            settings.setForceDark(dark ? WebSettings.FORCE_DARK_ON : WebSettings.FORCE_DARK_OFF);
+        }
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -73,7 +86,13 @@ public final class ShortcutActivity extends Activity {
         web.loadUrl(address);
     }
 
-    private View control(boolean sidebar, int fg) {
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        if (dark != ThemeResolver.isDark(mode,this)) recreate();
+    }
+
+    private View control(Action action, int fg) {
+        boolean sidebar = action == Action.CHATS;
         View button = new View(this) {
             final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             @Override protected void onDraw(Canvas canvas) {
@@ -85,6 +104,9 @@ public final class ShortcutActivity extends Activity {
                 if (sidebar) {
                     canvas.drawRoundRect(14,15,34,33,3,3,paint);
                     canvas.drawLine(21,15,21,33,paint);
+                } else if (action == Action.REFRESH) {
+                    canvas.drawArc(15,15,33,33,0,315,false,paint);
+                    canvas.drawLines(new float[]{31,12,31,18, 31,18,25,18},paint);
                 } else {
                     canvas.drawLines(new float[]{19,22,16,22, 16,22,16,34,
                             16,34,32,34, 32,34,32,22, 32,22,29,22, 24,27,24,13,
@@ -92,9 +114,10 @@ public final class ShortcutActivity extends Activity {
                 }
             }
         };
-        button.setContentDescription(sidebar ? (zh ? "会话" : "Chats") : (zh ? "在浏览器中打开" : "Open in browser"));
+        button.setContentDescription(sidebar ? (zh ? "会话" : "Chats") : action == Action.REFRESH
+                ? (zh ? "刷新" : "Refresh") : (zh ? "在浏览器中打开" : "Open in browser"));
         button.setBackgroundResource(android.R.drawable.list_selector_background);
-        button.setOnClickListener(v -> { if (sidebar) drawer(); else external(); });
+        button.setOnClickListener(v -> { if (sidebar) drawer(); else if (action == Action.REFRESH) web.reload(); else external(); });
         return button;
     }
 

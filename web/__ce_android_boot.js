@@ -290,6 +290,7 @@
 
   function applyResolvedTheme(mode) {
     currentTheme = mode === "light" ? "light" : "dark";
+    window.__CE_RESOLVED_THEME__ = currentTheme;
     document.documentElement.setAttribute("data-ce-theme", currentTheme);
     document.documentElement.setAttribute("data-vscode-theme-kind", currentTheme === "light" ? "vscode-light" : "vscode-dark");
     document.body.classList.remove("vscode-dark", "vscode-light");
@@ -907,6 +908,108 @@
     return el;
   }
 
+  const appearanceKey = "ce:appearance";
+  const appearanceDefaults = {ui:"system",chat:"system",code:"monospace",size:14,codeSize:13,
+    motion:"system",weight:"normal",contrast:"normal",pointer:"system",spell:"system",accent:"system"};
+  const fonts = {system:"",sans:"sans-serif",serif:"serif",monospace:"monospace",rounded:"ui-rounded, sans-serif"};
+  function appearance() {
+    try { return {...appearanceDefaults,...JSON.parse(localStorage.getItem(appearanceKey))}; }
+    catch { return {...appearanceDefaults}; }
+  }
+  function paintAppearance() {
+    const a=appearance();
+    let style=document.getElementById("ce-appearance-style");
+    if (!style) {
+      style=document.createElement("style");
+      style.id="ce-appearance-style";
+      document.head.append(style);
+    }
+    const ui=fonts[a.ui], chat=fonts[a.chat] || ui, code=fonts[a.code];
+    const size=Number(a.size), codeSize=Number(a.codeSize);
+    const accent={blue:"#3576df",green:"#128761",purple:"#9561cb",orange:"#ce611e"}[a.accent];
+    const rules=[];
+    if (ui) rules.push("html,body,#root,.ce-wb {--vscode-font-family:"+ui+"!important;--font-sans:"+ui+"!important;font-family:"+ui+"!important}");
+    if (chat) rules.push("html,body,#root {--vscode-chat-font-family:"+chat+"!important} [data-message-author-role],.markdown,.ProseMirror {font-family:"+chat+"!important}");
+    if (size!==14) rules.push("html {font-size:"+size+"px!important} html,body,#root {--vscode-font-size:"+size+"px!important;--vscode-chat-font-size:"+size+"px!important} .ce-wb-row,.ce-wb-action,.markdown,.ProseMirror {font-size:"+size+"px!important}");
+    if (a.code!=="monospace" || codeSize!==13) rules.push("html,body,#root {--vscode-editor-font-size:"+codeSize+"px!important;--vscode-editor-font-family:"+code+"!important;--font-mono:"+code+"!important} pre,code,pre code {font-family:"+code+"!important;font-size:"+codeSize+"px!important}");
+    if (a.weight==="medium") rules.push("body,#root,.ce-wb,.markdown {font-weight:500!important;--vscode-font-weight:500!important}");
+    if (a.pointer==="on") rules.push("button:not(:disabled),a,[role=menuitem],[role=button]{cursor:pointer!important}");
+    if (a.motion==="reduce") rules.push("*,*::before,*::after{transition-duration:0s!important;animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important}");
+    if (a.contrast==="high") rules.push("html,body,#root{--ce-fg-secondary:var(--ce-fg-primary)!important;--vscode-descriptionForeground:var(--ce-fg-primary)!important;--ce-border:currentColor!important}");
+    if (accent) rules.push("html,body,#root {accent-color:"+accent+";--vscode-focusBorder:"+accent+"!important;--vscode-button-background:"+accent+"!important;--vscode-textLink-foreground:"+accent+"!important} .ce-wb-running{border-top-color:"+accent+"!important}");
+    style.textContent=rules.join("\n");
+    for (const field of document.querySelectorAll(".ProseMirror,textarea[data-pending-input-initialized]")) spellCheck(field,a.spell);
+    document.querySelectorAll(".ce-appearance select").forEach(el=>{
+      el.value=el.name==="theme"?themeMode():a[el.name];
+    });
+  }
+  const originalSpell=new WeakMap();
+  function spellCheck(field,value) {
+    if (!originalSpell.has(field)) originalSpell.set(field,field.getAttribute("spellcheck"));
+    const attr=value==="system"?originalSpell.get(field):String(value==="on");
+    if (attr===null) field.removeAttribute("spellcheck");
+    else field.setAttribute("spellcheck",attr);
+  }
+  document.addEventListener("focusin",e=>{
+    if (e.target.matches(".ProseMirror,textarea[data-pending-input-initialized]"))
+      spellCheck(e.target,appearance().spell);
+  },true);
+  function themeMode() {
+    return ["system","dark","light"][window.top.Android?.getThemeMode?.()] || "system";
+  }
+  function setAppearance(key,value) {
+    if (key==="theme" || key==="reset") {
+      const bridge=window.top.Android;
+      if (!bridge?.setThemeByUser(key==="reset"?"system":value)) {
+        paintAppearance();
+        showToast(isZh?"主题设置失败":"Theme unavailable");
+        return;
+      }
+      window.top.__ceApplyThemeFromParent(bridge.getTheme());
+    }
+    if (key==="reset") localStorage.removeItem(appearanceKey);
+    else if (key!=="theme") localStorage.setItem(appearanceKey,JSON.stringify({...appearance(),[key]:value}));
+    paintAppearance();
+    window.top.__cePaintAppearance?.();
+  }
+  window.__cePaintAppearance=paintAppearance;
+  window.addEventListener("storage",e=>{if (e.key===appearanceKey) paintAppearance();});
+  window.__ceAppearanceRows = function (box) {
+    if (!box) return;
+    box.replaceChildren();
+    box.classList.add("ce-appearance");
+    const tr=(zh,en)=>isZh?zh:en;
+    const system=["system",tr("跟随系统","System")];
+    const families=[["system",tr("默认","Default")],["sans",tr("无衬线","Sans serif")],
+      ["serif",tr("衬线","Serif")],["monospace",tr("等宽","Monospace")],["rounded",tr("圆体","Rounded")]];
+    const sizes=[11,12,13,14,15,16,17,18,20,22,24,26,28,32].map(i=>[i,i+" px"]);
+    const row=(name,label,values)=>{
+      const line=optionNode(box,"label");
+      optionNode(line,"span",label);
+      const select=optionNode(line,"select");
+      select.name=name;
+      for (const [key,text] of values) optionNode(select,"option",text).value=key;
+      select.value=name==="theme"?themeMode():appearance()[name];
+      select.onchange=()=>setAppearance(name,select.value);
+    };
+    optionNode(box,"h3",tr("外观","Appearance"));
+    row("theme",tr("主题","Theme"),[system,["light",tr("浅色","Light")],["dark",tr("深色","Dark")]]);
+    row("ui",tr("界面字体","UI font"),families);
+    row("chat",tr("正文字体","Text font"),families);
+    row("size",tr("界面与正文字号","Text size"),sizes);
+    row("code",tr("代码字体","Code font"),families.slice(1));
+    row("codeSize",tr("代码字号","Code size"),sizes);
+    row("weight",tr("字重","Weight"),[["normal",tr("常规","Normal")],["medium",tr("中等","Medium")]]);
+    row("accent",tr("强调色","Accent"),[families[0],["blue",tr("蓝色","Blue")],["green",tr("绿色","Green")],["orange",tr("橙色","Orange")],["purple",tr("紫色","Purple")]]);
+    row("contrast",tr("对比度","Contrast"),[["normal",tr("标准","Normal")],["high",tr("高","High")]]);
+    row("motion",tr("动态效果","Motion"),[system,["reduce",tr("减少动画","Reduce motion")]]);
+    row("pointer",tr("鼠标指针","Pointer"),[system,["on",tr("手形","Hand")]]);
+    row("spell",tr("输入拼写检查","Spell check"),[system,["on",tr("开启","On")],["off",tr("关闭","Off")]]);
+    const reset=optionNode(box,"button",tr("恢复外观默认设置","Reset appearance"));
+    reset.type="button";
+    reset.onclick=()=>setAppearance("reset");
+  };
+
   window.__ceOpenAndroidPlugins = function () {
     if (IS_SUBPANEL) return;
     const zh = langCode === "zh";
@@ -1001,6 +1104,7 @@
         name.focus();
       }
       redraw();
+      window.__ceAppearanceRows(optionNode(box,"section"));
       group(zh ? "显示" : "Display");
       row("gpu",zh ? "GPU 图层加速" : "GPU layers",zh ? "用于网页和终端，可能增加显存占用" : "Web and terminal");
       group(zh ? "后台保护" : "Background");
@@ -1011,11 +1115,15 @@
       group(zh ? "系统授权" : "System access");
       row("notify",zh ? "运行通知" : "Notifications");
       row("battery",zh ? "不受电池优化限制" : "Battery exemption");
+      const diagnostics = optionNode(box,"small");
+      diagnostics.style.cssText="display:block;white-space:pre-line;padding:10px 0;line-height:1.6";
       const rootHeader = group("ROOT");
       rootHeader.hidden = true;
       const rootRows = {
         rootTerminal: [zh ? "默认使用 ROOT 终端" : "Use ROOT by default",
           zh ? "仅影响新终端和聊天模型的 Shell 命令，不改变已打开的终端" : "New terminals and chat shell commands only"],
+        rootTasks: [zh ? "任务期间保护" : "Protect active tasks",
+          zh ? "运行中保持 CPU 唤醒并申请短期休眠豁免，可能增加耗电" : "Keep CPU awake and request temporary Doze exemptions during tasks"],
         rootIdle: [zh ? "休眠白名单" : "Doze exemption", zh ? "允许 Codex 在休眠期间使用网络" : "Allow network access during Doze"],
         rootBackground: [zh ? "允许后台运行" : "Allow background activity", zh ? "放宽 Codex 的后台运行限制" : "Reduce background restrictions for Codex"],
         rootServices: [zh ? "允许后台服务" : "Allow background services", zh ? "放宽 Codex 的后台服务限制" : "Reduce service restrictions for Codex"]
@@ -1026,6 +1134,17 @@
       }
       rootHeader.style.display = "none";
       window.__ceOptions = data => {
+        const lines=[data.coreReady ? (zh?"核心运行中":"Core ready") : (zh?"核心未就绪":"Core not ready")];
+        if (data.rootTasks) lines.push(data.taskWake ?
+          (data.taskExempt ? (zh?"任务保护中":"Task protected") : (zh?"CPU 已唤醒，休眠豁免未确认":"CPU awake, exemption unconfirmed")) :
+          (zh?"任务唤醒锁未启用":"Task wake lock inactive"));
+        if (data.coreExitAt) lines.push((zh?"核心上次异常退出码 ":"Last core exit code ")+data.coreExitCode+" · "+new Date(data.coreExitAt).toLocaleString());
+        if (data.appExitAt) {
+          const reasons=zh?["未知","自行退出","信号","低内存","崩溃","原生崩溃","无响应","初始化失败","权限变更","资源用量过高","用户请求","用户停止","依赖退出","其他","冻结","应用状态变更","更新"]:
+            ["Unknown","Self exit","Signal","Low memory","Crash","Native crash","ANR","Initialization","Permission change","Resource use","User request","User stop","Dependency","Other","Freezer","State change","Update"];
+          lines.push((zh?"应用上次退出 · ":"Last app exit · ")+(reasons[data.appExitReason]??data.appExitReason)+" · "+new Date(data.appExitAt).toLocaleString());
+        }
+        diagnostics.textContent=lines.join("\n");
         rootHeader.hidden = !data.rootAvailable;
         rootHeader.style.display = data.rootAvailable ? "" : "none";
         switches.forEach((btn,key) => {
@@ -1980,7 +2099,8 @@
   function boot() {
     applyDocumentDirection();
     injectStyles();
-    applyResolvedTheme(INITIAL_THEME);
+    applyResolvedTheme(getBridge()?.getTheme?.() || INITIAL_THEME);
+    paintAppearance();
     if (WORKBENCH_ENABLED && typeof window.__ceMountWorkbench === "function") {
       workbench = window.__ceMountWorkbench({
         drawerEdges: enabled => getBridge()?.drawerEdges?.(BRIDGE_TOKEN, enabled),

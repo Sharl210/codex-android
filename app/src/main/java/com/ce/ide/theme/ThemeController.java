@@ -10,7 +10,7 @@ public final class ThemeController {
 
     private final Context appContext;
     private Context currentContext;
-    private int mode;
+    private volatile int mode;
 
     public ThemeController(Context context) {
         this.appContext = context.getApplicationContext();

@@ -181,7 +181,8 @@
       onError: showError
     });
     const chatActions = window.__ceCreateChatActions({
-      locale, pin, unpin, changePin, notify, rpc, share:options.share, render:renderSessions,
+      locale, pin, unpin, changePin, notify, share:options.share, render:renderSessions,
+      sessions:()=>sessions, load:loadSessions, button, element,
       projects:()=>projects,
       fail:e=>notify(e?.userMessage || (locale==="zh" ? "操作失败，请检查会话是否可用" : error)),
       session:id=>api("session?id="+encodeURIComponent(id)),
@@ -209,7 +210,7 @@
         await api("refresh",{id});
         await loadSessions();
       },
-      async remove(id,permanent) {
+      async remove(id,permanent,batch = false) {
         const [status, active] = await Promise.all([api("running"), window.__ceThreadRunning?.()]);
         if (status.active.includes(id) || status.scheduled.includes(id) || (active ? active.includes(id) : live.has(id)) || sideChats.has(id)) {
           throw {userMessage:locale==="zh" ? "请先结束运行中的任务或侧边聊天" : "Finish running tasks and side chats first"};
@@ -221,13 +222,10 @@
           navigate("/");
         }
         await api("refresh",{id,removed:true});
-        await loadSessions();
+        if (!batch) await loadSessions();
       }
     });
-    const more = button(locale==="zh" ? "对话操作" : "Chat actions",()=>chatActions.show(threadId,more),"more","icon");
-    more.classList.add("ce-wb-more");
-    more.hidden = true;
-    trailing.prepend(more);
+    left.header.insertBefore(button(locale==="zh"?"新建分区":"New section",chatActions.newSection,"plus","icon"),left.header.lastChild);
     updatePanels();
 
     function layoutTerminal() {
@@ -278,7 +276,6 @@
         row = row.parentElement;
       }
       const header = (row !== root && row) || [...root.querySelectorAll("[data-app-shell-main-titlebar], [data-app-shell-header-toolbar], [data-app-shell-titlebar]")].find(visible);
-      more.hidden = !threadId || [...root.querySelectorAll("[data-ce-thread-menu]")].some(visible);
       if (header) {
         header.classList.add("ce-wb-embedded");
         const start = header.querySelector('[data-app-shell-header-slot="start"]') || header;
@@ -587,17 +584,10 @@
         box.append(...pinned.map(threadRow));
       }
       const unpinned = sessions.filter(entry => !entry.pinned);
-      for (const name of chatActions.groups()) {
-        const entries = unpinned.filter(entry=>chatActions.info(entry.id).section===name);
-        if (entries.length) section(list,name).append(...entries.map(threadRow));
-      }
-      const regular = unpinned.filter(entry=>!chatActions.info(entry.id).section);
-      const groupPath = entry => {
-        const project = chatActions.info(entry.id).project;
-        return project && projects.some(p=>p.path===project) ? project : entry.workspace;
-      };
-      const group = section(list, projectsLabel);
-      for (const project of projects) {
+      chatActions.controls(list,unpinned);
+      const regular = unpinned.filter(e=>!chatActions.info(e.id).section);
+      const groupPath = chatActions.projectOf;
+      function renderProject(group,project) {
         const line = element("div", "ce-wb-line");
         const expanded = openProjects.has(project.path);
         const folder = button(project.name || labelFor(project.path), () => {
@@ -606,19 +596,23 @@
           renderSessions();
           document.getElementById(folder.id)?.focus({ preventScroll: true });
         }, "folder");
-        folder.id = "ce-wb-project-" + group.childElementCount;
+        folder.id = "ce-wb-project-" + projects.indexOf(project);
         folder.title = project.path;
         folder.setAttribute("aria-expanded", String(expanded));
         if (project.path === workspace) folder.classList.add("ce-wb-current-project");
         line.append(folder, button(projectChat, () => createSession(project.path), "plus", "icon"));
-        group.append(line);
-        if (!expanded) continue;
-        const children = element("div", "ce-wb-project-threads");
         const groupSessions = regular.filter(entry => groupPath(entry) === project.path);
+        chatActions.projectMenu(line,project.path,groupSessions);
+        group.append(line);
+        if (!expanded) return;
+        const children = element("div", "ce-wb-project-threads");
         if (groupSessions.length) children.append(...groupSessions.map(threadRow));
         else note(children, noThreads);
         group.append(children);
       }
+      chatActions.drawGroups(list,unpinned,threadRow,renderProject);
+      const group = section(list, projectsLabel);
+      for (const project of projects) if (!chatActions.groupOf(project.path)) renderProject(group,project);
       const other = regular.filter(entry => !groupPath(entry));
       if (other.length || !sessions.length) {
         const latest = section(list, recent);
@@ -674,7 +668,10 @@
       document.addEventListener("touchstart", e => {
         blocked = e.touches.length > 1 || !!e.target.closest('input,textarea,select,[role=slider],canvas,video');
         for (let el = e.target; !blocked && el && el !== root; el = el.parentElement) {
-          blocked = el.scrollWidth > el.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(el).overflowX);
+          const range = el.scrollWidth - el.clientWidth;
+          if (range <= 2 || !/auto|scroll/.test(getComputedStyle(el).overflowX)) continue;
+          const x = el.scrollLeft + (getComputedStyle(el).direction === "rtl" ? range : 0);
+          blocked = e.touches[0].clientX < innerWidth/2 ? x > 1 : x < range-1;
         }
       }, {capture:true, passive:true});
       window.__ceShowChats = () => {
@@ -693,7 +690,7 @@
         note(sessionBody, loading);
       }
       try {
-        const [history, registry] = await Promise.all([api("sessions"), request("/api/workspaces")]);
+        const [history, registry] = await Promise.all([api("sessions?all=1"), request("/api/workspaces")]);
         if (epoch !== sessionEpoch) return;
         sessions = (history.sessions || []).filter(entry => !entry.isSubagent);
         const directoryMap = new Map((registry.workspaces || []).map(item => [item.path, item]));
@@ -990,6 +987,12 @@
         refreshTimer = setTimeout(() => { if (!left.outer.inert) loadSessions(); }, 500);
       }
     }
+    api("running").then(({previous})=>{
+      if (!previous || localStorage.getItem("ce:last-interruption")===String(previous)) return;
+      localStorage.setItem("ce:last-interruption",String(previous));
+      notify(locale==="zh" ? "上次退出时有任务运行，请检查聊天或自动化记录，未自动重试" :
+        "A task may have stopped. Check chats or automation history. No automatic retry.");
+    }).catch(()=>{});
     bindEdges();
     window.addEventListener("message", handleMessage);
     onRoute(location.pathname + location.search + location.hash);

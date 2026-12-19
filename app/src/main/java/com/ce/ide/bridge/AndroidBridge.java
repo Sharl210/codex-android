@@ -209,6 +209,11 @@ public final class AndroidBridge {
     }
 
     @JavascriptInterface
+    public int getThemeMode() {
+        return coreOriginActive ? com.ce.ide.theme.ThemePrefs.load(appContext) : 0;
+    }
+
+    @JavascriptInterface
     public String getTheme() {
         if (!coreOriginActive) return "system";
         return themeBridge.getTheme();
