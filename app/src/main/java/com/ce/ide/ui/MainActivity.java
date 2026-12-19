@@ -29,6 +29,7 @@ import com.ce.ide.core.CoreServiceLauncher;
 import com.ce.ide.oauth.OAuthManager;
 import com.ce.ide.runtime.RuntimeManager;
 import com.ce.ide.core.BackgroundProtection;
+import com.ce.ide.core.RootProtection;
 import com.ce.ide.shell.ShizukuBridge;
 import com.ce.ide.theme.ThemeManager;
 import com.ce.ide.ui.lifecycle.AppLifecycle;
@@ -377,7 +378,8 @@ public class MainActivity extends Activity
             }
             data.put("battery", exempt());
             data.put("notify", getSystemService(android.app.NotificationManager.class).areNotificationsEnabled());
-            data.put("busy", pendingOption != null);
+            RootProtection.describe(this, data);
+            data.put("busy", pendingOption != null || RootProtection.busy());
             view.evaluateJavascript("window.__ceOptions?.(" + data + ")", null);
         } catch (org.json.JSONException error) {
             Log.w(TAG, "Options", error);
@@ -401,6 +403,7 @@ public class MainActivity extends Activity
             refreshOptions();
             return;
         }
+        if (RootProtection.request(this, key, on, this::refreshOptions)) return;
         pendingOption = key;
         try {
             switch (key) {

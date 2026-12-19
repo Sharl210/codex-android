@@ -25,6 +25,7 @@ workbench_sources = {
     "web/__ce_file_explorer.js": "assets/web/__ce_file_explorer.js",
     "web/__ce_file_explorer.css": "assets/web/__ce_file_explorer.css",
     "web/__ce_workbench.js": "assets/web/__ce_workbench.js",
+    "web/__ce_recover_fork.js": "assets/web/__ce_recover_fork.js",
     "web/__ce_automations.js": "assets/web/__ce_automations.js",
     "web/__ce_workbench.css": "assets/web/__ce_workbench.css",
     "web/__ce_automations.css": "assets/web/__ce_automations.css",
@@ -138,7 +139,14 @@ with zipfile.ZipFile(apk, "r") as z:
     with z.open(pak_info) as pak:
         for asset, markers in {
             "assets/async/381003.69acfc58ce.js": [b"window.__ceNavigate", b"data-ce-active-thread", b"window.__ceAttachFile",
-                b"window.__ceSideRequest", b"window.__ceSourceSettings", b"window.__ceSetTitle"],
+                b"window.__ceSideRequest", b"window.__ceSourceSettings", b"window.__ceSetTitle", b"window.__ceNativeSide",
+                b"CeAndroidSide", b"LocalConversationSideChatTab", b"CeTaskPortal", b"ceLevels", b"ceManualConfirm", b"__ceThreadRunning"],
+            "assets/async/885943.e8ad8941e7.js": [b"ceRecovery.__ceRecoverFork"],
+            "assets/async/575697.1bb949a677.js": [b"CeTaskPicker", b"onSelectServiceTier:speed", b"if(ceManual)return"],
+            "assets/async/752753.e8e1981423.js": [b"ceBindPasteFile", b"CeUsage"],
+            "assets/async/464700.d2fd7c3d8f.js": [b"ceManualConfirm"],
+            "assets/async/143703.4c9dfb54f7.js": [b'checked:S.has("persistent"),disabled:N'],
+            "assets/async/442182.c2d21c93a6.js": [b"persistentEntry:y"],
             "assets/async/360989.507d282ccf.js": [b"window.__ceRenameConversation"],
             "assets/async/258045.daaf7e163e.js": [b"window.__ceRenameConversation"],
         }.items():

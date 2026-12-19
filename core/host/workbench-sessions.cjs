@@ -3,6 +3,7 @@
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const path = require("node:path");
+const { createInterface } = require("node:readline");
 const { randomUUID } = require("node:crypto");
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -35,6 +36,23 @@ function jsonLines(text) {
       return [];
     }
   });
+}
+
+async function* streamRows(filename) {
+  let file;
+  try {
+    if (!(await fsp.lstat(filename)).isFile()) return;
+    file = await fsp.open(filename, NOFOLLOW_READ);
+    if (!(await file.stat()).isFile()) return;
+    const lines = createInterface({ input: file.createReadStream(), crlfDelay: Infinity });
+    for await (const line of lines) {
+      try { yield JSON.parse(line); } catch {}
+    }
+  } catch (error) {
+    if (!["ENOENT", "ELOOP", "ENOTDIR"].includes(error.code)) throw error;
+  } finally {
+    if (file) await file.close();
+  }
 }
 
 async function readWindow(filename, limit, fromEnd = false) {
@@ -99,8 +117,8 @@ function createWorkbenchSessions({ codexDir, storageDir, normalizeWorkspace, isA
   const pinsPath = path.join(storageDir, "workbench-pins.json");
   const indexPath = path.join(codexDir, "session_index.jsonl");
   const headers = new Map();
-  let catalog;
-  let pendingCatalog;
+  const recent = {};
+  const full = {};
   let pinWrite = Promise.resolve();
 
   async function readPins() {
@@ -111,9 +129,10 @@ function createWorkbenchSessions({ codexDir, storageDir, normalizeWorkspace, isA
     return Array.from(new Set(result.map(sessionId).filter(Boolean))).slice(0, MAX_PINS);
   }
 
-  async function readTitles() {
+  async function readTitles(all) {
     const titles = new Map();
-    for (const row of jsonLines(await readWindow(indexPath, MAX_INDEX_TAIL, true))) {
+    const rows = all ? streamRows(indexPath) : jsonLines(await readWindow(indexPath, MAX_INDEX_TAIL, true));
+    for await (const row of rows) {
       const id = sessionId(row?.id);
       const label = shortLabel(row?.thread_name);
       if (id && label) titles.set(id, label);
@@ -121,18 +140,19 @@ function createWorkbenchSessions({ codexDir, storageDir, normalizeWorkspace, isA
     return titles;
   }
 
-  async function refresh() {
-    if (catalog && Date.now() < catalog.expires) return catalog;
-    if (pendingCatalog) return pendingCatalog;
+  async function refresh(all = false) {
+    const cache = all ? full : recent;
+    if (cache.value && Date.now() < cache.value.expires) return cache.value;
+    if (cache.pending) return cache.pending;
     const flight = (async () => {
-      const [pins, titles] = await Promise.all([readPins(), readTitles()]);
+      const [pins, titles] = await Promise.all([readPins(), readTitles(all)]);
       const pinned = new Set(pins);
-      const pinnedFiles = new Map();
+      const rows = new Map();
       let recentFiles = [];
       for await (const row of rollouts(sessionsRoot)) {
-        if (pinned.has(row.id)) {
-          const previous = pinnedFiles.get(row.id);
-          if (!previous || row.updatedAt > previous.updatedAt) pinnedFiles.set(row.id, row);
+        if (all || pinned.has(row.id)) {
+          const previous = rows.get(row.id);
+          if (!previous || row.updatedAt > previous.updatedAt) rows.set(row.id, row);
         } else {
           recentFiles.push(row);
           if (recentFiles.length >= CANDIDATE_LIMIT * 2) {
@@ -143,18 +163,16 @@ function createWorkbenchSessions({ codexDir, storageDir, normalizeWorkspace, isA
       }
       recentFiles.sort((a, b) => b.updatedAt - a.updatedAt);
       recentFiles = recentFiles.slice(0, CANDIDATE_LIMIT);
-      const rows = new Map();
-      for (const row of [...pinnedFiles.values(), ...recentFiles]) {
+      for (const row of recentFiles) {
         if (!rows.has(row.id)) rows.set(row.id, row);
       }
-      catalog = { expires: Date.now() + CACHE_MS, pins, titles, rows };
-      return catalog;
+      return cache.value = { expires: Date.now() + CACHE_MS, pins, titles, rows };
     })();
-    pendingCatalog = flight;
+    cache.pending = flight;
     try {
       return await flight;
     } finally {
-      if (pendingCatalog === flight) pendingCatalog = null;
+      if (cache.pending === flight) cache.pending = null;
     }
   }
 
@@ -162,10 +180,18 @@ function createWorkbenchSessions({ codexDir, storageDir, normalizeWorkspace, isA
     let metadata = headers.get(row.filename);
     if (!metadata || metadata.updatedAt !== row.updatedAt) {
       metadata = { updatedAt: row.updatedAt, meta: null, preview: "" };
-      for (const event of jsonLines(await readWindow(row.filename, MAX_ROLLOUT_HEADER))) {
+      const events = jsonLines(await readWindow(row.filename, MAX_ROLLOUT_HEADER));
+      // Large initial instructions can push the first line beyond our preview window.
+      if (!events.length) {
+        for await (const first of streamRows(row.filename)) {
+          events.push(first);
+          break;
+        }
+      }
+      for (const event of events) {
         const payload = event?.payload;
         if (event?.type === "session_meta" && sessionId(payload?.id) === row.id) {
-          metadata.meta = payload;
+          metadata.meta = {cwd:payload.cwd,source:payload.source,thread_name:payload.thread_name};
         }
         if (event?.type === "event_msg" && payload?.type === "user_message") {
           metadata.preview = shortLabel(payload.message);
@@ -199,8 +225,8 @@ function createWorkbenchSessions({ codexDir, storageDir, normalizeWorkspace, isA
     };
   }
 
-  async function list() {
-    const state = await refresh();
+  async function list(all = false) {
+    const state = await refresh(all);
     const sessions = [];
     let recentCount = 0;
     // Read bounded chunks to avoid a spike in open descriptors on Android.
@@ -209,7 +235,7 @@ function createWorkbenchSessions({ codexDir, storageDir, normalizeWorkspace, isA
       const batch = await Promise.all(rows.slice(i, i + 12).map((row) => readSession(row, state)));
       for (const session of batch) {
         if (!session || session.isSubagent) continue;
-        if (session.pinned) sessions.push(session);
+        if (all || session.pinned) sessions.push(session);
         else if (recentCount++ < RECENT_LIMIT) sessions.push(session);
       }
       if (recentCount >= RECENT_LIMIT && i + 12 >= state.pins.length) break;
@@ -275,8 +301,8 @@ function createWorkbenchSessions({ codexDir, storageDir, normalizeWorkspace, isA
           if (error.code !== "ENOENT") throw error;
         });
       }
-      if (pendingCatalog) await pendingCatalog.catch(() => {});
-      catalog = null;
+      await Promise.allSettled([recent.pending, full.pending]);
+      recent.value = full.value = null;
       return { ...session, pinned };
     });
     pinWrite = update.catch(() => {});

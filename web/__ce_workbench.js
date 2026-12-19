@@ -105,6 +105,9 @@
     let lastAgentRender = "";
     let refreshTimer;
     let agentTimer;
+    let runningTimer, runningEpoch = 0;
+    const live = new Set();
+    let scheduled = new Set();
     let toastTimer;
     const openProjects = new Set([workspace]);
 
@@ -266,6 +269,8 @@
       const rightOpen = Boolean(rightView) && (wide.matches || drawer === "right");
       setPanelVisible(left.outer, leftOpen);
       setPanelVisible(right.outer, rightOpen);
+      syncEdges();
+      watchRunning();
       scrim.classList.toggle("ce-wb-visible", !wide.matches && (leftOpen || rightOpen));
       document.body.classList.toggle("ce-wb-left-open", leftOpen);
       document.body.classList.toggle("ce-wb-right-open", rightOpen);
@@ -472,6 +477,12 @@
       const line = element("div", "ce-wb-line");
       const row = button(entry.title || untitled, () => openSession(entry.id), null);
       row.title = entry.title || untitled;
+      const ring = element("span", "ce-wb-running");
+      ring.dataset.session = entry.id;
+      ring.hidden = !live.has(entry.id) && !scheduled.has(entry.id);
+      ring.setAttribute("role", "img");
+      ring.setAttribute("aria-label", running);
+      row.prepend(ring);
       if (entry.id === threadId) row.setAttribute("aria-current", "true");
       const togglePin = button(entry.pinned ? unpin : pin, async () => {
         togglePin.disabled = true;
@@ -532,6 +543,79 @@
         else latest.append(...other.map(threadRow));
       }
       sessionBody.replaceChildren(list);
+      watchRunning();
+    }
+
+    function paintRunning() {
+      for (const ring of sessionBody.querySelectorAll(".ce-wb-running")) {
+        const id = ring.dataset.session;
+        ring.hidden = !live.has(id) && !scheduled.has(id);
+      }
+    }
+
+    function watchRunning() {
+      const epoch = ++runningEpoch;
+      clearTimeout(runningTimer);
+      if (left.outer.inert || document.hidden) return;
+      const sync = async () => {
+        const [data, ids] = await Promise.all([
+          api("running").catch(() => null),
+          window.__ceThreadRunning?.().catch(() => null)
+        ]);
+        if (epoch !== runningEpoch) return;
+        if (data) scheduled = new Set(data.scheduled);
+        if (ids || data) {
+          live.clear();
+          for (const id of ids ?? data.active) live.add(id);
+        }
+        paintRunning();
+        runningTimer = setTimeout(sync, 1500);
+      };
+      void sync();
+    }
+
+    function syncEdges() {
+      options.drawerEdges?.(!wide.matches && !drawer && !document.hidden &&
+        !document.querySelector('dialog[open],[aria-modal="true"]:not([aria-hidden="true"])'));
+    }
+
+    function bindEdges() {
+      let swipe;
+      const cancel = () => { swipe = null; };
+      window.addEventListener("resize", () => { cancel(); syncEdges(); });
+      document.addEventListener("visibilitychange", () => { cancel(); syncEdges(); watchRunning(); });
+      document.addEventListener("toggle", syncEdges, true);
+      document.addEventListener("touchstart", e => {
+        cancel();
+        if (e.touches.length !== 1 || wide.matches || drawer || e.defaultPrevented ||
+            (visualViewport?.scale ?? 1) > 1.01) return;
+        const { clientX:x, clientY:y } = e.touches[0];
+        const dir = x <= 32 ? 1 : x >= innerWidth - 32 ? -1 : 0;
+        if (!dir || y < 12 || y > innerHeight - 24 ||
+            !root.contains(e.target) || e.target.closest('input,textarea,[contenteditable=true],select,video,canvas,[role=slider]') ||
+            document.querySelector('dialog[open],[aria-modal=true]:not([aria-hidden=true]),[role=menu]:not([hidden])')) return;
+        for (let node = e.target; node && node !== root; node = node.parentElement) {
+          if (node.scrollWidth > node.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(node).overflowX)) return;
+        }
+        swipe = {x, y, dir, locked:false};
+      }, {capture:true, passive:true});
+      document.addEventListener("touchmove", e => {
+        if (!swipe || e.touches.length !== 1 || drawer) return cancel();
+        const dx = (e.touches[0].clientX - swipe.x) * swipe.dir;
+        const dy = Math.abs(e.touches[0].clientY - swipe.y);
+        if (!swipe.locked && Math.max(Math.abs(dx),dy) < 7) return;
+        if (dx < 0 || dy > dx * (swipe.locked ? 0.85 : 0.6)) return cancel();
+        if (!swipe.locked && !e.cancelable) return cancel();
+        swipe.locked = true;
+        if (e.cancelable) e.preventDefault();
+        if (dx >= 44) {
+          const start = (swipe.dir > 0) !== (getComputedStyle(root).direction === "rtl");
+          cancel();
+          activate(start ? "left" : "tools");
+        }
+      }, {capture:true, passive:false});
+      document.addEventListener("touchend", cancel, true);
+      document.addEventListener("touchcancel", cancel, true);
     }
 
     async function loadSessions() {
@@ -600,339 +684,195 @@
       }
     }
 
+    // Drawer visibility does not own a side chat. Its lifetime is tied to the
+    // parent thread and the current WebView, never to localStorage or the list.
     const sideChats = new Map();
-    // Resolve the current scope at dispatch, including after an extension reconnect.
+    const trSide = (zh, en, ar) => locale === "zh" ? zh : locale === "ar" ? ar : en;
     async function rpc(method, params) {
-      if (!window.__ceSideRequest) throw Error(locale === "zh" ? "聊天页面尚未加载完成，请重新打开对话。" : "Open the conversation after it loads.");
+      if (!window.__ceSideRequest) throw Error(trSide("正在连接会话，请稍后重试。","Connecting. Try again shortly.","جارٍ الاتصال. أعد المحاولة لاحقًا."));
       return window.__ceSideRequest(method, params);
     }
 
-    function sideEvent(msg) {
-      if (msg.type !== "mcp-notification" || msg.hostId !== "local") return;
-      const p = msg.params;
-      if (!p?.threadId) return;
-      const chat = [...sideChats.values()].find(c => c.id === p.threadId);
-      if (!chat) return;
-      if (msg.method === "item/agentMessage/delta") chat.answer(p.itemId, p.delta, true);
-      if (msg.method === "item/completed" && p.item?.type === "agentMessage") chat.answer(p.item.id, p.item.text, false);
-      if (msg.method === "turn/started") { chat.turn = p.turn?.id; chat.update(); }
-      if (msg.method === "turn/completed") chat.finish(p.turn?.error?.message);
+    // Read the current in-memory turn first. A later page may already contain more output.
+    async function snapshotParent(parentId, bridge) {
+      let cached;
+      try {
+        cached = await bridge.history(parentId).catch(() => null);
+        let turns = cached?.turns?.slice(-2).reverse();
+        if (!turns?.length || (!cached.isComplete && turns.length === 1)) {
+          const page = await rpc("thread/turns/list", {
+            threadId:parentId, limit:2, sortDirection:"desc", itemsView:"full"
+          });
+          if (turns?.length) {
+            const latest = turns[0].turnId ?? turns[0].id;
+            if (!latest || page.data[0]?.id !== latest) throw Error(error);
+            turns.push(...page.data.slice(1));
+          } else turns = page.data;
+        }
+        const latest = turns[0];
+        if (!latest) throw Error(trSide("请先在主对话发送一条消息。","Send a message in the main chat first.","أرسل رسالة أولاً."));
+        const active = latest.status === "inProgress";
+        const boundary = active ? turns[1] : latest;
+        const lastTurnId = boundary?.id ?? boundary?.turnId;
+        if (boundary && !lastTurnId) throw Error(error);
+        return {lastTurnId, prefix:active ? [...window.__ceSideHistory.messages(latest)] : []};
+      } finally {
+        cached?.[Symbol.dispose]?.();
+      }
     }
 
-    async function startSideChat() {
+    async function saveBase(parentId, lastTurnId, settings) {
+      const params = {model:settings?.model, cwd:settings?.cwd, ephemeral:false, threadSource:"user"};
+      if (!lastTurnId) return rpc("thread/start", params);
+      Object.assign(params, {threadId:parentId, lastTurnId, excludeTurns:true});
+      try {
+        return await rpc("thread/fork", params);
+      } catch (e) {
+        if (!window.__ceRecoverFork || !/rollout path .*must be in Codex home directory/i.test(e?.message ?? e)) throw e;
+        return window.__ceRecoverFork(params, rpc);
+      }
+    }
+
+    // React may mount the route after the user opened the drawer, or remount
+    // it on return from another thread. Reattach the same child in either case.
+    window.__ceSideMounted = (id, bridge) => sideChats.get(id)?.connect(bridge);
+
+    function startSideChat() {
       const parentId = threadId;
       const existing = sideChats.get(parentId);
       if (existing) {
         if (existing.view.parentNode !== chatBody) chatBody.replaceChildren(existing.view);
+        existing.connect(window.__ceNativeSide?.get(parentId));
         return;
       }
       chatBody.replaceChildren();
       if (!parentId) return note(chatBody, locale === "zh" ? "先打开一个本地会话，再从这里追问。" : openThread);
       const view = element("div", "ce-side-view");
-      const chat = {view, id:null, turn:null};
-      const current = () => sideChats.get(parentId) === chat;
-      const tr = (zh, en, ar) => locale === "zh" ? zh : locale === "ar" ? ar : en;
-      const header = element("div","ce-side-heading");
-      const save = button(tr("存为对话","Save as chat","حفظ كمحادثة"), persist);
-      const discard = button(tr("丢弃对话","Discard","تجاهل"), dispose);
+      const header = element("div", "ce-side-heading");
+      const save = button(trSide("存为对话","Save as chat","حفظ كمحادثة"), persist, null, "side-action");
+      const discard = button(trSide("丢弃对话","Discard","تجاهل"), dispose, null, "side-action");
+      const status = element("div", "ce-side-status", loading);
+      status.setAttribute("role", "status");
+      const slot = element("div", "ce-side-native");
       save.disabled = true;
-      const status = element("div","ce-side-status",loading);
-      status.setAttribute("role","status");
-      const log = element("div","ce-side-log");
-      log.setAttribute("role","log");
-      const source = element("details","ce-side-history");
-      const title = element("summary","ce-wb-ellip", sideChat);
-      source.append(title);
-      log.append(source);
       header.append(discard, save);
-      view.append(header, log, status);
-      sideChats.set(parentId, chat);
+      view.append(header, status, slot);
       chatBody.append(view);
-      const messages = [];
-      let busy = false, saving = false, boundary, fork, settings, savedId;
-      const model = element("select");
-      const effort = element("select");
-      const input = element("textarea", "ce-side-input");
-      const attachments = element("div","ce-side-attachments");
-      const files = element("input");
-      files.type = "file";
-      files.multiple = true;
-      files.accept = "image/png,image/jpeg,image/webp";
-      files.hidden = true;
-      const attach = button(tr("添加图片","Add images","إضافة صور"), () => files.click(), "plus", "icon");
-      const send = button(tr("发送","Send","إرسال"), submit, "send", "icon");
-      const stop = button(tr("停止","Stop","إيقاف"), interrupt, "close", "icon");
-      const composer = element("div","ce-side-composer");
-      const controls = element("div","ce-side-controls");
-      const answers = new Map();
-      let images = [], reading = false;
-      chat.update = update;
-      chat.finish = message => {
-        busy = false;
-        chat.turn = null;
-        status.textContent = message || "";
-        update();
-      };
-      chat.answer = (id, text, append) => {
-        if (!text) return;
-        if (!answers.has(id)) {
-          const item = {type:"message",role:"assistant",content:[{type:"output_text",text:""}]};
-          const node = element("div","ce-side-answer");
-          answers.set(id,{node,item});
-          messages.push(item);
-          log.append(node);
-        }
-        const {node,item} = answers.get(id);
-        node.textContent = append ? node.textContent + text : text;
-        item.content[0].text = node.textContent;
-        log.scrollTop = log.scrollHeight;
-      };
+      const report = e => { status.textContent = e?.message || String(e || error); };
+      const retryButton = action => button(trSide("重试","Retry","إعادة المحاولة"), action, null, "side-action");
+      const chat = {parentId, view, slot, loading, connect, id:null, attempt:0, report(e) {
+        report(e);
+        status.append(retryButton(() => {
+          status.textContent = "";
+          chat.attempt++;
+          bridge.mount({...chat});
+        }));
+      }};
+      const current = () => sideChats.get(parentId) === chat;
+      sideChats.set(parentId, chat);
+      let opening = false, saving = false, bridge, snapshot, source;
+      let waitTimer;
+      connect(window.__ceNativeSide?.get(parentId));
 
-      try {
-        title.textContent = sessions.find(s => s.id === parentId)?.title || sideChat;
-        // Snapshot immediately. Model selection is per turn, independent of the fork.
-        const snapshot = rpc("thread/turns/list",{threadId:parentId,limit:2,sortDirection:"desc",itemsView:"full"})
-          .then(r => r.data, () => null);
-        const creating = rpc("thread/fork",{threadId:parentId, ephemeral:true, excludeTurns:true, threadSource:"side_chat",
-          developerInstructions:"This is a temporary side chat. Answer the new side question using inherited context. Do not continue the parent task unless asked."});
-        const sourceSettings = window.__ceSourceSettings?.(parentId)?.catch(() => null);
-        const initial = Promise.resolve(sourceSettings).then(value => {
-          if (value) settings = value;
-        });
-        fork = await creating;
-        if (!fork.thread?.id || fork.thread.id === parentId || !fork.thread.ephemeral) {
-          throw Error(tr("无法创建独立的临时会话。","Could not start a temporary chat.","تعذر بدء محادثة مؤقتة."));
+      async function connect(route) {
+        clearTimeout(waitTimer);
+        if (!route) {
+          waitTimer = setTimeout(() => {
+            if (!current() || opening || chat.id) return;
+            const mounted = window.__ceNativeSide?.get(parentId);
+            if (mounted) return connect(mounted);
+            report(trSide("主对话尚未就绪。","Main chat not ready.","المحادثة غير جاهزة."));
+            status.append(retryButton(() => connect(window.__ceNativeSide?.get(parentId))));
+          }, 8000);
+          status.textContent = trSide("正在等待主对话加载…","Waiting for the conversation…","بانتظار تحميل المحادثة…");
+          return;
         }
-        chat.id = fork.thread.id;
-        if (!current()) return release();
-        // Reading the visible transcript is separate from inheriting model context.
-        settings ||= {};
-        if (settings.title) title.textContent = settings.title;
-        boundary = settings.lastTurnId;
-        chat.snapshot = snapshot.then(turns => {
-          const latest = turns?.[0];
+        bridge = route;
+        if (opening) return;
+        if (chat.id) return bridge.mount({...chat});
+        opening = true;
+        status.textContent = loading;
+        try {
+          source ??= window.__ceSourceSettings(parentId).catch(() => null);
+          snapshot ??= await snapshotParent(parentId, bridge);
           if (!current()) return;
-          boundary = latest?.id || boundary;
-          if (!boundary) throw Error(tr("未能读取原会话记录。","Original messages unavailable.","السجل غير متاح."));
-          if (latest?.status === "inProgress") {
-            chat.prefix = visibleItems(latest);
-            boundary = turns[1]?.id || null;
+          const child = await bridge.create(snapshot);
+          if (!child?.conversationId || child.conversationId === parentId ||
+              child.hostId !== "local" || child.persistent !== false) {
+            throw Error(trSide("无法创建临时会话。","Could not start a temporary chat.","تعذر بدء محادثة مؤقتة."));
           }
-          chat.canSave = true;
-          update();
-        }).catch(e => {
-          chat.historyError = e.message;
-          save.title = e.message;
-          status.textContent = e.message;
-        });
-        let selected = settings.model || fork.model;
-        let selectedEffort = settings.effort || fork.reasoningEffort;
-        model.setAttribute("aria-label",tr("模型","Model","النموذج"));
-        effort.setAttribute("aria-label",tr("推理强度","Reasoning","التفكير"));
-        model.add(new Option(selected,selected));
-        const labels = locale === "zh" ? {none:"无",minimal:"最低",low:"轻度",medium:"中等",high:"高",xhigh:"极高"} : {};
-        function setEfforts(values, value) {
-          effort.replaceChildren();
-          const choices = new Set(values);
-          if (value) choices.add(value);
-          for (const key of choices) effort.add(new Option(labels[key] || key,key,false,key === value));
-          effort.hidden = !choices.size;
+          chat.id = child.conversationId;
+          if (!current()) return release();
+          if (child.creation?.firstTurn?.status === "not-started") {
+            throw Error(child.creation.firstTurn.message || error);
+          }
+          for (const items of window.__ceSideHistory.batches([], snapshot.prefix)) {
+            await rpc("thread/inject_items", {threadId:chat.id,items});
+          }
+          if (!current()) return;
+          save.disabled = false;
+          status.textContent = child.creation?.firstTurn?.message || "";
+          bridge.mount(chat);
+        } catch (e) {
+          if (!current()) return;
+          report(e);
+          if (chat.id) {
+            await release();
+            chat.id = null;
+          }
+          status.append(retryButton(() => connect(window.__ceNativeSide?.get(parentId))));
+        } finally {
+          opening = false;
         }
-        setEfforts([],selectedEffort);
-        const models = new Map();
-        const refreshEffort = value => {
-          const m = models.get(model.value);
-          setEfforts((m?.supportedReasoningEfforts || []).map(e => e.reasoningEffort), value || m?.defaultReasoningEffort);
-        };
-        let explicit = false;
-        effort.onchange = () => { explicit = true; };
-        model.onchange = () => {
-          explicit = true;
-          refreshEffort(model.value === selected ? selectedEffort : null);
-        };
-        initial.then(() => {
-          if (!current() || explicit || messages.length) return;
-          if (settings.title) title.textContent = settings.title;
-          selected = settings.model || selected;
-          selectedEffort = settings.effort || selectedEffort;
-          if (![...model.options].some(o => o.value === selected)) model.add(new Option(selected, selected));
-          model.value = selected;
-          refreshEffort(selectedEffort);
-        });
-        async function loadModels() {
-          let cursor;
-          do {
-            const page = await rpc("model/list",{cursor});
-            for (const m of page.data) {
-              const id = m.model || m.id;
-              if (m.hidden || models.has(id)) continue;
-              models.set(id,m);
-              const option = [...model.options].find(o => o.value === id);
-              if (option) option.text = m.displayName || id;
-              else model.add(new Option(m.displayName || id,id));
-            }
-            cursor = page.nextCursor;
-          } while (cursor && current());
-          refreshEffort(explicit ? effort.value : selectedEffort);
-        }
-        status.textContent = "";
-        loadModels().catch(e => { status.textContent = e.message; });
-      } catch (e) {
-        if (!current()) return;
-        sideChats.delete(parentId);
-        release();
-        view.replaceChildren(button(refresh, startSideChat, "refresh"));
-        note(view, e.message || error);
-        return;
       }
 
-      input.rows = 2;
-      input.placeholder = tr("提出后续要求","Ask a follow-up","اطرح سؤالاً آخر");
-      controls.append(attach,model,effort,send,stop);
-      composer.append(element("div","ce-side-project",labelFor(settings.cwd || fork.cwd || workspace)), attachments, files, input, controls);
-      view.append(composer);
-      input.addEventListener("input", () => {
-        input.style.height = "auto";
-        input.style.height = input.scrollHeight + "px";
-        update();
-      });
-      input.addEventListener("keydown", e => {
-        if (!e.isComposing && e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-          e.preventDefault();
-          submit();
-        }
-      });
-      files.onchange = async () => {
-        reading = true;
-        update();
-        try {
-          for (const file of files.files) {
-            if (!/^image\/(png|jpeg|webp)$/.test(file.type)) continue;
-            const url = await new Promise((resolve,reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(reader.result);
-              reader.onerror = () => reject(reader.error);
-              reader.readAsDataURL(file);
-            });
-            images.push(url);
-          }
-        } catch (e) { status.textContent = e.message; }
-        finally { files.value = ""; reading = false; renderImages(); }
-      };
-      function renderImages() {
-        attachments.replaceChildren();
-        images.forEach((url,index) => {
-          const remove = button(close, () => { images.splice(index,1); renderImages(); }, "close","icon");
-          const img = element("img");
-          img.src = url;
-          remove.prepend(img);
-          attachments.append(remove);
-        });
-        update();
+      async function release() {
+        if (!chat.id) return;
+        try { await bridge.discard(chat.id); }
+        catch (e) { await rpc("thread/unsubscribe",{threadId:chat.id}).catch(() => showError(e)); }
       }
-      function update() {
-        send.disabled = saving || reading || busy || (!input.value.trim() && !images.length);
-        send.hidden = busy;
-        stop.hidden = !busy;
-        stop.disabled = !chat.turn;
-        save.disabled = busy || saving || !messages.length || !chat.canSave;
-        discard.disabled = saving;
-        attach.disabled = saving || reading;
-        model.disabled = effort.disabled = saving;
-      }
-      update();
 
-      function visibleItems(turn) {
-        const items = [];
-        for (const item of turn.items || []) {
-          if (item.type === "agentMessage" && item.text) {
-            items.push({type:"message", role:"assistant",content:[{type:"output_text",text:item.text}]});
-          } else if (item.type === "userMessage") {
-            const content = item.content.flatMap(part => {
-              if (part.type === "text") return [{type:"input_text",text:part.text}];
-              if (part.type === "image") return [{type:"input_image",image_url:part.url}];
-              return part.path ? [{type:"input_text",text:part.path}] : [];
-            });
-            if (content.length) items.push({type:"message",role:"user",content});
-          }
-        }
-        return items;
-      }
-      source.ontoggle = async () => {
-        if (!source.open || source.childElementCount > 1) return;
-        const history = element("div","ce-side-source",loading);
-        source.append(history);
-        try {
-          await chat.snapshot;
-          if (chat.historyError) throw Error(chat.historyError);
-          let cursor, found = !boundary;
-          const groups = [];
-          while (boundary && current()) {
-            const page = await rpc("thread/turns/list",{threadId:parentId,limit:10,sortDirection:"desc",itemsView:"full",cursor});
-            for (const turn of page.data) {
-              if (turn.id === boundary) found = true;
-              if (found) groups.push(visibleItems(turn));
-            }
-            cursor = page.nextCursor;
-            if (!cursor) break;
-          }
-          history.replaceChildren();
-          if (!found) throw Error(error);
-          for (const group of [...groups.reverse(),chat.prefix || []]) {
-            for (const item of group) {
-              const row = element("div",item.role === "user" ? "ce-side-question" : "ce-side-answer");
-              for (const part of item.content) {
-                if (part.text) row.append(document.createTextNode(part.text));
-                if (part.image_url?.startsWith("data:image/")) {
-                  const image = element("img");
-                  image.src = part.image_url;
-                  row.append(image);
-                }
-              }
-              history.append(row);
-            }
-          }
-        } catch (e) { history.textContent = e.message; }
-      };
-      async function interrupt() {
-        if (!chat.turn) return;
-        try { await rpc("turn/interrupt",{threadId:chat.id,turnId:chat.turn}); }
-        catch (e) { status.textContent = e.message; }
-      }
-      function release() {
-        if (chat.id) rpc("thread/unsubscribe",{threadId:chat.id}).catch(showError);
-      }
       function dispose() {
         if (!current() || saving) return;
         sideChats.delete(parentId);
-        if (chat.turn) interrupt().finally(release);
-        else release();
+        clearTimeout(waitTimer);
+        bridge?.mount(null);
+        void release();
         if (chatBody.contains(view)) {
           view.remove();
           if (tool === "chat") setTool(null);
         }
       }
+
       async function persist() {
-        if (!current() || save.disabled) return;
-        saving = true;
-        update();
+        if (!current() || save.disabled || !chat.id) return;
+        saving = save.disabled = discard.disabled = slot.inert = true;
         status.textContent = loading;
+        let history;
         try {
-          if (!savedId) {
-            const params = {model:model.value, cwd:settings.cwd || fork.cwd, ephemeral:false, threadSource:"user"};
-            const result = boundary
-              ? await rpc("thread/fork",{...params,threadId:parentId,lastTurnId:boundary,excludeTurns:true})
-              : await rpc("thread/start",params);
-            savedId = result.thread.id;
-            if (!savedId || savedId === parentId || savedId === chat.id || result.thread.ephemeral) {
-              savedId = null;
-              throw Error(error);
-            }
+          history = await bridge.history(chat.id,true);
+          if (!history?.isComplete) throw Error(trSide("侧聊历史仍在加载，请稍后重试。","History still loading.","السجل قيد التحميل."));
+          const turns = history?.turns;
+          const settings = await window.__ceSourceSettings(chat.id).catch(() => null);
+          if (settings?.inProgress || turns?.some(t => t.status === "inProgress")) {
+            throw Error(trSide("请等回复完成后再保存。","Wait for the reply before saving.","انتظر اكتمال الرد قبل الحفظ."));
           }
-          await rpc("thread/inject_items",{threadId:savedId,items:[...(chat.prefix || []),...messages]});
+          const items = turns.flatMap(turn => [...window.__ceSideHistory.messages(turn)]);
+          if (!items.length) throw Error(trSide("还没有可保存的消息。","No messages to save yet.","لا توجد رسائل لحفظها."));
+          const chunks = window.__ceSideHistory.batches([], [...snapshot.prefix, ...items]);
+          const parent = await source;
+          const result = await saveBase(parentId, snapshot.lastTurnId, settings || parent);
+          const savedId = result.thread?.id;
+          if (!savedId || savedId === parentId || savedId === chat.id || result.thread.ephemeral) throw Error(error);
+          try {
+            for (const part of chunks) await rpc("thread/inject_items",{threadId:savedId, items:part});
+          } catch (cause) {
+            await rpc("thread/archive",{threadId:savedId});
+            throw cause;
+          }
+          const name = items.find(i => i.role === "user")?.content.find(i => i.text)?.text.split("\n")[0] || parent?.title || untitled;
           saving = false;
           dispose();
-          const name = messages[0].content.find(item => item.text)?.text.split("\n")[0] || title.textContent;
           await rpc("thread/name/set",{threadId:savedId,name:sideChat + " · " + name}).catch(showError);
           await loadSessions();
           if (threadId === parentId && !right.outer.inert && rightView === "tools" && !tool) {
@@ -940,51 +880,10 @@
             navigate("/local/" + savedId);
           }
         } catch (e) {
-          saving = false;
-          status.textContent = e.message;
-          update();
-        }
-      }
-      async function submit() {
-        const text = input.value.trim();
-        if (!current() || send.disabled || threadId !== parentId) return;
-        const urls = images;
-        const parts = urls.map(url => ({type:"image",url}));
-        if (text) parts.push({type:"text",text,text_elements:[]});
-        const content = urls.map(image_url => ({type:"input_image",image_url}));
-        if (text) content.push({type:"input_text",text});
-        const message = {type:"message", role:"user", content};
-        messages.push(message);
-        busy = true;
-        images = [];
-        input.value = "";
-        input.style.height = "";
-        renderImages();
-        const question = element("div","ce-side-question",text);
-        for (const url of urls) {
-          const img = element("img");
-          img.src = url;
-          question.prepend(img);
-        }
-        log.append(question);
-        log.scrollTop = log.scrollHeight;
-        status.textContent = running;
-        try {
-          const {turn} = await rpc("turn/start",{threadId:chat.id,input:parts,model:model.value,effort:effort.value || undefined});
-          if (!current()) {
-            chat.turn = turn.id;
-            await interrupt();
-          } else if (busy) {
-            chat.turn = turn.id;
-            update();
-          }
-        } catch (e) {
-          messages.splice(messages.indexOf(message),1);
-          question.remove();
-          input.value = text + input.value;
-          images.unshift(...urls);
-          chat.finish(e.message);
-          renderImages();
+          report(e);
+        } finally {
+          saving = save.disabled = discard.disabled = slot.inert = false;
+          history?.[Symbol.dispose]?.();
         }
       }
     }
@@ -1008,13 +907,22 @@
       if (event.origin !== location.origin) return;
       const msg = event.data;
       if (!msg || typeof msg !== "object") return;
-      sideEvent(msg);
       if (msg.type === "navigate-to-route") onRoute(msg.path);
+      if (msg.type === "mcp-notification" && (!msg.hostId || msg.hostId === "local")) {
+        const id = msg.params?.threadId || msg.params?.thread?.id;
+        const state = msg.method === "thread/status/changed" ? msg.params?.status?.type : null;
+        if (id && (msg.method === "turn/started" || state === "active")) live.add(id);
+        else if (id && (["turn/completed","thread/closed"].includes(msg.method) ||
+          ["idle","notLoaded","systemError"].includes(state))) live.delete(id);
+        else if (msg.method !== "thread/started") return;
+        if (!left.outer.inert) paintRunning();
+      }
       if (msg.type === "mcp-notification" && msg.method === "thread/started") {
         clearTimeout(refreshTimer);
         refreshTimer = setTimeout(() => { if (!left.outer.inert) loadSessions(); }, 500);
       }
     }
+    bindEdges();
     window.addEventListener("message", handleMessage);
     onRoute(location.pathname + location.search + location.hash);
     const onWidthChange = () => {

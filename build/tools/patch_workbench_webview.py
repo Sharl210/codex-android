@@ -1,11 +1,100 @@
 """Wire Android actions into the pinned extension's existing React menu."""
 
 
+from pathlib import Path
+
+import patch_automation_picker as task_picker
+import patch_paste_file
+import patch_mobile_controls as mobile
+
+
 HISTORY_BUTTONS = {
     "assets/async/360989.507d282ccf.js": b'"aria-label":W,children:[w,b]',
     "assets/async/258045.daaf7e163e.js": b'"aria-label":H,children:[y,w]',
 }
-WORKBENCH_ASSETS = ("assets/async/381003.69acfc58ce.js", *HISTORY_BUTTONS)
+MANAGER_ASSET = "assets/async/885943.e8ad8941e7.js"
+WORKBENCH_ASSETS = ("assets/async/381003.69acfc58ce.js", MANAGER_ASSET, task_picker.ASSET, *HISTORY_BUTTONS, *mobile.ASSETS)
+
+# Keep recovery inside the manager's fork transaction. This way the manager still
+# registers the new thread, establishes its streams and inherits the parent's tier.
+FORK_ANCHOR = b'await i.sendRequest("thread/fork",r.request,v)'
+FORK_REPLACEMENT = br"""await (async () => {
+  if (!o.ceOpening || !o.sideConversation || !o.ephemeral ||
+      i.getHostId() !== "local" || r.request.threadSource !== "side_chat") {
+    return i.sendRequest("thread/fork",r.request,v);
+  }
+  if (o.lastTurnId) {
+    try { return await i.sendRequest("thread/fork",r.request,v); }
+    catch (error) {
+      if (!/rollout path .*must be in Codex home directory/i.test(error?.message ?? error)) throw error;
+    }
+  }
+  const ceRecovery = {};
+  __CE_RECOVERY__
+  return ceRecovery.__ceRecoverFork(r.request, (method, params) => i.sendRequest(method, params, v),
+    {lastTurnId:o.lastTurnId});
+})()"""
+
+# vLpE owns tSEg.G, the route scope read by LocalConversationSideChatTab.
+# A portal keeps the real route, manager, model picker and composer providers.
+SIDE_ANCHOR = b'v=n("tSEg"),y=n("kl6F"),b=n("PCxL"),_=n("g6fo"),w=n("eviP"),I=n("gVd3"),S=n("NnGo");'
+SIDE_BRIDGE = b"""
+class CeSideBoundary extends o.Component {
+  state = {failed:false};
+  static getDerivedStateFromError() { return {failed:true}; }
+  componentDidCatch(error) { this.props.report(error); }
+  render() { return this.state.failed ? null : this.props.children; }
+}
+function CeAndroidSide() {
+  const scope = a.g(v.G);
+  const client = scope.value.routeKind === "client-local-thread" ? scope.value.clientThreadId : null;
+  const resolved = a._(y.T,client);
+  const parent = v.Q(scope.value) || (client && resolved);
+  const [chat, setChat] = o.useState(null);
+  o.useLayoutEffect(() => {
+    if (!parent ||
+        (scope.value.hostId && scope.value.hostId !== "local")) return;
+    const routes = window.__ceNativeSide ??= new Map();
+    const manager = () => n("Dgwo").V(scope, "local");
+    const bridge = {
+      mount: setChat,
+      create({lastTurnId}) {
+        const mode = scope.get(l.dX, parent);
+        return n("AqOV").O({
+          scope, ceOpening:true, lastTurnId, sourceConversationId:parent, threadSource:"side_chat", hostId:"local",
+          cwd:scope.get(l.t, parent), collaborationMode:mode,
+          instructionOverrides:n("zHSq").s(scope.get(n("OMIV").M),
+            scope.get(l.y6, parent) ?? mode?.settings.model ?? null),
+          parentNavigationPath:scope.value.pathname + (scope.value.search ?? "")
+        });
+      },
+      history: async (id, complete = false) => {
+        const rpc = manager();
+        let cached = await rpc.getLoadedConversationHistory(id, {});
+        if (complete && !cached?.isComplete) {
+          cached?.[Symbol.dispose]?.();
+          await rpc.ensureConversationHistoryLoaded(id, [], {force:true,includeDeferredItems:true});
+          cached = await rpc.getLoadedConversationHistory(id, {});
+        }
+        return cached;
+      },
+      discard: id => manager().discardConversationFromCache(id)
+    };
+    routes.set(parent, bridge);
+    window.__ceSideMounted?.(parent, bridge);
+    return () => { if (routes.get(parent) === bridge) routes.delete(parent); };
+  }, [parent, scope]);
+  if (!chat || chat.parentId !== parent) return null;
+  const Tab = n("tjIF").LocalConversationSideChatTab;
+  const page = (0,r.jsx)(Tab, {
+    conversationId:chat.id, hostId:"local", persistent:false, disableAutoFocus:true
+  });
+  return n("vuOj").createPortal((0,r.jsx)(CeSideBoundary, {
+    report:chat.report, children:(0,r.jsx)(o.Suspense, {fallback:chat.loading, children:page})
+  }, chat.id + ":" + chat.attempt), chat.slot);
+}
+"""
+SIDE_MOUNT = b'children:[n,o,l,s,d]}),u[22]'
 # F2d0 mounts the active route. Biv6.n is its live request client, Dgwo.V the manager RPC.
 ROUTER_ANCHOR = b"let eB=k;eC[11]!==S"
 ROUTER_REPLACEMENT = b"""let eB=k;
@@ -13,6 +102,14 @@ ROUTER_REPLACEMENT = b"""let eB=k;
   const root = document.getElementById("root");
   if (!root) return;
   const manager = () => n("Dgwo").V(eA, "local");
+  window.__ceThreadRunning = async () => {
+    const work = await manager().getWorkInProgress();
+    try {
+      return work.filter(t => t.conversationId &&
+        ["active-runtime","active-turn","unconfirmed-submission","pending-send"].includes(t.kind)
+      ).map(t => t.conversationId);
+    } finally { work?.[Symbol.dispose]?.(); }
+  };
   window.__ceSideRequest = (method, params) => eA.get(w.n, "local").sendRequest(method, params);
   window.__ceSetTitle = (id, title) =>
     manager().setThreadTitle(id, title, {source:"manual", requireAcknowledgement:true});
@@ -26,6 +123,7 @@ ROUTER_REPLACEMENT = b"""let eB=k;
     const settings = chat?.latestCollaborationMode?.settings;
     return {model: settings?.model || state?.latestModel || meta?.latestModel,
             effort: settings?.reasoning_effort ?? state?.latestReasoningEffort,
+            inProgress: state?.inProgress,
             cwd: chat?.cwd || meta?.cwd, title: meta?.title, lastTurnId: meta?.latestTurnId};
   };
   root.setAttribute("data-ce-active-thread", S && (!k || k === "local") ? S : "");
@@ -34,6 +132,7 @@ ROUTER_REPLACEMENT = b"""let eB=k;
   window.__ceAttachFile = file => em.O.dispatchHostMessage({type:"add-context-file", file});
   return () => {
     root.removeAttribute("data-ce-active-thread");
+    delete window.__ceThreadRunning;
     delete window.__ceSideRequest;
     delete window.__ceSourceSettings;
     delete window.__ceSetTitle;
@@ -58,6 +157,17 @@ THREAD_MENU_REPLACEMENT = b"""let nO=async (...args) => {
 def patch_asset(name, original):
     if name not in WORKBENCH_ASSETS:
         return original
+    original = mobile.patch(name, original)
+    if name in mobile.ASSETS:
+        return patch_paste_file.patch(name, original)
+    if name == task_picker.ASSET:
+        return task_picker.patch(original)
+    if name == MANAGER_ASSET:
+        if original.count(FORK_ANCHOR) != 1:
+            raise ValueError(f"Missing side chat fork request in {name}")
+        source = (Path(__file__).resolve().parents[2] / "web/__ce_recover_fork.js").read_bytes()
+        recovery = source.replace(b"window.", b"ceRecovery.")
+        return original.replace(FORK_ANCHOR, FORK_REPLACEMENT.replace(b"__CE_RECOVERY__", recovery), 1)
     if name in HISTORY_BUTTONS:
         anchor = b'color:"ghost",size:"icon",className:"relative",' + HISTORY_BUTTONS[name]
         if original.count(anchor) != 1:
@@ -75,7 +185,15 @@ def patch_asset(name, original):
             raise ValueError(f"Missing workbench scope symbol {symbol} in {name}")
     settings = b'color:"ghost",size:"icon","aria-label":q,children:n'
     for anchor, replacement in (
+        (b'parentNavigationPath:h,openPerformance:f}){let g="user"===n;',
+         b'parentNavigationPath:h,openPerformance:f,ceOpening,lastTurnId}){let g="user"===n;'),
+        (b'o.y(e,d,{sourceConversationId:t,threadSource:n,cwd:r,workspaceRoots:m,',
+         b'o.y(e,d,{...ceOpening?{ceOpening,lastTurnId}:{},sourceConversationId:t,threadSource:n,cwd:r,workspaceRoots:m,'),
+        (SIDE_ANCHOR, SIDE_ANCHOR + SIDE_BRIDGE),
+        (SIDE_MOUNT, b'children:[n,o,l,s,d,(0,r.jsx)(CeAndroidSide,{})]}),u[22]'),
         (settings, b'"data-ce-settings":"",' + settings),
+        (task_picker.SCOPE, task_picker.SCOPE + task_picker.ROUTER_BRIDGE),
+        (task_picker.ROUTE, task_picker.ROUTE_PATCH),
         (ROUTER_ANCHOR, ROUTER_REPLACEMENT),
         (THREAD_MENU_ANCHOR, THREAD_MENU_REPLACEMENT),
     ):

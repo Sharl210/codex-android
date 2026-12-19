@@ -33,7 +33,7 @@
   font: 14px/1.4 var(--vscode-font-family, sans-serif);
 }
 .ce-wb *, .ce-wb *::before, .ce-wb *::after { box-sizing: border-box; }
-.ce-wb button {
+.ce-wb button:where(:not(.ce-side-native *)) {
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -42,16 +42,16 @@
   cursor: pointer;
 }
 @media (hover:hover) {
-  .ce-wb button:hover { background: var(--ce-bg-hover); }
+  .ce-wb button:where(:not(.ce-side-native *)):hover { background: var(--ce-bg-hover); }
 }
-.ce-wb button { -webkit-tap-highlight-color: transparent; }
-.ce-wb button:active { background: var(--ce-bg-hover); }
-.ce-wb button:focus-visible, .ce-wb iframe:focus-visible {
+.ce-wb button:where(:not(.ce-side-native *)) { -webkit-tap-highlight-color: transparent; }
+.ce-wb button:where(:not(.ce-side-native *)):active { background: var(--ce-bg-hover); }
+.ce-wb button:where(:not(.ce-side-native *)):focus-visible, .ce-wb iframe:focus-visible {
   outline: 2px solid var(--vscode-focusBorder, #3678da);
   outline-offset: -2px;
 }
-.ce-wb button:disabled { opacity: .5; cursor: default; }
-.ce-wb button svg { width: 18px; height: 18px; flex: none; }
+.ce-wb button:where(:not(.ce-side-native *)):disabled { opacity: .5; cursor: default; }
+.ce-wb button:where(:not(.ce-side-native *)) svg { width: 18px; height: 18px; flex: none; }
 .ce-wb-head {
   display: flex;
   align-items: center;
@@ -199,18 +199,6 @@ html[dir="rtl"] .ce-wb-right { --ce-wb-slide: -1; }
 .ce-wb-line .ce-wb-current-project { font-weight: 550; }
 .ce-wb-project-threads { margin-inline-start: 19px; padding-inline-start: 6px; }
 .ce-wb .ce-wb-tool[aria-pressed=true] { background: var(--ce-bg-primary); box-shadow: 0 1px 4px #0001; font-weight: 550; }
-.ce-side-view, .ce-side-log { display:flex; flex-direction:column; min-height:0; flex:1; }
-.ce-side-heading, .ce-side-composer { display:flex; align-items:center; gap:8px; padding-inline:12px; }
-
-.ce-side-log { overflow:auto; padding:12px; gap:16px; line-height:1.65; }
-.ce-side-log > div { white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; }
-.ce-side-question { background:var(--ce-bg-active); align-self:flex-end; border-radius:16px; padding:8px 12px; max-width:90%; }
-.ce-side-status { font-size:12px; color:var(--ce-fg-secondary); margin-inline:14px; overflow-wrap:anywhere; }
-.ce-side-composer { margin:10px; padding:8px; background:var(--ce-bg-primary); border:1px solid var(--ce-bg-active); border-radius:18px; }
-.ce-side-input { min-width:0; flex:1; resize:none; color:inherit; background:transparent; font:inherit; padding:6px; border:0; outline:none; }
-.ce-side-composer:focus-within { border-color:var(--ce-fg-secondary); }
-
-
 .ce-terminal-slot { min-height:0; flex:1; }
 .ce-wb-right:has(.ce-terminal-slot:not([hidden])) { transition:none; }
 .ce-wb-line .ce-wb-icon[aria-pressed=true] path { fill:currentColor; }
@@ -219,26 +207,37 @@ html[dir="rtl"] .ce-wb-right { --ce-wb-slide: -1; }
   .ce-wb-line:not(:hover,:focus-within) [aria-pressed=false] { opacity:0; }
 }
 
-.ce-side-heading { justify-content:flex-end; padding-block:5px; gap:4px; }
-.ce-side-heading button { padding:8px 10px; font-size:13px; }
-.ce-side-heading button:last-child:not(:disabled), .ce-side-controls button:nth-last-child(2) {
-  background:var(--ce-fg-primary); color:var(--ce-bg-primary); border-radius:22px;
+/* Keep the extension's typography, icons and composer controls intact. */
+/* The official menu portals to body at z-index 70, outside the drawer. */
+body.ce-wb-right-open:has(.ce-wb-chat:not([hidden])) > .ce-wb-scrim { z-index:44; }
+.ce-wb-right.ce-wb-visible:has(.ce-wb-chat:not([hidden])) { z-index:45; }
+.ce-side-view, .ce-side-native {
+  display:flex;
+  flex-direction:column;
+  min-height:0;
+  min-width:0;
+  flex:1;
 }
-.ce-side-composer { flex-direction:column; align-items:stretch; gap:2px; min-height:0; }
-.ce-side-project, .ce-side-history summary { color:var(--ce-fg-secondary); padding:4px 8px; font-size:13px; }
-.ce-side-history summary { cursor:pointer; display:list-item; }
-.ce-side-source { display:flex; flex-direction:column; gap:14px; padding-block:12px; border-bottom:1px solid var(--ce-border); white-space:pre-wrap; overflow-wrap:anywhere; }
-.ce-side-input { flex:0 1 auto; min-height:3em; max-height:28vh; width:100%; }
-.ce-side-controls, .ce-side-attachments { display:flex; align-items:center; gap:4px; }
-.ce-side-controls select { color:inherit; background:var(--ce-bg-primary); min-width:0; font:inherit; font-size:13px; border:0; }
-.ce-side-controls select:first-of-type { flex:1; }
-.ce-side-controls .ce-wb-icon { width:35px; height:35px; }
-.ce-side-attachments { overflow-x:auto; }
-.ce-side-attachments button { position:relative; }
-.ce-side-attachments svg { position:absolute; top:0; right:0; background:var(--ce-bg-primary); border-radius:50%; }
-.ce-side-attachments img { width:42px; height:42px; object-fit:cover; border-radius:8px; }
-.ce-side-log img { max-width:100%; display:block; }
-.ce-side-log > * { flex-shrink:0; }
+.ce-side-native {
+  overflow:hidden;
+  font:var(--vscode-font-size,14px)/normal var(--vscode-font-family,sans-serif);
+  color:var(--color-text-primary, var(--ce-fg-primary));
+  background:var(--ce-bg-primary);
+}
+.ce-side-heading {
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+  padding:5px 12px;
+  gap:4px;
+}
+.ce-side-status { font-size:12px; color:var(--ce-fg-secondary); margin:4px 14px 10px; overflow-wrap:anywhere; }
+.ce-side-status:empty { display:none; }
+.ce-wb button.ce-wb-side-action { padding:8px 12px; border-radius:22px; font-size:13px; }
+.ce-side-heading button:last-child:not(:disabled) {
+  background:var(--ce-fg-primary);
+  color:var(--ce-bg-primary);
+}
 
 .ce-rename { display:flex; gap:10px; align-items:center; padding:10px 2px; }
 .ce-rename input { min-width:0; flex:1; padding:10px; font:inherit; border-radius:10px; border:1px solid var(--ce-border); color:inherit; background:var(--ce-bg-secondary); }
@@ -273,3 +272,17 @@ html[dir="rtl"] .ce-wb-right { --ce-wb-slide: -1; }
 .ce-options :is(textarea,input) { box-sizing: border-box; width: 100%; min-width: 0; display: block; margin-top: 5px; }
 .ce-options form button { color: white; background: #121212; }
 .ce-options footer { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+
+.ce-wb-running:not([hidden]) {
+  display: inline-block;
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  border: 1.8px solid currentColor;
+  border-inline-start-color: transparent;
+  border-radius: 50%;
+  opacity: .78;
+  animation: ce-wb-progress .8s linear infinite;
+}
+@keyframes ce-wb-progress { to { transform: rotate(360deg); } }

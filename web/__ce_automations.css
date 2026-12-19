@@ -21,7 +21,7 @@ dialog.cea-app {
 .cea-app h1 { font: 600 23px/1.4 var(--vscode-font-family,sans-serif); margin: 18px 0 12px; }
 .cea-app h2 { font-size: 17px; font-weight: 600; flex: 1; }
 .cea-app h3 { font-weight: 600; font-size: 16px; margin: 22px 0 10px; }
-.cea-app button {
+.cea-app button:not(:where(.cea-popup *)) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -36,10 +36,10 @@ dialog.cea-app {
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-.cea-app button:disabled { cursor: default; opacity: .5; }
-.cea-app button:active { background-color: var(--ce-bg-active); }
+.cea-app button:not(:where(.cea-popup *)):disabled { cursor: default; opacity: .5; }
+.cea-app button:not(:where(.cea-popup *)):active { background-color: var(--ce-bg-active); }
 .cea-app :focus-visible { outline: 2px solid var(--vscode-focusBorder,#3678da); outline-offset: -2px; }
-.cea-app svg {
+.cea-app svg:not(:where(.cea-popup *)) {
   width: 20px;
   height: 20px;
   flex: none;
@@ -117,7 +117,7 @@ dialog.cea-app {
 .cea-app .cea-state:is([data-state=failed],[data-state=interrupted]),.cea-app .cea-remove {
   color: var(--vscode-errorForeground,#d74444);
 }
-.cea-app .cea-empty { padding: 14vh 14px 28px; text-align: center; }
+.cea-app .cea-empty { display: grid; justify-items: center; padding: clamp(20px,8vh,90px) 14px 28px; text-align: center; }
 .cea-app .cea-empty svg { width: 34px; height: 34px; }
 .cea-app .cea-empty h3 { margin: 12px 0 5px; }
 .cea-app .cea-empty .cea-primary { margin-top: 22px; }
@@ -149,7 +149,63 @@ dialog.cea-app {
   background: var(--ce-bg-secondary);
   color: var(--ce-fg-primary);
 }
-.cea-app input[type=checkbox] { width: 20px; height: 20px; float: inline-end; accent-color: var(--ce-fg-primary); }
+.cea-app .cea-model { min-height: 48px; }
+.cea-app .cea-model[aria-busy=true]:empty { background: var(--ce-bg-secondary); border-radius: 12px; }
+.cea-app .cea-model-button, .cea-app .cea-toggle {
+  width: 100%;
+  min-height: 48px;
+  display: flex;
+  text-align: start;
+  justify-content: space-between;
+  gap: 12px;
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 15px;
+}
+.cea-app .cea-model-button { background: var(--ce-bg-secondary); }
+.cea-app .cea-model-button::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  margin: -4px 4px 0;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  flex: none;
+}
+.cea-app .cea-toggle { padding-inline: 0; margin-top: 8px; }
+.cea-app .cea-toggle::after {
+  content: "";
+  flex: none;
+  width: 42px;
+  height: 25px;
+  border-radius: 16px;
+  background: radial-gradient(circle at 12.5px 50%,var(--ce-bg-primary) 9px,transparent 10px) var(--ce-fg-secondary);
+  opacity: .6;
+}
+.cea-app .cea-toggle[aria-checked=true]::after {
+  background: radial-gradient(circle at 29.5px 50%,var(--ce-bg-primary) 9px,transparent 10px) var(--ce-fg-primary);
+  opacity: 1;
+}
+.cea-app form > .cea-toggle { margin-top: 18px; border-top: 1px solid var(--ce-border); border-radius: 0; }
+.cea-app .cea-alarm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0 12px;
+  color: var(--ce-fg-secondary);
+  font-size: 13px;
+}
+.cea-app .cea-alarm svg { width: 16px; height: 16px; }
+.cea-app .cea-alarm span { flex: 1; }
+.cea-app .cea-alarm .cea-soft { padding-inline: 10px; color: var(--ce-fg-primary); }
+.cea-app .cea-empty p { max-width: 25em; }
+.cea-app .cea-field :is(input[type=time],input[type=datetime-local]) {
+  min-width: 0;
+  text-align: start;
+  font-variant-numeric: tabular-nums;
+}
+.cea-app form > * { scroll-margin-block: 16px; }
 .cea-app select:disabled { opacity: .65; }
 .cea-app textarea { resize: vertical; }
 .cea-app form h3 { border-top: 1px solid var(--ce-border); padding-top: 20px; }
@@ -170,3 +226,79 @@ dialog.cea-app {
 .cea-app .cea-confirm button { flex: 1; }
 .cea-app .cea-danger { color: #fff; background: #c92b32; }
 .cea-app .cea-confirm::backdrop { background: #0006; }
+
+.cea-app .cea-target-modes {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: 16px;
+  background: var(--ce-bg-secondary);
+}
+.cea-app .cea-target-modes button {
+  color: var(--ce-fg-secondary);
+  border-radius: 13px;
+  padding-inline: 6px;
+}
+.cea-app .cea-target-modes [aria-pressed=true] {
+  background: var(--ce-bg-primary);
+  color: var(--ce-fg-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 4px #0002;
+}
+.cea-app .cea-target-label, .cea-app .cea-target-path {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: visible;
+  text-overflow: clip;
+}
+.cea-app .cea-target-path {
+  direction: ltr;
+  unicode-bidi: isolate;
+  user-select: text;
+}
+.cea-app .cea-field .cea-target-path { margin-top: 6px; }
+.cea-app .cea-target-chat { margin-top: 12px; }
+.cea-app .cea-target-selection {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+}
+.cea-app .cea-target-binding { display: grid; gap: 2px; }
+.cea-app .cea-target-binding strong { font-weight: 550; }
+.cea-app .cea-target-status:not(:empty) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ce-fg-secondary);
+  margin-top: 10px;
+}
+.cea-app .cea-target-results {
+  max-height: min(36vh,320px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.cea-app .cea-target-option {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  text-align: start;
+  width: 100%;
+  align-items: start;
+  gap: 2px 10px;
+  margin-top: 4px;
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.cea-app .cea-target-option[aria-pressed=true] { background: var(--ce-bg-active); }
+.cea-app .cea-target-option[aria-pressed=true]::after {
+  content: "✓";
+  grid-column: 2;
+  grid-row: 1;
+}
+.cea-app .cea-target-option[aria-pressed=true] .cea-target-current { grid-row: 2; }
+.cea-app .cea-target-option .cea-target-path { grid-column: 1 / -1; }

@@ -58,10 +58,12 @@ const HOST_AUTH_BUF = Buffer.from(HOST_AUTH_TOKEN, "utf8");
 
 const EXTENSION_DIR = __dirname;
 const RUNTIME_DIR = path.resolve(EXTENSION_DIR, "..");
-const HOME_DIR = process.env.HOME || path.resolve(RUNTIME_DIR, "..");
+const HOME_DIR = fs.realpathSync(process.env.HOME || path.resolve(RUNTIME_DIR, ".."));
 const PREFIX_DIR = process.env.PREFIX || path.join(HOME_DIR, "usr");
 const WEB_DIR = path.join(HOME_DIR, "web");
-const CODEX_DIR = process.env.CODEX_HOME || path.join(HOME_DIR, ".codex");
+const codexHome = process.env.CODEX_HOME || path.join(HOME_DIR, ".codex");
+fs.mkdirSync(codexHome, {recursive:true, mode:0o700});
+const CODEX_DIR = fs.realpathSync(codexHome);
 const HOST_STORAGE_DIR = path.join(CODEX_DIR, "android-host");
 const DEFAULT_WORKSPACE = "/storage/emulated/0/Documents/Codex";
 const WORKBENCH_THREAD_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -438,8 +440,8 @@ async function servePakAsset(req, res, relPath) {
   const meta = pakIndex[clean];
   if (!meta) return false;
   const [offset, length, isGz, mime] = meta;
-  const patched = /(?:381003|885943|360989|258045)\.[a-f0-9]+\.js$/.test(clean);
-  const version = patched ? 'W/"' + offset + '-' + length + '-265121506"' : null;
+  const patched = /(?:381003|885943|360989|258045|575697|752753|464700|143703|442182)\.[a-f0-9]+\.js$/.test(clean);
+  const version = patched ? 'W/"' + offset + '-' + length + '-265121507"' : null;
   if (version && req.headers["if-none-match"] === version) {
     res.writeHead(304, {"ETag":version, "Cache-Control":"no-cache"});
     res.end();
@@ -698,6 +700,7 @@ const workbenchAutomations = require("./workbench-automations.cjs")({
   storage: HOST_STORAGE_DIR, binary: codexBinaryPath,
   projects: () => wsRegistry.workspaces.filter(isAllowedWorkspacePath),
   session: id => workbenchSessions.get(id),
+  allSessions: () => workbenchSessions.list(true),
   workspace: () => shim.getWorkspaceDirectory(), allowed: isAllowedWorkspacePath,
 });
 const workbenchTools = createWorkbenchTools({
@@ -733,6 +736,7 @@ const shim = createVSCodeShim({
   onPanelMessage(panelId, message) {
     if (panelId === "sidebar" || shim.getPanels().get(panelId)?.viewType === "chatgpt.conversationEditor") {
       workbenchAgents.observePanelMessage(message);
+      workbenchAutomations.observePanelMessage(message);
     }
     for (const c of uiClients) {
       if (c.panelId === panelId) {
@@ -982,6 +986,7 @@ function renderPanelHtml(panel, themeHint, isSubPanelView, localeHint) {
     <link rel="stylesheet" href="/__ce_file_explorer.css">
     <script src="/__ce_file_explorer.js" defer></script>
     <script src="/__ce_thread_menu.js" defer></script>
+    <script src="/__ce_recover_fork.js" defer></script>
     <script src="/__ce_automations.js" defer></script>
     <script src="/__ce_workbench.js" defer></script>` : "";
   const hints = panel.title === "Codex Settings" ? settingsModules.map(src =>
@@ -1579,6 +1584,7 @@ const server = http.createServer(async (req, res) => {
     if (
       pathname === "/__ce_android_boot.js" ||
       pathname === "/__ce_workbench.js" ||
+      pathname === "/__ce_recover_fork.js" ||
       pathname === "/__ce_automations.js" ||
       pathname === "/__ce_workbench.css" ||
       pathname === "/__ce_automations.css" ||
@@ -1650,6 +1656,32 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 403, { ok: false, error: "Forbidden origin" });
       }
       const route = pathname.slice("/api/workbench/".length);
+      if (route === "running" && req.method === "GET") {
+        return sendJson(res, 200, workbenchAutomations.runningThreads());
+      }
+      if (route === "paste" && req.method === "POST") {
+        if (!/^text\/plain(?:;|$)/i.test(req.headers["content-type"] || "")) {
+          return sendJson(res, 415, {error:"Plain text required"});
+        }
+        const dir = path.join(HOST_STORAGE_DIR, "pastes");
+        const name = "paste-" + crypto.randomUUID() + ".txt";
+        const file = path.join(dir, name);
+        let handle;
+        try {
+          await fs.promises.mkdir(dir, {recursive:true, mode:0o700});
+          if (!(await fs.promises.lstat(dir)).isDirectory()) throw Error();
+          handle = await fs.promises.open(file, "wx", 0o600);
+          for await (const chunk of req) await handle.writeFile(chunk);
+          await handle.close();
+          return sendJson(res, 200, {path:file, name});
+        } catch {
+          if (handle) {
+            await handle.close().catch(() => {});
+            await fs.promises.unlink(file).catch(() => {});
+          }
+          return sendJson(res, 500, {error:"Attachment write failed"});
+        }
+      }
       if (route === "automations" && req.method === "GET") {
         return sendJson(res, 200, await workbenchAutomations());
       }
@@ -1659,7 +1691,9 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, await workbenchAutomations(input));
       }
       if (req.method === "GET") {
-        if (route === "sessions") return sendJson(res, 200, await workbenchSessions.list());
+        if (route === "sessions") {
+          return sendJson(res, 200, await workbenchSessions.list(parsed.searchParams.get("all") === "1"));
+        }
         if (route === "session") {
           const id = parsed.searchParams.get("id") || "";
           if (!WORKBENCH_THREAD_ID.test(id)) return sendJson(res, 400, { error: "Invalid thread ID" });

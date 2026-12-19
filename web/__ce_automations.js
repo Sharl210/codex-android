@@ -75,7 +75,7 @@
     return t.days?.length ? text + " " + t.time : text;
   }
 
-  let back;
+  let back, pickerId = 0;
   window.__ceAutomationBack = skip => back?.(skip) ?? false;
   window.__ceOpenAutomations = (opts = {}) => {
     if (back) return;
@@ -92,7 +92,35 @@
     let timer, requestId = 0, filter = "all", listPosition = 0;
     const find = () => data?.tasks.find(t => t.id === selected);
 
+    let picker;
+    function updatePicker(next) {
+      picker = window.__ceTaskPicker = next;
+      window.dispatchEvent(new Event("ce-task-picker"));
+    }
+    function updateAlarm() {
+      if (!root.open || document.hidden) return;
+      const row = page.querySelector(".cea-alarm");
+      if (!row) return;
+      const mode = opts.alarmStatus?.() || "unavailable";
+      if (row.dataset.mode === mode) return;
+      row.dataset.mode = mode;
+      row.replaceChildren();
+      icon(row,"clock");
+      node(row,"span",null,mode === "exact" ? tr("系统定时唤醒已允许","Exact alarms allowed") :
+        mode === "approximate" ? tr("当前为非精确定时，任务可能延迟","Inexact alarms may delay tasks") :
+        tr("系统唤醒不可用，服务在线时仍会调度","Wake unavailable. Keep the service running."));
+      if (mode === "approximate") button(row,tr("允许精确闹钟","Allow exact alarms"),
+        () => opts.requestAlarm?.(),"soft");
+    }
+    function alarm(parent) {
+      node(parent,"div","alarm").setAttribute("role","status");
+      updateAlarm();
+    }
+    window.addEventListener("focus",updateAlarm);
+    document.addEventListener("visibilitychange",updateAlarm);
+
     function top(title) {
+      if (picker) updatePicker(null);
       clearTimeout(timer);
       alert.textContent = "";
       header.replaceChildren();
@@ -125,7 +153,8 @@
     }
 
     back = skip => {
-      if (confirmBox) dismiss();
+      if (picker?.closeMenu) picker.closeMenu();
+      else if (confirmBox) dismiss();
       else if (busy) alert.textContent = tr("正在提交，请稍候…","Please wait for this change to finish…");
       else if (editing) {
         if (dirty) ask(tr("放弃修改？","Discard changes?"),tr("未保存的修改将丢失。","Your unsaved changes will be lost."),tr("放弃","Discard"),endEdit);
@@ -136,6 +165,8 @@
       } else {
         clearTimeout(timer);
         requestId++;
+        window.removeEventListener("focus",updateAlarm);
+        document.removeEventListener("visibilitychange",updateAlarm);
         back = null;
         root.close();
         root.remove();
@@ -215,7 +246,40 @@
       watch();
     }
     function refreshButton() {
-      button(header,tr("刷新","Refresh"),() => load(),"icon","refresh");
+      button(header,tr("刷新","Refresh"),() => { sessionRequest = null; load(); },"icon","refresh");
+    }
+
+    // Resolve titles only for the open automations page. Tasks store the ID.
+    let sessionRequest;
+    function sessions() {
+      if (!sessionRequest) {
+        const request = fetch("/api/workbench/sessions?all=1",{credentials:"same-origin",cache:"no-store"})
+          .then(async response => {
+            const result = await response.json();
+            if (!response.ok || !Array.isArray(result.sessions)) throw Error();
+            return new Map(result.sessions.filter(chat => chat.id && !chat.isSubagent)
+              .map(chat => [chat.id,chat]));
+          });
+        sessionRequest = request;
+        request.catch(() => { if (request === sessionRequest) sessionRequest = null; });
+      }
+      return sessionRequest;
+    }
+    const standaloneLabel = tr("独立任务","Standalone");
+    const resumeLabel = tr("续接同一对话","Continue in one chat");
+    function chatName(id, catalog) {
+      return catalog?.get(id)?.title || (id === opts.threadId && opts.title) || id;
+    }
+    function showTarget(el, t) {
+      if (!t.threadId) {
+        el.textContent = standaloneLabel;
+        return;
+      }
+      const prefix = resumeLabel + " · ";
+      el.textContent = prefix + (t.threadId === opts.threadId && opts.title || tr("正在读取…","Loading…"));
+      sessions().catch(() => null).then(catalog => {
+        if (el.isConnected) el.textContent = prefix + chatName(t.threadId,catalog);
+      });
     }
     function list() {
       top(tr("自动化","Automations"));
@@ -233,6 +297,7 @@
         const b = button(tabs,name,() => { filter = key; listPosition = 0; list(); });
         b.setAttribute("aria-pressed",String(key === filter));
       }
+      alarm(page);
       const items = data.tasks.filter(filters.find(f => f[0] === filter)[2]);
       const order = t => t.state === "running" ? 0 : active(t) ? t.next : Infinity;
       items.sort((a,b) => order(a) - order(b));
@@ -255,8 +320,9 @@
         icon(node(row,"span","glyph"),frequency(t) === "once" ? "clock" : "repeat");
         const summary = node(row,"span","summary");
         node(summary,"strong",null,t.name || t.prompt);
-        node(summary,"small",null,schedule(t) + " · " +
-          (t.threadId ? tr("对话跟进","Follow-up") : t.cwd.split("/").pop()));
+        node(summary,"small",null,schedule(t));
+        showTarget(node(summary,"small","target-label"),t);
+        if (!t.threadId) node(summary,"small","target-path",t.cwd);
         if (t.enabled && t.next) node(summary,"small",null,tr("下次 ","Next ") + dateText(t.next));
         const status = t.state === "running" ? states.running :
           !t.enabled && t.next ? tr("已暂停","Paused") :
@@ -286,13 +352,16 @@
         node(about,"dt",null,key);
         node(about,"dd",null,value);
       }
-      pair(tr("执行方式","Target"),t.threadId
-        ? tr("跟进对话","Follow-up") + " · " + (t.threadId === opts.threadId && opts.title || t.threadId)
-        : tr("独立任务","Standalone"));
-      pair(tr("项目","Project"),t.cwd);
+      node(about,"dt",null,tr("执行方式","Target"));
+      showTarget(node(about,"dd","target-label"),t);
+      node(about,"dt",null,tr("项目","Project"));
+      node(about,"dd","target-path",t.cwd);
       pair(tr("计划","Schedule"),schedule(t));
       if (t.next) pair(tr("下次运行","Next run"), t.enabled ? dateText(t.next) : tr("已暂停","Paused"));
-      pair(tr("模型","Model"), [t.model || tr("默认","Default"),efforts[t.effort]].filter(Boolean).join(" · "));
+      pair(tr("模型","Model"), [t.model || tr("默认","Default"),t.effort && (efforts[t.effort] || t.effort),
+        t.serviceTier === "fast" ? "Fast" : t.serviceTier === "default" ? tr("标准","Standard") : null
+      ].filter(Boolean).join(" · "));
+      alarm(page);
       node(page,"h3",null,tr("运行记录","Run history"));
       const history = node(page,"div");
       showHistory(history,t,running).catch(() => {
@@ -347,18 +416,151 @@
       prompt.rows = 4;
       prompt.required = true;
       prompt.placeholder = tr("希望 Codex 每次运行时做什么？","What should Codex do each time?");
-      const targets = {standalone:tr("独立项目任务","Standalone project task")};
-      if (t?.threadId) targets[t.threadId] = tr("原对话","Original chat") + " · " + t.threadId;
-      if (opts.threadId) targets[opts.threadId] = tr("跟进当前对话","Follow up in this chat") + (opts.title ? " · " + opts.title : "");
-      const target = field(tr("执行方式","Target"),"select",t?.threadId || "standalone",targets);
-      const paths = [data.cwd,...(data.projects || []),t?.cwd].filter(Boolean);
-      const cwd = field(tr("项目","Project"),"select",t?.cwd || data.cwd,Object.fromEntries(paths.map(p => [p,p])));
-      const targetChange = () => {
-        cwd.disabled = target.value !== "standalone";
-        if (cwd.disabled) cwd.value = target.value === t?.threadId ? t.cwd : data.cwd;
+      const target = {value:"standalone"};
+      let bound = t?.threadId || opts.threadId || "";
+      let resume = t ? !!t.threadId : !!opts.threadId;
+      let catalog, fetching = false, expanded = !bound;
+      const modes = node(form,"div","target-modes");
+      modes.setAttribute("role","group");
+      modes.setAttribute("aria-label",tr("执行方式","Target"));
+      const independent = button(modes,standaloneLabel,() => switchMode(false));
+      const follow = button(modes,resumeLabel,() => switchMode(true));
+      const paths = [...new Set([data.cwd,...(data.projects || []),t?.cwd].filter(Boolean))];
+      const projectName = p => p.split(/[\\/]/).filter(Boolean).pop() || p;
+      const projects = Object.fromEntries(paths.map(p => [p,
+        paths.some(other => other !== p && projectName(other) === projectName(p)) ? p : projectName(p)]));
+      const cwd = field(tr("项目","Project"),"select",t?.cwd || data.cwd,projects);
+      let project = cwd.value;
+      const path = node(cwd.parentElement,"small","target-path");
+      cwd.onchange = () => { project = path.textContent = cwd.value; };
+      cwd.onchange();
+      const chat = node(form,"div","target-chat");
+      const selection = node(chat,"div","target-selection");
+      const binding = node(selection,"div","target-binding");
+      const change = button(selection,tr("更换","Change"),() => {
+        expanded = !expanded;
+        renderSelection();
+        if (expanded) query.focus();
+      },"soft");
+      const targetPicker = node(chat,"div","target-picker");
+      const query = node(targetPicker,"input");
+      query.type = "search";
+      query.autocomplete = "off";
+      query.placeholder = tr("搜索对话或项目","Search chats or projects");
+      query.setAttribute("aria-label",query.placeholder);
+      query.oninput = query.onchange = e => {
+        e.stopPropagation();
+        if (e.type === "input") renderMatches();
       };
-      target.onchange = targetChange;
-      targetChange();
+      query.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) e.preventDefault(); };
+      const status = node(chat,"div","target-status");
+      status.setAttribute("role","status");
+      const results = node(chat,"div","target-results");
+
+      function switchMode(value) {
+        if (resume === value) return;
+        resume = value;
+        dirty = true;
+        renderSelection();
+        if (resume && !catalog) fetchChats();
+      }
+      function renderSelection() {
+        target.value = resume ? bound : "standalone";
+        if (picker) {
+          picker.target = resume ? bound : null;
+          picker.setTarget?.(picker.target);
+        }
+        independent.setAttribute("aria-pressed",String(!resume));
+        follow.setAttribute("aria-pressed",String(resume));
+        cwd.disabled = cwd.parentElement.hidden = resume;
+        if (!resume) cwd.value = project;
+        chat.hidden = query.disabled = !resume;
+        selection.hidden = !bound;
+        targetPicker.hidden = results.hidden = !expanded;
+        change.setAttribute("aria-expanded",String(expanded));
+        change.textContent = expanded ? tr("收起","Collapse") : tr("更换","Change");
+        change.setAttribute("aria-label",change.textContent);
+        query.setCustomValidity(resume && !bound ? tr("请选择要续接的对话。","Select a conversation.") : "");
+        binding.replaceChildren();
+        if (bound) {
+          const label = bound === opts.threadId ? tr("当前对话","Current chat") : tr("已选对话","Selected chat");
+          node(binding,"small",null,label);
+          node(binding,"strong",null,chatName(bound,catalog));
+          const workspace = catalog?.get(bound)?.workspace || (t?.threadId === bound ? t.cwd : data.cwd);
+          if (workspace) {
+            node(binding,"small","target-path",workspace);
+            if (resume) {
+              if (![...cwd.options].some(o => o.value === workspace)) cwd.add(new Option(workspace,workspace));
+              cwd.value = workspace;
+            }
+          }
+        }
+        renderMatches();
+      }
+      function renderMatches() {
+        results.replaceChildren();
+        status.replaceChildren();
+        if (!resume) return;
+        if (fetching) {
+          status.textContent = tr("正在读取对话…","Loading chats…");
+          return;
+        }
+        if (!catalog) {
+          status.textContent = tr("暂时无法读取对话。","Chats unavailable.");
+          button(status,tr("重试","Retry"),fetchChats,"soft");
+          return;
+        }
+        if (bound && !catalog.get(bound)?.workspace) {
+          node(status,"span",null,tr("列表中未找到可用的已选对话。","The selected chat is unavailable in this list."));
+        }
+        if (!expanded) return;
+        const keyword = query.value.trim().toLowerCase();
+        const matches = [...catalog.values()].filter(item => item.workspace &&
+          [item.title,item.workspace,item.id].some(text => text?.toLowerCase().includes(keyword)));
+        if (!matches.length) {
+          node(status,"span",null,keyword ? tr("没有匹配的对话。","No matching chats.") : tr("暂无可用的主对话。","No saved chats available."));
+          return;
+        }
+        let offset = 0;
+        function appendBatch() {
+          const batch = matches.slice(offset,offset + 30);
+          for (const item of batch) {
+            const row = button(results,item.title || item.id,() => {
+              if (bound !== item.id) dirty = true;
+              bound = item.id;
+              expanded = false;
+              query.value = "";
+              renderSelection();
+              change.focus({preventScroll:true});
+            },"target-option");
+            row.replaceChildren();
+            row.setAttribute("aria-pressed",String(item.id === bound));
+            row.removeAttribute("aria-label");
+            node(row,"span",null,item.title || item.id);
+            if (item.id === opts.threadId) node(row,"small","target-current",tr("当前","Current"));
+            node(row,"small","target-path",item.workspace);
+          }
+          offset += batch.length;
+          if (offset < matches.length) {
+            button(results,tr("显示更多","Show more"),e => {
+              e.currentTarget.remove();
+              appendBatch();
+            },"soft");
+          }
+        }
+        appendBatch();
+        results.scrollTop = 0;
+      }
+      async function fetchChats() {
+        if (fetching) return;
+        fetching = true;
+        renderMatches();
+        catalog = await sessions().catch(() => null);
+        fetching = false;
+        if (form.isConnected) renderSelection();
+      }
+      renderSelection();
+      if (resume) fetchChats();
 
       node(form,"h3",null,tr("运行计划","Schedule"));
       const freq = field(tr("重复","Repeat"),"select",t ? frequency(t) : "daily",labels);
@@ -389,31 +591,52 @@
       };
       freq.onchange();
 
-      node(form,"h3",null,tr("运行设置","Options"));
-      const enabled = field(tr("启用自动化","Enabled"),"checkbox");
-      enabled.checked = t ? t.enabled : true;
-      const model = field(tr("模型","Model"),"text",t ? t.model : opts.model);
-      model.placeholder = tr("默认","Default");
-      const models = node(form,"datalist");
-      models.id = "cea-models";
-      model.setAttribute("list",models.id);
-      const effort = field(tr("推理强度","Reasoning"),"select",(t ? t.effort : opts.effort) || "",efforts);
-      const loadModels = async () => {
-        let cursor;
-        do {
-          const result = await window.__ceSideRequest("model/list",{cursor});
-          if (!form.isConnected) return;
-          for (const m of result.data) {
-            if (!m.hidden) models.append(new Option(m.displayName || m.model,m.model || m.id));
-          }
-          cursor = result.nextCursor;
-        } while (cursor);
+      node(form,"h3",null,tr("模型与速度","Model and speed"));
+      const slot = node(form,"div","model");
+      const popup = node(page,"div","popup");
+      const choice = {
+        model:(t ? t.model : opts.model) || "", effort:(t ? t.effort : opts.effort) || "",
+        serviceTier:t?.serviceTier || ""
       };
-      if (window.__ceSideRequest) loadModels().catch(() => {});
-      node(form,"p","hint",tr("按手机本地时间只读运行，需保持 Codex 服务可用。运行会消耗额度，部分系统可能限制命令执行。",
-        "Uses this phone’s local time. Runs require the Codex service and use account credits."));
+      function mountPicker() {
+        if (!form.isConnected) return;
+        const request = {
+          slot,popup,key:++pickerId,choice:{...choice},target:resume ? bound : null,
+          loading:tr("正在加载模型…","Loading models…"),
+          retry:tr("重试加载模型","Reload models"),restart:mountPicker,
+          defaultLabel:tr("选择模型","Choose model"),standard:tr("标准","Standard"),
+          fast:tr("Fast · 消耗更多额度","Fast · Higher usage"),
+          unavailable:tr("Fast 暂不可用，点按关闭","Fast unavailable. Tap to disable."),
+          commit(value) {
+            if (picker !== request) return;
+            dirty = true;
+            Object.assign(choice,value);
+            request.choice = {...value};
+          },
+          ready() { slot.removeAttribute("aria-busy"); }
+        };
+        slot.setAttribute("aria-busy","true");
+        updatePicker(request);
+      }
+      mountPicker();
+
+      const enabled = button(form,tr("启用自动化","Enable automation"),() => {
+        enabled.checked = !enabled.checked;
+        enabled.setAttribute("aria-checked",String(enabled.checked));
+        dirty = true;
+      },"toggle");
+      enabled.setAttribute("role","switch");
+      enabled.checked = t ? t.enabled : true;
+      enabled.setAttribute("aria-checked",String(enabled.checked));
+      alarm(form);
+      node(form,"p","hint",tr("按手机本地时间只读运行，使用账号额度。休眠或后台限制可能推迟执行。",
+        "Read-only runs use your phone’s time and account credits. Background restrictions may delay them."));
       form.onsubmit = e => {
         e.preventDefault();
+        if (resume && !bound) {
+          alert.textContent = tr("请选择要续接的对话。","Select a conversation.");
+          return;
+        }
         const scheduled = freq.value === "weekly" ? [...picked] : intervals[freq.value] || [];
         if (!name.value.trim() || !prompt.value.trim()) {
           alert.textContent = tr("请填写名称和任务内容。","Enter a name and instructions.");
@@ -431,7 +654,7 @@
         load({
           action:t ? "update" : "create",id:t?.id,name:name.value.trim(),prompt:prompt.value.trim(),
           cwd:cwd.value,threadId:target.value === "standalone" ? null : target.value,
-          model:model.value.trim(),effort:effort.value,enabled:enabled.checked,
+          ...choice,enabled:enabled.checked,
           next,days:scheduled,time:scheduled.length ? time.value : "",minutes:repeat.disabled ? 0 : Number(repeat.value)
         });
       };

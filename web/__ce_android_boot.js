@@ -914,7 +914,7 @@
       const box = optionNode(container,"div");
       box.className = "ce-options";
       const switches = new Map();
-      function group(label) { optionNode(box,"h3",label); }
+      function group(label) { return optionNode(box,"h3",label); }
       function row(key,title,hint) {
         const btn = optionNode(box,"button");
         btn.type = "button";
@@ -941,10 +941,37 @@
       group(zh ? "系统授权" : "System access");
       row("notify",zh ? "运行通知" : "Notifications");
       row("battery",zh ? "不受电池优化限制" : "Battery exemption");
-      window.__ceOptions = data => switches.forEach((btn,key) => {
-        btn.disabled = !!data.busy;
-        btn.setAttribute("aria-checked",String(!!data[key]));
-      });
+      const rootHeader = group(zh ? "ROOT 后台增强" : "ROOT background access");
+      rootHeader.hidden = true;
+      const rootRows = {
+        rootIdle: [zh ? "休眠白名单" : "Doze exemption", zh ? "允许 Codex 在休眠期间使用网络" : "Allow network access during Doze"],
+        rootBackground: [zh ? "允许后台运行" : "Allow background activity", zh ? "放宽 Codex 的后台运行限制" : "Reduce background restrictions for Codex"],
+        rootServices: [zh ? "允许后台服务" : "Allow background services", zh ? "放宽 Codex 的后台服务限制" : "Reduce service restrictions for Codex"]
+      };
+      for (const [key, [label, hint]] of Object.entries(rootRows)) {
+        row(key,label,hint);
+        switches.get(key).style.display = "none";
+      }
+      rootHeader.style.display = "none";
+      window.__ceOptions = data => {
+        rootHeader.hidden = !data.rootAvailable;
+        rootHeader.style.display = data.rootAvailable ? "" : "none";
+        switches.forEach((btn,key) => {
+          btn.disabled = !!data.busy;
+          btn.setAttribute("aria-checked",String(!!data[key]));
+          if (!rootRows[key]) return;
+          btn.style.display = data.rootAvailable ? "" : "none";
+          const hint = btn.querySelector("small");
+          if (data[key + "Unsupported"]) {
+            btn.disabled = true;
+            hint.textContent = zh ? "系统未提供此权限状态" : "Permission state unavailable";
+          } else if (data[key + "Changed"]) {
+            hint.textContent = zh ? "系统权限已变更，点按重新授权" : "Permission changed. Tap to reapply.";
+          } else if (!data[key] && data[key + "Allowed"]) {
+            hint.textContent = zh ? "系统已允许" : "Already allowed by Android";
+          } else hint.textContent = rootRows[key][1];
+        });
+      };
       getBridge()?.workbenchOptionAuth?.(BRIDGE_TOKEN,"",false);
       function section(title,load) {
         const wrap = optionNode(box,"details");
@@ -1881,6 +1908,7 @@
     applyResolvedTheme(INITIAL_THEME);
     if (WORKBENCH_ENABLED && typeof window.__ceMountWorkbench === "function") {
       workbench = window.__ceMountWorkbench({
+        drawerEdges: enabled => getBridge()?.drawerEdges?.(BRIDGE_TOKEN, enabled),
         locale: currentLocale,
         workspace: currentWorkspace,
         theme: function () { return currentTheme; },
@@ -1922,6 +1950,8 @@
         openAutomations: function (threadId) {
           const options = {
             threadId,
+            alarmStatus: () => getBridge()?.automationAlarmAuth?.(BRIDGE_TOKEN,false) || "unavailable",
+            requestAlarm: () => getBridge()?.automationAlarmAuth?.(BRIDGE_TOKEN,true),
             pushBack: () => pushOverlayHistory("automations"), popBack: popOverlayHistory
           };
           window.__ceOpenAutomations(options);

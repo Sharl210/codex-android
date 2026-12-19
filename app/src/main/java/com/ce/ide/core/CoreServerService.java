@@ -41,6 +41,7 @@ public final class CoreServerService extends Service {
         openUrlWatcher = new OpenUrlWatcher(this);
         openUrlWatcher.start();
 
+        AutomationAlarm.observe(this);
         supervisor = new CoreProcessSupervisor(this, runtime, openUrlWatcher);
         activeSupervisor = supervisor;
         supervisor.start();
@@ -49,6 +50,7 @@ public final class CoreServerService extends Service {
     @Override
     public void onDestroy() {
         activeSupervisor = null;
+        AutomationAlarm.stopObserving();
         if (supervisor != null) {
             supervisor.stop();
         }

@@ -105,6 +105,38 @@ public final class AndroidBridge {
     }
 
     @JavascriptInterface
+    public void drawerEdges(String token, boolean enabled) {
+        if (!isAuthorized(token) || android.os.Build.VERSION.SDK_INT < 29) return;
+        mainHandler.post(() -> {
+            MainActivity host = MainActivity.activeActivity;
+            android.webkit.WebView view = host == null ? null : host.getWebView();
+            if (view == null) return;
+            if (!enabled) {
+                view.setSystemGestureExclusionRects(java.util.Collections.emptyList());
+                return;
+            }
+            float dp = view.getResources().getDisplayMetrics().density;
+            int w = view.getWidth(), h = view.getHeight();
+            int side = Math.round(32 * dp);
+            int half = Math.min(h / 4, Math.round(88 * dp));
+            int mid = h / 2;
+            view.setSystemGestureExclusionRects(java.util.Arrays.asList(
+                new android.graphics.Rect(0, mid - half, side, mid + half),
+                new android.graphics.Rect(w - side, mid - half, w, mid + half)));
+        });
+    }
+
+    @JavascriptInterface
+    public String automationAlarmAuth(String token, boolean request) {
+        if (!isAuthorized(token)) return "unavailable";
+        MainActivity host = MainActivity.activeActivity;
+        if (request && host != null) {
+            host.runOnUiThread(() -> com.ce.ide.core.AutomationAlarm.request(host));
+        }
+        return com.ce.ide.core.AutomationAlarm.status(appContext);
+    }
+
+    @JavascriptInterface
     public void workbenchOptionAuth(String token, String key, boolean enabled) {
         MainActivity host = MainActivity.activeActivity;
         if (!isAuthorized(token) || host == null) return;
