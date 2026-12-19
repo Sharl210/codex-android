@@ -4,7 +4,63 @@ COMPOSER = "assets/async/752753.e8e1981423.js"
 REQUEST = "assets/async/464700.d2fd7c3d8f.js"
 SETTINGS = "assets/async/143703.4c9dfb54f7.js"
 CATALOG = "assets/async/442182.c2d21c93a6.js"
-ASSETS = (COMPOSER, REQUEST, SETTINGS, CATALOG)
+NAVIGATION = "assets/async/759087.1b87c92763.js"
+MENU = "assets/async/391223.eff55bab8c.js"
+ASSETS = (COMPOSER, REQUEST, SETTINGS, CATALOG, NAVIGATION, MENU)
+
+# The dropdown owns its trigger, focus trap and post-close command queue.
+MENU_LEVEL = br"""
+function ceMenuGlyph(item) {
+  if (item.icon || item.message?.id!=="android.thread.label") return item.icon;
+  const paths={
+    "delete-thread":"M4 7H20M9 7V4H15V7M6 7L7 20H17L18 7M10 11V16M14 11V16",
+    "select":"M4 4H20V20H4ZM8 12L11 15L16 9",
+    "move-thread-to-project":"M3 5H10L12 8H21V19H3Z",
+    "move-to-custom-section":"M4 6H20M4 12H13M4 18H13M17 10L21 14L17 18M13 14H21",
+    "share-thread":"M5 12V20H19V12M12 15V3M7 8L12 3L17 8",
+    "open-in-new-window":"M10 5H4V20H19V14M12 12L21 3M14 3H21V10",
+    "fork":"M6 3V21M6 16Q18 16 18 5M14 8L18 4L22 8"
+  };
+  const path=paths[item.id];
+  return path?(0,r.jsx)("svg",{width:18,height:18,viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",
+    strokeWidth:1.7,strokeLinejoin:"round",strokeLinecap:"round",children:(0,r.jsx)("path",{d:path})}):void 0;
+}
+function CeMenuLevel({items, render}) {
+  const [path,setPath]=s.useState([]);
+  const head=s.useRef(null);
+  const page=path.at(-1);
+  s.useLayoutEffect(()=>{
+    if (!page) return;
+    const back=()=>{setPath(p=>p.slice(0,-1));return true};
+    const escape=e=>{
+      if (e.key==="Escape" || e.key==="ArrowLeft") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        back();
+      }
+    };
+    window.__ceMenuBack=back;
+    window.addEventListener("keydown",escape,true);
+    const menu=head.current?.closest('[role="menu"]');
+    if (menu) {
+      menu.scrollTop=0;
+      menu.querySelector('[role="menuitem"]')?.focus({preventScroll:true});
+    }
+    return ()=>{
+      window.removeEventListener("keydown",escape,true);
+      if (window.__ceMenuBack===back) delete window.__ceMenuBack;
+    };
+  },[page]);
+  if (!page) return render(items,child=>setPath([child]));
+  return (0,r.jsxs)(r.Fragment,{children:[
+    (0,r.jsx)(b.m.Item,{onSelect:e=>{e.preventDefault();setPath(path.slice(0,-1))},
+      children:(0,r.jsxs)("span",{ref:head,className:"ce-menu-back",children:["\u2039 ",I(page)]})}),
+    (0,r.jsx)(b.m.Separator,{}),
+    render(page.submenu,child=>setPath([...path,child]))
+  ]});
+}
+"""
+
 
 USAGE = b"""
 function CeUsage({children, content, label}) {
@@ -85,9 +141,34 @@ CHANGES = {
         (b'summaryProduct:f,isImmediateResponse:!0,autoResolution:_,fitViewport:c',
          b'summaryProduct:f,ceManualConfirm:!0,isImmediateResponse:!0,autoResolution:_,fitViewport:c'),
     ],
+    NAVIGATION: [
+        (b'case"gateways":case"appearance":case"debug":',
+         b'case"appearance":return{visible:!0,pending:!1};case"gateways":case"debug":'),
+    ],
+    MENU: [
+        (b'icon:s?(0,r.jsx)(y.y,{as:"span"}):n.icon,item:n,reserveIcon:t.some(j)',
+         b'icon:s?(0,r.jsx)(y.y,{as:"span"}):ceMenuGlyph(n),item:n,reserveIcon:t.some(j)'),
+        (b'function k(e){let t=e.target;if(!(t instanceof HTMLElement))return;let n=t.querySelector(\'[role="menuitem"]',
+         MENU_LEVEL + b'function k(e){let t=e.target;if(!(t instanceof HTMLElement))return;let n=t.querySelector(\'[role="menuitem"]'),
+        (b'if("click"===eN){let e=(t,n)=>{let a=void 0===n?e4:n',
+         b'if("click"===eN){let e=(t,n,ceEnter)=>{let a=void 0===n?e4:n'),
+        (b'if(n.submenu)return(0,r.jsx)(b.m.FlyoutSubmenuItem,',
+         b'if(n.submenu&&ceEnter)return(0,r.jsx)(b.m.Item,{disabled:!1===n.enabled,'
+         b'onSelect:event=>{event.preventDefault();ceEnter(n)},children:(0,r.jsx)(g.S,'
+         b'{icon:ceMenuGlyph(n),item:n,reserveIcon:t.some(C),showChevron:true})},n.id);'
+         b'if(n.submenu)return(0,r.jsx)(b.m.FlyoutSubmenuItem,'),
+        (b'children:e(!0===eb&&null!=er?h.n(er,eE.formatMessage,es):v)};ee=',
+         b'children:((items)=>innerWidth<840&&items.some(i=>i.submenu)?'
+         b'(0,r.jsx)(CeMenuLevel,{items,render:(list,enter)=>e(list,void 0,enter)}):e(items))'
+         b'(!0===eb&&null!=er?h.n(er,eE.formatMessage,es):v)};ee='),
+    ],
     SETTINGS: [
+        (b'function e0(e){let t,s,a,l,i,o,d,u,g,h,p=(0,r.c)(25)',
+         b'function e0(e){return window.__ceAppearanceRows?(0,n.jsx)(er.X.Content,{children:'
+         b'(0,n.jsx)("section",{ref:window.__ceAppearanceRows,"data-target":e.searchTargetId})}):'
+         b'(0,n.jsx)(CeOriginalAppearance,e)}function CeOriginalAppearance(e){let t,s,a,l,i,o,d,u,g,h,p=(0,r.c)(25)'),
         (b'title:s,children:[e,a]}),i[6]=e',
-         b'title:s,children:[e,(0,n.jsx)("section",{ref:window.__ceAppearanceRows}),a]}),i[6]=e'),
+         b'title:s,children:[e,(0,n.jsx)("section",{ref:window.__ceInputRows}),a]}),i[6]=e'),
         (b'checked:S.has("persistent"),disabled:z||!C,onChange:e=>A("persistent",e)',
          b'checked:S.has("persistent"),disabled:N,onChange:e=>A("persistent",e)'),
     ],

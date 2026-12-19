@@ -54,6 +54,7 @@ public final class RootProtection {
         }
     }
 
+    private static volatile boolean taskDenied;
     private static final AtomicBoolean busy = new AtomicBoolean();
     private static final String[] SU_PATHS = {
             "/system/bin/su", "/system/xbin/su", "/sbin/su", "/su/bin/su", "/vendor/bin/su"
@@ -75,6 +76,7 @@ public final class RootProtection {
         boolean tasks = BackgroundProtection.prefs(context).getBoolean("rootTasks",false);
         if (su() == null && !terminalEnabled(context) && !tasks) return;
         data.put("rootTasks",tasks);
+        data.put("taskDenied",taskDenied);
         SharedPreferences prefs = BackgroundProtection.prefs(context);
         data.put("rootAvailable", true);
         data.put("rootTerminal", terminalFlag(context).isFile());
@@ -118,8 +120,10 @@ public final class RootProtection {
                     .setPositiveButton("验证并开启", (d, which) -> new Thread(() -> {
                         try {
                             if (!"0".equals(execute("/system/bin/id -u").trim())) throw new IOException();
+                            taskDenied = false;
                             BackgroundProtection.prefs(host).edit().putBoolean(key,true).apply();
                         } catch (Exception denied) {
+                            taskDenied = true;
                             host.runOnUiThread(() -> Toast.makeText(host,"未获得 ROOT 权限",Toast.LENGTH_LONG).show());
                         } finally { host.runOnUiThread(done); }
                     },"TaskGrant").start()).show();

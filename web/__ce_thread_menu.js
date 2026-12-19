@@ -86,19 +86,18 @@
         if (index===ticket) { close(); host.fail(e); }
       }
     }
-    function nameFor(old) {
-      const value = prompt(tr("分区名称","Section name"),old || "")?.trim();
-      if (!value || value===old) return;
-      if (sections().some(s=>s.name===value)) {
-        host.notify(tr("已有同名分区","Section already exists"));
-        return;
-      }
-      return value;
+    function nameFor(old,commit) {
+      host.form(old || "",value=>{
+        if (sections().some(s=>s.name===value)) {
+          host.notify(tr("已有同名分区","Section already exists"));
+          return false;
+        }
+        commit(value);
+      },true);
     }
-    function rename(old,remove=false) {
+    function rename(old,remove=false,name=null) {
       if (remove && !confirm(tr("移除分区并保留所有聊天？","Remove section and keep all chats?")+"\n"+old)) return;
-      const name = remove ? null : nameFor(old);
-      if (!name && !remove) return;
+      if (!name && !remove) return nameFor(old,value=>rename(old,false,value));
       update(data=>{
         const at=data.$sections.findIndex(s=>s.name===old);
         if (at<0) throw Error();
@@ -108,7 +107,7 @@
       });
     }
     function move(ids,section,project=null,create=false) {
-      if (create && !(section=nameFor())) return;
+      if (create && !section) return nameFor(null,value=>move(ids,value,null,true));
       if (section && !create && !sections().some(s=>s.name===section)) throw Error();
       selected=null;
       update(data=>{
@@ -125,7 +124,8 @@
       const items=sections().map(({name},i)=>item("section-"+i,name,()=>move(ids,name)));
       items.push(create(ids));
       if (ids.some(id=>info(id).section)) items.push(item("remove-section",tr("移出分区","Remove from section"),()=>move(ids,null)));
-      return item("move-to-custom-section",tr("移至分区","Move to section"),items);
+      return item("move-to-custom-section",ids[0]?.startsWith("project:") ?
+        tr("移动整个项目至分区","Move entire project to section") : tr("移至分区","Move to section"),items);
     }
     function projects(ids) {
       return item("move-thread-to-project",tr("移至项目","Move to project"),[
@@ -140,38 +140,57 @@
     }
     async function archive(ids,permanent=false,label="") {
       if (!ids.length || archiving) return;
+      const busy=permanent?[]:ids.filter(host.busy);
+      const available=ids.filter(id=>!busy.includes(id));
+      if (!available.length) return host.notify(tr("聊天正在运行或有侧聊，无法归档","Busy chats cannot be archived"));
       const text = permanent ? tr("永久删除此对话？此操作无法撤销。","Permanently delete this chat? This cannot be undone.")
-        : tr("归档 "+ids.length+" 个聊天？","Archive "+ids.length+" chats?");
+        : tr("归档 "+available.length+" 个聊天？","Archive "+available.length+" chats?")+
+          (busy.length?tr(" 跳过 "+busy.length+" 个运行中或有侧聊的聊天。"," Skip "+busy.length+" busy chats."):"");
       if (!confirm(text+"\n"+label)) return;
       archiving=true;
-      const done=[],failed=[];
+      const done=[],failed=[...busy];
+      const batch=selected;
+      host.render();
       try {
-        for (const id of ids) {
+        for (const id of available) {
           try { await host.remove(id,permanent,true); done.push(id); }
           catch (e) { failed.push(id); if (ids.length===1) host.fail(e); }
         }
-        selected=failed.length && ids.length>1 ? new Set(failed) : null;
+        if (batch===selected) {
+          if (!batch) scope=null;
+          selected=failed.length && (batch || ids.length>1) ? new Set(failed) : null;
+        }
         update(data=>{for(const id of done) delete data[id];});
         await host.load();
         if (failed.length && ids.length>1) host.notify(tr(failed.length+" 个聊天正在运行或未能归档",failed.length+" chats busy or unavailable"));
-      } finally { archiving=false; }
+      } finally { archiving=false; host.render(); }
     }
-    function select(ids) {
+    let scope=null, sorting=null;
+    function select(ids,group=null) {
+      scope=group;
       selected=ids && new Set(ids);
+      sorting=null;
       host.render();
     }
-    function bulk(ids) {
-      return [
-        destinations(ids),projects(ids),
-        item("read-all",tr("全部标为已读","Mark all as read"),()=>mark(ids)),
-        item("archive-all",tr("归档聊天","Archive chats"),()=>archive(ids))
-      ];
+    const groupFor=e=>info(e.id).section ? {section:sectionOf(e)} : {project:projectOf(e) || ""};
+    function inScope(e) {
+      return !scope || (scope.section ? sectionOf(e)===scope.section :
+        !info(e.id).section && (projectOf(e) || "")===scope.project);
+    }
+    function begin(entry) {
+      const group=sections().find(s=>s.name===sectionOf(entry));
+      if (group) group.collapsed=false;
+      selected=new Set([entry.id]);
+      scope=groupFor(entry);
+      sorting=null;
+      host.reveal(entry,projectOf(entry));
     }
     function extend(items,entry) {
       const {id,title,pinned}=entry;
       const result=items.map(action=>{
-        if (action.id==="archive-thread" || action.id==="delete-thread")
-          return {...action,selectAfterClose:true,onSelect:safely(()=>archive([id],action.id==="delete-thread",title))};
+        if (action.id==="delete-thread") return {...action,...item(action.id,tr("永久删除","Permanently delete"),
+          ()=>archive([id],true,title),{tone:"destructive"})};
+        if (action.id==="archive-thread") return {...action,selectAfterClose:true,onSelect:safely(()=>archive([id],false,title))};
         if (/^mark-thread-(un)?read$/.test(action.id)) return {...action,onSelect:safely(async()=>{
           await action.onSelect();
           set(id,{unread:action.id==="mark-thread-unread"});
@@ -193,7 +212,7 @@
       if (!pinned) {
         add(destinations([id]));
         add(projects([id]));
-        add(item("select",tr("多选","Select chats"),()=>select([id])));
+        add(item("select",tr("多选","Select chats"),()=>begin(entry)));
       }
       if (!has("fork-into-local")) add(item("fork",tr("分叉","Fork"),()=>host.fork(entry)));
       add(item("open-in-new-window",tr("在新窗口中打开","Open in new window"),()=>host.newWindow(id)));
@@ -223,24 +242,42 @@
       trigger.setAttribute("aria-haspopup","menu");
       return trigger;
     }
-    function actionsFor(ids) {
+    function actionsFor(ids,group,label) {
       if (!ids.length) return [];
-      return [item("select-all",tr("全选聊天","Select all chats"),()=>select(ids)),...bulk(ids).slice(2)];
+      return [item("select-all",group.section?tr("全选本分区","Select section"):tr("全选本项目","Select project"),()=>select(ids,group)),
+        item("read-all",tr("全部标为已读","Mark all as read"),()=>mark(ids)),
+        item("archive-all",tr("归档聊天","Archive chats"),()=>archive(ids,false,label))];
     }
-    function controls(list,entries) {
+    function controls(header,footer,entries) {
+      header.replaceChildren();
+      footer.replaceChildren();
+      header.hidden=!selected && !sorting;
+      footer.hidden=!selected;
+      if (sorting) {
+        header.append(element("strong","",sorting),button(tr("完成","Done"),()=>select(null)));
+        return;
+      }
       if (!selected) return;
-      const bar=element("div","ce-wb-line ce-batch");
+      const valid=new Set(entries.filter(inScope).map(e=>e.id));
+      for (const id of selected) if (!valid.has(id)) selected.delete(id);
       const ids=[...selected];
-      const actions=more(tr("批量操作","Actions"),()=>bulk(ids));
-      actions.disabled=!ids.length;
-      bar.append(button(tr("全选","All"),()=>select(entries.map(e=>e.id)),null,"action"),
-        element("strong","",tr("已选 ","Selected ")+ids.length),actions,
-        button(tr("取消","Cancel"),()=>select(null),"close","icon"));
-      list.prepend(bar);
+      const all=tr("选择全部未置顶聊天","Select all unpinned chats");
+      const groupLabel=scope?.section || (scope ? scope.project || tr("最近","Recent") : tr("全部未置顶聊天","All unpinned chats"));
+      const choose=button(scope?tr("全选本组","Select group"):tr("全选","All"),()=>select([...valid],scope));
+      header.append(button(tr("取消","Cancel"),()=>select(null)),element("strong","",tr("已选 "+ids.length+" 项",ids.length+" selected")),choose);
+      if (scope) header.append(more(tr("选择范围","Selection scope"),()=>[item("all",all,()=>select(entries.map(e=>e.id)))]));
+      const moveButton=button(tr("移动","Move"),()=>popup(moveButton,()=>[
+        {type:"label",id:"count",message:{id:"android.thread.count",defaultMessage:"{label}"},
+          messageValues:{label:tr("移动 "+ids.length+" 个聊天","Move "+ids.length+" chats")}},
+        destinations(ids),projects(ids)]));
+      footer.append(moveButton,button(tr("已读","Read"),()=>mark(ids)),
+        button(tr("归档","Archive"),()=>archive(ids,false,groupLabel)));
+      for (const b of footer.children) b.disabled=archiving || !ids.length;
+      if (archiving) header.querySelectorAll("button").forEach(b=>b.disabled=true);
     }
     function projectMenu(line,path,entries) {
       line.append(more(tr("项目操作","Project actions"),()=>[
-        destinations(["project:"+path]),...actionsFor(entries.map(e=>e.id))
+        destinations(["project:"+path]),...actionsFor(entries.map(e=>e.id),{project:path},path)
       ]));
     }
     function ordered(group,entries) {
@@ -259,11 +296,13 @@
         toggle.setAttribute("aria-expanded",String(!collapsed));
         const ids=entries.filter(e=>sectionOf(e)===name).map(e=>e.id);
         const sort=[["manual",tr("手动","Manual")],["updated",tr("最近更新","Last updated")],["name",tr("名称","Name")]];
-        head.append(toggle,more(tr("分区操作","Section actions"),()=>[
+        head.append(toggle);
+        if (!selected && !sorting) head.append(more(tr("分区操作","Section actions"),()=>[
           item("rename",tr("重命名","Rename"),()=>rename(name)),
           item("sort",tr("排序方式","Sort by"),sort.map(([id,label])=>
             item(id,label,()=>change({sort:id}),{type:"radio",checked:(group.sort || "manual")===id}))),
-          ...actionsFor(ids),create([]),
+          item("arrange",tr("整理聊天","Reorder chats"),()=>{sorting=name;change({collapsed:false,sort:"manual"});}),
+          ...actionsFor(ids,{section:name},name),create([]),
           item("remove",tr("移除分区","Remove section"),()=>rename(name,true))
         ]));
         box.dataset.ceGroup=name;
@@ -323,9 +362,12 @@
     function bind(line,entry) {
       line.classList.add("ce-thread");
       line.classList.toggle("ce-unread",!!info(entry.id).unread);
-      if (selected && !entry.pinned) {
+      line.dataset.ceThread=entry.id;
+      if (selected) {
+        if (entry.pinned || !inScope(entry)) { line.inert=true; line.classList.add("ce-outside"); return; }
         const checked=selected.has(entry.id);
-        line.lastChild.remove();
+        if (archiving) line.inert=true;
+        line.classList.toggle("ce-checked",checked);
         line.append(element("span","ce-mark",checked?"✓":""));
         line.firstChild.setAttribute("aria-pressed",String(checked));
         line.addEventListener("click",e=>{
@@ -338,13 +380,19 @@
       }
       if (!entry.pinned && info(entry.id).section) {
         line.dataset.ceDirect=entry.id;
-        line.prepend(grip(entry.id));
+        if (sorting) line.prepend(grip(entry.id));
       }
       let timer, point, held = false;
       function cancel() { clearTimeout(timer); point = null; }
       function open() {
         if (held || !line.isConnected) return;
         held = true;
+        const release=e=>{
+          if (e.detail && !e.target.closest('[role=menu]')) { e.preventDefault(); e.stopImmediatePropagation(); }
+          document.removeEventListener("click",release,true);
+        };
+        document.addEventListener("click",release,true);
+        setTimeout(()=>document.removeEventListener("click",release,true),550);
         show(entry,line,point);
         cancel();
       }
@@ -373,7 +421,7 @@
       });
     }
 
-    return {bind,info,controls,drawGroups,projectMenu,groupOf,projectOf,
+    return {chosen:id=>!!selected?.has(id) && selected.size===1,editing:()=>!!(selected || sorting),cancel(){if(!selected && !sorting)return false;select(null);return true;},bind,info,controls,drawGroups,projectMenu,groupOf,projectOf,
       newSection:()=>move([],null,null,true),
       read(id) { if (info(id).unread) set(id,{unread:false}); }};
   };

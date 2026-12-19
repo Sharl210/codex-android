@@ -9,4 +9,12 @@
         <item name="android:windowLightStatusBar">@bool/light_system_bars</item>
         <item name="android:windowLightNavigationBar">@bool/light_system_bars</item>
     </style>
+    <style name="CeDialogLight" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#202020</item>
+        <item name="android:windowBackground">@drawable/ce_dialog_light</item>
+    </style>
+    <style name="CeDialogDark" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#EEEEEE</item>
+        <item name="android:windowBackground">@drawable/ce_dialog_dark</item>
+    </style>
 </resources>

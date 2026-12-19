@@ -974,7 +974,8 @@
   }
   window.__cePaintAppearance=paintAppearance;
   window.addEventListener("storage",e=>{if (e.key===appearanceKey) paintAppearance();});
-  window.__ceAppearanceRows = function (box) {
+  window.__ceInputRows = box => window.__ceAppearanceRows(box,true);
+  window.__ceAppearanceRows = function (box,input=false) {
     if (!box) return;
     box.replaceChildren();
     box.classList.add("ce-appearance");
@@ -992,24 +993,41 @@
       select.value=name==="theme"?themeMode():appearance()[name];
       select.onchange=()=>setAppearance(name,select.value);
     };
-    optionNode(box,"h3",tr("外观","Appearance"));
+    if (input) {
+      optionNode(box,"h3",tr("输入","Input"));
+      row("spell",tr("输入拼写检查","Spell check"),[system,["on",tr("开启","On")],["off",tr("关闭","Off")]]);
+      return;
+    }
+    const preview=optionNode(box,"div");
+    preview.className="ce-type-preview";
+    optionNode(preview,"strong",tr("新聊天","New chat"));
+    optionNode(preview,"p",tr("今天想做点什么？","What would you like to work on?"));
+    optionNode(preview,"code","const hello = 'Codex';");
+    optionNode(box,"h3",tr("配色","Colors"));
     row("theme",tr("主题","Theme"),[system,["light",tr("浅色","Light")],["dark",tr("深色","Dark")]]);
+    optionNode(box,"h3",tr("字体与字号","Typography"));
     row("ui",tr("界面字体","UI font"),families);
     row("chat",tr("正文字体","Text font"),families);
     row("size",tr("界面与正文字号","Text size"),sizes);
     row("code",tr("代码字体","Code font"),families.slice(1));
     row("codeSize",tr("代码字号","Code size"),sizes);
     row("weight",tr("字重","Weight"),[["normal",tr("常规","Normal")],["medium",tr("中等","Medium")]]);
+    optionNode(box,"h3",tr("显示与动效","Display and motion"));
     row("accent",tr("强调色","Accent"),[families[0],["blue",tr("蓝色","Blue")],["green",tr("绿色","Green")],["orange",tr("橙色","Orange")],["purple",tr("紫色","Purple")]]);
     row("contrast",tr("对比度","Contrast"),[["normal",tr("标准","Normal")],["high",tr("高","High")]]);
     row("motion",tr("动态效果","Motion"),[system,["reduce",tr("减少动画","Reduce motion")]]);
-    row("pointer",tr("鼠标指针","Pointer"),[system,["on",tr("手形","Hand")]]);
-    row("spell",tr("输入拼写检查","Spell check"),[system,["on",tr("开启","On")],["off",tr("关闭","Off")]]);
+    if (matchMedia("(any-pointer:fine)").matches) row("pointer",tr("鼠标指针","Pointer"),[system,["on",tr("手形","Hand")]]);
+    const target=box.dataset.target;
+    if (target) requestAnimationFrame(()=>{
+      const key=/code/.test(target)?"codeSize":/font/.test(target)?"size":/motion/.test(target)?"motion":"theme";
+      box.querySelector('select[name="'+key+'"]')?.scrollIntoView({block:"center"});
+    });
     const reset=optionNode(box,"button",tr("恢复外观默认设置","Reset appearance"));
     reset.type="button";
     reset.onclick=()=>setAppearance("reset");
   };
 
+  let returnFromPage;
   window.__ceOpenAndroidPlugins = function () {
     if (IS_SUBPANEL) return;
     const zh = langCode === "zh";
@@ -1057,11 +1075,21 @@
       function editPage(index) {
         const entries = workbench.pages();
         const item = entries[index];
-        const dialog = optionNode(box,"dialog");
-        dialog.className = "ce-edit-page";
+        const prev=container.scrollTop, focus=document.activeElement;
+        box.hidden=true;
+        const dialog = optionNode(container,"div");
+        dialog.className = "ce-options ce-edit-page";
+        returnFromPage=()=>{
+          returnFromPage=null;
+          dialog.remove();
+          box.hidden=false;
+          dlgTitleEl.textContent=zh?"拓展功能":"Extensions";
+          container.scrollTop=prev;
+          focus?.focus({preventScroll:true});
+        };
         const title = item ? (zh ? "编辑侧栏网页" : "Edit page") : (zh ? "添加侧栏网页" : "Add page");
         dialog.setAttribute("aria-label",title);
-        optionNode(dialog,"strong",title);
+        dlgTitleEl.textContent=title;
         const form = optionNode(dialog,"form");
         const name = optionNode(optionNode(form,"label",zh ? "名称（最多 10 个字）" : "Name (up to 10 characters)"),"input");
         name.value = item?.name || "";
@@ -1076,7 +1104,7 @@
         const actions = optionNode(form,"footer");
         const cancel = optionNode(actions,"button",zh ? "取消" : "Cancel");
         cancel.type = "button";
-        cancel.onclick = () => dialog.close();
+        cancel.onclick = returnFromPage;
         optionNode(actions,"button",zh ? "保存" : "Save").type = "submit";
         form.onsubmit = e => {
           e.preventDefault();
@@ -1096,15 +1124,12 @@
             error.textContent = zh ? "无法保存，请检查可用空间" : "Check available storage";
             return;
           }
-          dialog.close();
           redraw();
+          returnFromPage();
         };
-        dialog.onclose = () => dialog.remove();
-        dialog.showModal();
         name.focus();
       }
       redraw();
-      window.__ceAppearanceRows(optionNode(box,"section"));
       group(zh ? "显示" : "Display");
       row("gpu",zh ? "GPU 图层加速" : "GPU layers",zh ? "用于网页和终端，可能增加显存占用" : "Web and terminal");
       group(zh ? "后台保护" : "Background");
@@ -1115,7 +1140,9 @@
       group(zh ? "系统授权" : "System access");
       row("notify",zh ? "运行通知" : "Notifications");
       row("battery",zh ? "不受电池优化限制" : "Battery exemption");
-      const diagnostics = optionNode(box,"small");
+      const details=optionNode(box,"details");
+      optionNode(details,"summary",zh?"运行与退出记录":"Runtime and exit history");
+      const diagnostics = optionNode(details,"small");
       diagnostics.style.cssText="display:block;white-space:pre-line;padding:10px 0;line-height:1.6";
       const rootHeader = group("ROOT");
       rootHeader.hidden = true;
@@ -1135,9 +1162,10 @@
       rootHeader.style.display = "none";
       window.__ceOptions = data => {
         const lines=[data.coreReady ? (zh?"核心运行中":"Core ready") : (zh?"核心未就绪":"Core not ready")];
-        if (data.rootTasks) lines.push(data.taskWake ?
-          (data.taskExempt ? (zh?"任务保护中":"Task protected") : (zh?"CPU 已唤醒，休眠豁免未确认":"CPU awake, exemption unconfirmed")) :
-          (zh?"任务唤醒锁未启用":"Task wake lock inactive"));
+        const state=data.taskDenied ? (zh?"授权失败，请重新验证":"Authorization failed") :
+          !data.rootTasks ? "" : !data.taskActive ? (zh?"已开启，等待任务":"Enabled, waiting for a task") :
+          !data.taskWake ? (zh?"任务运行中，未获得唤醒锁":"Task running without wake lock") :
+          data.taskExempt ? (zh?"保护中":"Protected") : (zh?"CPU 已唤醒，系统豁免未确认":"CPU awake, exemption unconfirmed");
         if (data.coreExitAt) lines.push((zh?"核心上次异常退出码 ":"Last core exit code ")+data.coreExitCode+" · "+new Date(data.coreExitAt).toLocaleString());
         if (data.appExitAt) {
           const reasons=zh?["未知","自行退出","信号","低内存","崩溃","原生崩溃","无响应","初始化失败","权限变更","资源用量过高","用户请求","用户停止","依赖退出","其他","冻结","应用状态变更","更新"]:
@@ -1160,7 +1188,7 @@
             hint.textContent = zh ? "系统权限已变更，点按重新授权" : "Permission changed. Tap to reapply.";
           } else if (!data[key] && data[key + "Allowed"]) {
             btn.style.display = "none";
-          } else hint.textContent = rootRows[key][1];
+          } else hint.textContent = key==="rootTasks" && state ? state : rootRows[key][1];
         });
       };
       getBridge()?.workbenchOptionAuth?.(BRIDGE_TOKEN,"",false);
@@ -1177,7 +1205,7 @@
         host.appendChild(ensureMarketplaceSection());
         loadAndRenderArm64Marketplace();
       });
-    }, function () { delete window.__ceOptions; }, 620);
+    }, function () { returnFromPage=null; delete window.__ceOptions; }, 620);
   };
 
   function loadAndRenderArm64Marketplace() {
@@ -1446,7 +1474,7 @@
     cls.className = "ce-dlg-close";
     cls.setAttribute("aria-label", t("close"));
     cls.innerHTML = SVG.close16;
-    cls.onclick = function () { closeDialog(); };
+    cls.onclick = function () { if (returnFromPage) returnFromPage(); else closeDialog(); };
     rightWrap.appendChild(dlgHdrRightEl);
     rightWrap.appendChild(cls);
     hdr.appendChild(dlgTitleEl);
@@ -2008,7 +2036,8 @@
   }
 
   window.__ceSystemBack = function () {
-    if (window.__ceCloseThreadActions?.()) return;
+    if (window.__ceMenuBack?.() || window.__ceCloseThreadActions?.() || window.__ceOutlineBack?.()) return;
+    if (returnFromPage) return returnFromPage();
     const editor = document.querySelector(".ce-edit-page[open]");
     if (editor) return editor.close();
     if (window.__ceAutomationBack?.(false)) return;
@@ -2111,10 +2140,10 @@
         theme: function () { return currentTheme; },
         pushBack: function () { pushOverlayHistory("workbench"); },
         popBack: popOverlayHistory,
-        rename: function (title, save) {
+        rename: function (title, save, section=false) {
           const zh = currentLocale.startsWith("zh");
           const ar = currentLocale.startsWith("ar");
-          const label = zh ? "重命名对话" : ar ? "إعادة تسمية المحادثة" : "Rename chat";
+          const label = section ? (title ? (zh?"重命名分区":"Rename section") : (zh?"新建分区":"New section")) : zh ? "重命名对话" : ar ? "إعادة تسمية المحادثة" : "Rename chat";
           openDialog(label, container => {
             const form = document.createElement("form");
             form.className = "ce-rename";
@@ -2122,7 +2151,7 @@
             input.setAttribute("aria-label",label);
             input.value = title;
             const button = document.createElement("button");
-            button.textContent = zh ? "保存" : ar ? "حفظ" : "Save";
+            button.textContent = section && !title ? (zh?"创建":"Create") : zh ? "保存" : ar ? "حفظ" : "Save";
             const update = () => { button.disabled = !input.value.trim() || input.value.trim() === title.trim(); };
             input.oninput = update;
             update();
@@ -2131,7 +2160,7 @@
               if (button.disabled) return;
               button.disabled = input.readOnly = true;
               try {
-                await save(input.value.trim());
+                if (await save(input.value.trim())===false) { input.readOnly=false; update(); return; }
                 if (form.isConnected && backdropEl.classList.contains("open")) closeDialog();
               } catch {
                 input.readOnly = false;
@@ -2139,7 +2168,11 @@
                 showToast(zh ? "重命名失败，请重试" : "Could not rename chat");
               }
             };
-            form.append(input,button);
+            const cancel=optionNode(form,"button",zh?"取消":"Cancel");
+            cancel.type="button";
+            cancel.onclick=()=>closeDialog();
+            form.prepend(input);
+            form.append(button);
             container.append(form);
             requestAnimationFrame(() => { input.focus(); input.select(); });
           }, null, 440);
@@ -2200,9 +2233,29 @@
 
       var b = getBridge();
       if (b && typeof b.onUiReady === "function") {
-        setTimeout(function () {
-          try { b.onUiReady(); } catch (_) {}
-        }, 150);
+        performance.mark("ce-boot");
+        let released=false;
+        const ready=()=>{
+          if (released) return;
+          released=true;
+          requestAnimationFrame(()=>requestAnimationFrame(()=>{
+            performance.mark("ce-first-ui");
+            b.onUiReady();
+          }));
+        };
+        const measure=new MutationObserver(check);
+        function check() {
+          if (rootNode.querySelector('.ProseMirror,textarea[data-conversation-id],[data-ce-history],[data-ce-settings]')) ready();
+          if (rootNode.querySelector('[data-content-search-unit-key],[data-user-message-bubble]')) {
+            performance.mark("ce-history-visible");
+            measure.disconnect();
+            ready();
+          }
+        }
+        measure.observe(rootNode,{childList:true,subtree:true});
+        check();
+        setTimeout(ready,2200);
+        setTimeout(()=>measure.disconnect(),30000);
       }
     }
   }

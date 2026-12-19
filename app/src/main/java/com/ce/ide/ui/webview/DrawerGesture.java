@@ -57,7 +57,9 @@ public final class DrawerGesture implements View.OnTouchListener {
             claimed = false;
             x = event.getX();
             y = event.getY();
-            float edge = Math.min(80*density, v.getWidth() * .22f);
+            // The main WebView owns continuous drag and nested scrolling.
+            if (open == null) return false;
+            float edge = Math.min(88*density, v.getWidth() * .24f);
             left = x <= edge;
             tracking = enabled && (left || (both && x >= v.getWidth()-edge))
                     && y >= 8*density && y < v.getHeight()-20*density;
@@ -76,7 +78,7 @@ public final class DrawerGesture implements View.OnTouchListener {
             tracking = false;
             return false;
         }
-        if (dx < Math.max(32*density, 2*slop) || dy > dx*1.05f) return false;
+        if (dx < Math.max(22*density, 2*slop) || dy > dx*1.15f) return false;
         tracking = false;
         claimed = true;
         MotionEvent cancel = MotionEvent.obtain(event);

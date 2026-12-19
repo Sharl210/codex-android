@@ -237,7 +237,24 @@ def patch_asset(name, original):
         if original.count(title) != 1:
             raise ValueError(f"Missing title action in {name}")
         original = original.replace(title, title.replace(b"onClick:" + handler,
-            b'onClick:event=>window.__ceRenameConversation?.(event.currentTarget.textContent)'))
+            b'"data-ce-outline-title":"",onClick:event=>window.__ceOpenOutline?.()||'
+            b'window.__ceRenameConversation?.(event.currentTarget.textContent)'))
+        if "360989" in name:
+            # Keep rw's account-scoped subscriptions and the virtual history controller.
+            for before, after in [
+                (b'function rm(e){let t,n,i,a,l,o,u,d,h=(0,s.c)(20)',
+                 (Path(__file__).resolve().parents[2] / "web/__ce_outline.js").read_bytes() +
+                 b'function rm(e){let t,n,i,a,l,o,u,d,h=(0,s.c)(20)'),
+                (b'rm,{...i,getItems:a,onBookmarkChange:l}', b'rm,{...i,thread:t,getItems:a,onBookmarkChange:l}'),
+                (b'return w.length<4?null:(h[16]!==rh',
+                 b'if(window.__CE_WORKBENCH_ENABLED__&&e.thread)return (0,r.jsx)(CeOutline,{...t,items:w,scroll:f,hold:g},e.thread);'
+                 b'return w.length<4?null:(h[16]!==rh'),
+                (b'await e9.H(ty.current,ri(n),{signal:r},e=>e.querySelector(`[data-content-search-unit-key="${CSS.escape(s)}"]`))}),r1=',
+                 b'await e9.H(ty.current,ri(n),{signal:r},e=>e.querySelector(`[data-content-search-unit-key="${CSS.escape(s)}"]`));return s}),r1='),
+            ]:
+                if original.count(before) != 1:
+                    raise ValueError(f"Missing outline anchor: {before}")
+                original = original.replace(before, after, 1)
         return original.replace(anchor, b'"data-ce-history":"",' + anchor)
     route = original[original.index(b"F2d0(e,t,n){"):original.index(ROUTER_ANCHOR)]
     for symbol in (b'w=n("Biv6")', b'eA=c.g(et.u)', b'S=eW'):

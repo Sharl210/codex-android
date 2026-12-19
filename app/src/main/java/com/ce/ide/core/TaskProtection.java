@@ -22,7 +22,7 @@ public final class TaskProtection {
     private static final ScheduledExecutorService queue = Executors.newSingleThreadScheduledExecutor();
     private static final WakeLockHolder lock = new WakeLockHolder();
     private static ScheduledFuture<?> timer;
-    private static volatile boolean active;
+    private static volatile boolean active, hasTask;
     private static volatile boolean exempt;
     private static volatile boolean enabled;
     private static long renew;
@@ -47,10 +47,11 @@ public final class TaskProtection {
         long age = System.currentTimeMillis() - last;
         if (last == 0 || age < 0 || age >= 75000 || CoreRuntimeState.serverUrl == null) {
             lock.release();
-            active = exempt = false;
+            hasTask = active = exempt = false;
             renew = 0;
             return;
         }
+        hasTask = true;
         if (!lock.held()) lock.acquire(app);
         active = lock.held();
         if (SystemClock.elapsedRealtime() >= renew) {
@@ -72,6 +73,7 @@ public final class TaskProtection {
 
     public static void describe(Context app, JSONObject data) throws JSONException {
         SharedPreferences prefs = BackgroundProtection.prefs(app);
+        data.put("taskActive",hasTask);
         data.put("taskWake",active);
         data.put("taskExempt",exempt);
         data.put("coreReady",CoreRuntimeState.serverUrl != null);

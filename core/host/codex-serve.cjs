@@ -440,8 +440,8 @@ async function servePakAsset(req, res, relPath) {
   const meta = pakIndex[clean];
   if (!meta) return false;
   const [offset, length, isGz, mime] = meta;
-  const patched = /(?:381003|698949|885943|360989|258045|575697|752753|464700|143703|442182)\.[a-f0-9]+\.js$/.test(clean);
-  const version = patched ? 'W/"' + offset + '-' + length + '-265121509"' : null;
+  const patched = /(?:381003|698949|885943|360989|258045|575697|752753|464700|143703|442182|759087|391223)\.[a-f0-9]+\.js$/.test(clean);
+  const version = patched ? 'W/"' + offset + '-' + length + '-265121510"' : null;
   if (version && req.headers["if-none-match"] === version) {
     res.writeHead(304, {"ETag":version, "Cache-Control":"no-cache"});
     res.end();

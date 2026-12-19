@@ -111,15 +111,17 @@
     const live = new Set();
     let scheduled = new Set();
     let toastTimer;
+    const longProjects = new Set();
+    let locate=null;
     const openProjects = new Set([workspace]);
 
     const leading = element("span", "ce-wb-actions");
     const trailing = element("span", "ce-wb-actions");
     const chatToggle = button(chats, () => activate("left"), "chats", "icon");
-    const agentsToggle = button(agents, () => activate("agents"), "agents", "icon");
+    const agentsToggle = button(agents, () => activate(rightView==="agents"?"tools":"agents"), "agents", "icon");
     const toolsToggle = button(tools, () => activate("tools"), "tools", "icon");
     leading.append(chatToggle);
-    trailing.append(agentsToggle, toolsToggle);
+    trailing.append(toolsToggle);
     const scrim = element("div", "ce-wb ce-wb-scrim");
     scrim.addEventListener("click", () => closeDrawer());
     const left = panel(chats, "left");
@@ -162,12 +164,18 @@
       chat: button(sideChat, () => setTool("chat"), "chat", "tool")
     };
     toolBody.append(...Object.values(toolButtons));
+    right.header.insertBefore(agentsToggle,right.header.lastChild);
     left.header.insertBefore(button(refresh, () => loadSessions(), "refresh", "icon"), left.header.lastChild);
-    right.header.insertBefore(button(refresh, () => {
+    const rightRefresh=button(refresh, () => {
       if (rightView === "agents") pollAgents();
       if (rightView === "tools" && tool === "files") void refreshFiles();
-    }, "refresh", "icon"), right.header.lastChild);
-    left.outer.append(sessionBody);
+    }, "refresh", "icon");
+    right.header.insertBefore(rightRefresh,right.header.lastChild);
+    const batch=element("div","ce-batch"), footer=element("div","ce-batch ce-batch-foot");
+    batch.hidden=footer.hidden=true;
+    left.outer.append(batch,sessionBody,footer);
+    const fileStatus=element("div","ce-wb-note");
+    right.outer.append(fileStatus);
     right.outer.append(toolBody, agentBody, fileBody, chatBody, terminalBody);
     document.body.append(scrim, left.outer, right.outer, toast);
     document.body.classList.add("ce-wb-mounted");
@@ -183,7 +191,18 @@
     const chatActions = window.__ceCreateChatActions({
       locale, pin, unpin, changePin, notify, share:options.share, render:renderSessions,
       sessions:()=>sessions, load:loadSessions, button, element,
-      projects:()=>projects,
+      projects:()=>projects, form:options.rename,
+      busy:id=>live.has(id)||scheduled.has(id)||sideChats.has(id),
+      reveal(entry,path) {
+        locate=entry.id;
+        if (!sessions.some(e=>e.id===locate)) sessions.push(entry);
+        if (path) {
+          if (!projects.some(p=>p.path===path)) projects.push({path});
+          openProjects.add(path);
+        }
+        if (left.outer.inert) activate("left");
+        renderSessions();
+      },
       fail:e=>notify(e?.userMessage || (locale==="zh" ? "操作失败，请检查会话是否可用" : error)),
       session:id=>api("session?id="+encodeURIComponent(id)),
       rename:entry=>options.rename(entry.title, async value=>{
@@ -230,7 +249,7 @@
 
     function layoutTerminal() {
       cancelAnimationFrame(terminalFrame);
-      const visible = !right.outer.inert && rightView === "tools" && tool === "terminal"
+      const visible = !right.outer.inert && !right.outer.classList.contains("ce-tracking") && rightView === "tools" && tool === "terminal"
         && !workspaceSwitching && !workspaceFailed;
       terminalBody.hidden = !visible;
       if (!visible) {
@@ -326,6 +345,9 @@
       agentsToggle.setAttribute("aria-expanded", String(rightOpen && rightView === "agents"));
       toolsToggle.setAttribute("aria-expanded", String(rightOpen && rightView === "tools"));
       right.heading.textContent = rightView === "agents" ? agents : tools;
+      agentsToggle.title=rightView==="agents"?tools:agents;
+      agentsToggle.setAttribute("aria-label",agentsToggle.title);
+      rightRefresh.hidden=rightView==="agents"?!threadId:tool!=="files";
       agentBody.hidden = rightView !== "agents";
       toolBody.hidden = rightView !== "tools";
       updateFileVisibility();
@@ -355,11 +377,16 @@
         options.pushBack();
         backEntry = true;
       }
+      window.__ceOutlineBack?.();
       if (edge === "left") {
         drawer = wide.matches && rightView ? "both" : "left";
         loadSessions();
       } else {
         drawer = wide.matches && !left.outer.inert ? "both" : "right";
+        if (kind==="tools" && !tool) {
+          tool="files";
+          toolButtons.files.setAttribute("aria-pressed","true");
+        }
         rightView = kind;
         if (kind === "agents") pollAgents();
       }
@@ -373,7 +400,12 @@
         explorer.closePanel(() => closeDrawer(edge, fromBack, true));
         return true;
       }
-      const returnFocus = edge === "left" ? chatToggle : rightView === "agents" ? agentsToggle : toolsToggle;
+      if (edge!=="right") { locate=null; chatActions.cancel(); }
+      if (edge!=="left" && tool==="terminal") {
+        tool=null;
+        toolButtons.terminal.setAttribute("aria-pressed","false");
+      }
+      const returnFocus = edge === "left" ? chatToggle : toolsToggle;
       if (!wide.matches || !edge) {
         drawer = null;
         rightView = null;
@@ -414,6 +446,7 @@
       agentRequest = null;
       if (!left.outer.inert) renderSessions();
       if (rightView === "agents") pollAgents();
+      if (rightView==="agents") rightRefresh.hidden=!id;
       if (id && followWorkspace) focusWorkspace(id);
       else {
         workspaceFailed = false;
@@ -459,6 +492,12 @@
       layoutTerminal();
       const selected = rightView === "tools" && tool === "files";
       fileBody.hidden = !selected || workspaceSwitching || workspaceFailed;
+      fileStatus.hidden=!selected || (!workspaceSwitching && !workspaceFailed);
+      fileStatus.replaceChildren();
+      if (!fileStatus.hidden) {
+        note(fileStatus,workspaceFailed?error:loading);
+        if (workspaceFailed) fileStatus.append(button(refresh,refreshFiles,"refresh"));
+      }
       toolButtons.files.setAttribute("aria-busy", String(selected && workspaceSwitching));
     }
 
@@ -542,7 +581,9 @@
         finally { togglePin.disabled = false; }
       }, entry.pinned ? "pinned" : "pin", "icon");
       togglePin.setAttribute("aria-pressed", String(entry.pinned));
-      line.append(row, togglePin);
+      if (/^(?:[a-z]:[\\/]|\/|~\/)/i.test(row.title)) row.lastChild.classList.add("ce-path");
+      line.append(row);
+      if (entry.pinned) line.append(togglePin);
       chatActions.bind(line,entry);
       return line;
     }
@@ -562,7 +603,8 @@
 
     function renderSessions() {
       const list = document.createDocumentFragment();
-      list.append(
+      left.header.hidden=chatActions.editing();
+      if (!left.header.hidden) list.append(
         button(newChat, () => createSession(workspace), "plus", "action"),
         button(plugins, () => {
           if (!wide.matches) closeDrawer();
@@ -572,7 +614,7 @@
           options.openAutomations(threadId);
         }, "automation", "action")
       );
-      for (const page of pages()) {
+      if (!left.header.hidden) for (const page of pages()) {
         list.append(button(page.name, () => {
           if (!options.openPage(page.url)) return showError();
           closeDrawer("left");
@@ -584,7 +626,7 @@
         box.append(...pinned.map(threadRow));
       }
       const unpinned = sessions.filter(entry => !entry.pinned);
-      chatActions.controls(list,unpinned);
+      chatActions.controls(batch,footer,unpinned);
       const regular = unpinned.filter(e=>!chatActions.info(e.id).section);
       const groupPath = chatActions.projectOf;
       function renderProject(group,project) {
@@ -600,14 +642,27 @@
         folder.title = project.path;
         folder.setAttribute("aria-expanded", String(expanded));
         if (project.path === workspace) folder.classList.add("ce-wb-current-project");
-        line.append(folder, button(projectChat, () => createSession(project.path), "plus", "icon"));
+        line.classList.add("ce-project-head");
+        line.append(folder);
+        if (!chatActions.editing()) line.append(button(projectChat, () => createSession(project.path), "plus", "icon"));
         const groupSessions = regular.filter(entry => groupPath(entry) === project.path);
-        chatActions.projectMenu(line,project.path,groupSessions);
+        if (!chatActions.editing()) chatActions.projectMenu(line,project.path,groupSessions);
         group.append(line);
         if (!expanded) return;
         const children = element("div", "ce-wb-project-threads");
-        if (groupSessions.length) children.append(...groupSessions.map(threadRow));
+        const full=longProjects.has(project.path);
+        const shown=full?groupSessions:groupSessions.filter((e,i)=>i<5 || e.id===threadId || chatActions.chosen(e.id));
+        if (shown.length) children.append(...shown.map(threadRow));
         else note(children, noThreads);
+        const count=groupSessions.length-shown.length;
+        if (count || full && groupSessions.length>5) {
+          const label=full?(locale==="zh"?"收起更多":"Show less"):
+            (locale==="zh"?"显示其余 "+count+" 条":"Show "+count+" more");
+          children.append(button(label,()=>{
+            if (full) longProjects.delete(project.path); else longProjects.add(project.path);
+            renderSessions();
+          },null,"expand"));
+        }
         group.append(children);
       }
       chatActions.drawGroups(list,unpinned,threadRow,renderProject);
@@ -620,6 +675,10 @@
         else latest.append(...other.map(threadRow));
       }
       sessionBody.replaceChildren(list);
+      if (locate && !left.outer.inert) {
+        const row=sessionBody.querySelector('[data-ce-thread="'+CSS.escape(locate)+'"]');
+        if (row) { row.scrollIntoView({block:"center"}); locate=null; }
+      }
       watchRunning();
     }
 
@@ -661,31 +720,86 @@
     }
 
     function bindEdges() {
-      let blocked = false;
-      window.addEventListener("resize", syncEdges);
-      document.addEventListener("visibilitychange", () => { syncEdges(); watchRunning(); });
+      let drag;
+      const end = cancel => {
+        const state=drag;
+        drag=null;
+        if (!state?.claimed) return;
+        const {panel,opening,edge,offset,velocity,time}=state;
+        const speed=performance.now()-time<90?velocity:0;
+        const commit=!cancel && (Math.abs(speed)>.48 ? speed>0 : offset>=panel.offsetWidth/3);
+        panel.classList.remove("ce-tracking");
+        scrim.classList.remove("ce-tracking");
+        panel.style.removeProperty("transform");
+        scrim.style.removeProperty("opacity");
+        if (commit) {
+          if (opening) activate(edge==="left"?"left":"tools");
+          else closeDrawer(edge);
+        }
+        layoutTerminal();
+      };
+      window.addEventListener("resize",()=>{end(true);syncEdges();});
+      document.addEventListener("visibilitychange", () => { end(true);syncEdges(); watchRunning(); });
       document.addEventListener("toggle", syncEdges, true);
       document.addEventListener("touchstart", e => {
-        blocked = e.touches.length > 1 || !!e.target.closest('input,textarea,select,[role=slider],canvas,video');
-        for (let el = e.target; !blocked && el && el !== root; el = el.parentElement) {
-          const range = el.scrollWidth - el.clientWidth;
-          if (range <= 2 || !/auto|scroll/.test(getComputedStyle(el).overflowX)) continue;
-          const x = el.scrollLeft + (getComputedStyle(el).direction === "rtl" ? range : 0);
-          blocked = e.touches[0].clientX < innerWidth/2 ? x > 1 : x < range-1;
+        end(true);
+        if (wide.matches || e.touches.length!==1 || modalOpen() ||
+          (window.visualViewport?.scale ?? 1)>1.01 || !window.getSelection()?.isCollapsed ||
+          e.target.closest('input,textarea,select,[role=slider],canvas,video,[contenteditable=true],.ce-grip,.ce-outline-pop,.ce-terminal-slot')) return;
+        const {clientX:x,clientY:y}=e.touches[0];
+        const area=Math.min(innerWidth*.24,88);
+        if (y<8 || y>innerHeight-20 || (!drawer && x>area && x<innerWidth-area)) return;
+        const rtl=getComputedStyle(root).direction==="rtl";
+        const edge=drawer || ((x<innerWidth/2)!==rtl?"left":"right");
+        const sign=((edge==="left")!==rtl?1:-1)*(drawer?-1:1);
+        for (let el=e.target;el && el!==root;el=el.parentElement) {
+          const range=el.scrollWidth-el.clientWidth;
+          if (range<=2 || !/auto|scroll/.test(getComputedStyle(el).overflowX)) continue;
+          const pos=el.scrollLeft+(getComputedStyle(el).direction==="rtl"?range:0);
+          if (sign>0?pos>1:pos<range-1) return;
         }
-      }, {capture:true, passive:true});
+        drag={panel:edge==="left"?left.outer:right.outer,edge,opening:!drawer,
+          sign,x,y,offset:0,time:performance.now(),velocity:0,claimed:false};
+      }, {capture:true,passive:true});
+      document.addEventListener("touchmove",e=>{
+        if (!drag) return;
+        if (e.touches.length!==1 || !e.cancelable) return end(true);
+        const d=drag, {clientX,clientY}=e.touches[0];
+        const dx=(clientX-d.x)*d.sign,dy=Math.abs(clientY-d.y);
+        if (!d.claimed) {
+          if (Math.max(Math.abs(dx),dy)<6) return;
+          if (dx<dy*.95 || dx<=0 || modalOpen() || !window.getSelection()?.isCollapsed) return end(true);
+          d.claimed=true;
+          if (d.opening && d.edge==="left" && !sessionBody.hasChildNodes()) renderSessions();
+          if (d.opening && d.edge==="right") {
+            chatBody.hidden=tool!=="chat";
+            toolBody.hidden=false;
+            if (!tool || tool==="files") fileBody.hidden=workspaceFailed || workspaceSwitching;
+          }
+          d.panel.classList.add("ce-tracking");
+          scrim.classList.add("ce-tracking");
+          if (placed) { options.positionTerminal("",0,0,0,0); placed=""; }
+          window.__ceOutlineBack?.();
+        }
+        e.preventDefault();
+        const width=d.panel.offsetWidth || 1, now=performance.now();
+        const offset=Math.min(width,Math.max(0,dx));
+        d.velocity=(offset-d.offset)/Math.max(1,now-d.time);
+        d.offset=offset;
+        d.time=now;
+        d.panel.style.transform="translateX("+d.sign*(offset-(d.opening?width:0))+"px)";
+        scrim.style.opacity=String(d.opening?offset/width:1-offset/width);
+      },{capture:true,passive:false});
+      document.addEventListener("touchend",()=>end(false),true);
+      document.addEventListener("touchcancel",()=>end(true),true);
       window.__ceShowChats = () => {
         if (left.outer.inert && !modalOpen()) activate("left");
-      };
-      window.__ceDrawerSwipe = leftEdge => {
-        if (blocked || drawer || wide.matches || modalOpen() || (window.visualViewport?.scale ?? 1) > 1.01) return;
-        activate(leftEdge !== (getComputedStyle(root).direction === "rtl") ? "left" : "tools");
       };
     }
 
     async function loadSessions() {
       const epoch = ++sessionEpoch;
-      if (!sessionBody.hasChildNodes()) {
+      if (!sessionBody.hasChildNodes() && !locate) {
         renderSessions();
         note(sessionBody, loading);
       }
@@ -954,6 +1068,7 @@
     }
 
     function setTool(kind) {
+      if (!kind && rightView==="tools") kind="files";
       tool = kind;
       toolButtons.terminal.setAttribute("aria-pressed", String(kind === "terminal"));
       if (kind === "terminal") whenWorkspaceReady(true).then(ok => {
@@ -1013,8 +1128,8 @@
         setTool("chat");
         return;
       }
-      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector(".ce-fx-confirm[open],.ce-fx-menu[open]") || wide.matches || !drawer) return;
-      closeDrawer();
+      if (event.key !== "Escape" || event.defaultPrevented || modalOpen() || document.querySelector(".ce-fx-confirm[open],.ce-fx-menu[open]") || wide.matches || !drawer) return;
+      if (!chatActions.cancel()) closeDrawer();
       event.preventDefault();
     });
 
@@ -1036,9 +1151,11 @@
       onRoute,
       cancelExit:explorer.cancelExit,
       systemBack() {
+        if (chatActions.cancel()) return;
         if (drawer || rightView) {
           if (rightView === "tools" && tool) {
-            if (tool !== "files" || !explorer.back()) setTool(null);
+            if (tool==="files") { if (!explorer.back()) closeDrawer("right"); }
+            else setTool("files");
           } else closeDrawer(rightView ? "right" : "left");
           return;
         }
@@ -1059,6 +1176,7 @@
       },
       onBack() {
         if (!backEntry) return false;
+        if (chatActions.cancel()) { options.pushBack(); return true; }
         if (rightView === "tools" && tool === "files" && explorer.back()) {
           options.pushBack();
           return true;

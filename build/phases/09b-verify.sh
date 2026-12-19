@@ -151,7 +151,9 @@ with zipfile.ZipFile(apk, "r") as z:
             "assets/async/464700.d2fd7c3d8f.js": [b"ceManualConfirm"],
             "assets/async/143703.4c9dfb54f7.js": [b'checked:S.has("persistent"),disabled:N', b"__ceAppearanceRows"],
             "assets/async/442182.c2d21c93a6.js": [b"persistentEntry:y"],
-            "assets/async/360989.507d282ccf.js": [b"window.__ceRenameConversation"],
+            "assets/async/759087.1b87c92763.js": [b'case"appearance":return{visible:!0'],
+            "assets/async/391223.eff55bab8c.js": [b"CeMenuLevel"],
+            "assets/async/360989.507d282ccf.js": [b"window.__ceRenameConversation", b"CeOutline", b"__ceOpenOutline"],
             "assets/async/258045.daaf7e163e.js": [b"window.__ceRenameConversation"],
         }.items():
             offset, size, compressed, *_ = pak_index[asset]

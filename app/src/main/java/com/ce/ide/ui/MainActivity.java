@@ -132,6 +132,7 @@ public class MainActivity extends Activity
 
     private boolean appLoaded = false;
     private int loadedGeneration = -1;
+    private final long startup = android.os.SystemClock.elapsedRealtime();
     private long splashDeadline;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -167,6 +168,7 @@ public class MainActivity extends Activity
                 if (generation > 1) {
                     splash.showLoading();
                 }
+                Log.i(TAG, "Core ready ms=" + (android.os.SystemClock.elapsedRealtime() - startup));
                 webViewHost.loadApp();
                 handler.postDelayed(new Runnable() {
                     @Override
@@ -195,7 +197,7 @@ public class MainActivity extends Activity
 
         themeManager = new ThemeManager(this);
         themeManager.applyToActivity(this);
-
+        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(themeManager.getBackgroundColor()));
 
         oauthManager = new OAuthManager();
         runtimeManager = new RuntimeManager(this);
@@ -211,8 +213,7 @@ public class MainActivity extends Activity
         setContentView(rootLayout);
 
         rootLayout.addView(webViewHost.getWebView(), ViewParams.full());
-        edges = new com.ce.ide.ui.webview.DrawerGesture(getWebView(), true, left ->
-                getWebView().evaluateJavascript("window.__ceDrawerSwipe?.(" + left + ")", null));
+        edges = new com.ce.ide.ui.webview.DrawerGesture(getWebView(), true, null);
 
         splash = new SplashController(this, themeManager, rootLayout);
         splash.setRetryListener(this::retryCore);
@@ -278,7 +279,7 @@ public class MainActivity extends Activity
 
     /** Idempotent; called by AndroidBridge.onUiReady() on the main thread. */
     public void dismissSplash() {
-        Log.i(TAG, "dismissSplash: fading out splashView (280ms)");
+        Log.i(TAG, "First UI ms=" + (android.os.SystemClock.elapsedRealtime() - startup));
         splash.dismiss();
     }
 
