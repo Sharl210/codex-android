@@ -992,6 +992,7 @@ function renderPanelHtml(panel, themeHint, isSubPanelView, localeHint) {
   const hints = panel.title === "Codex Settings" ? settingsModules.map(src =>
     `<link rel="modulepreload" href="${src}">`).join("") : "";
   const bootTag = `${hints}${workbenchTags}
+    <script src="/__ce_selection.js" data-ce-host="${useWorkbench}" defer></script>
     <script src="/__ce_android_boot.js" defer></script>`;
 
   const bridgeScript = `
@@ -1584,6 +1585,7 @@ const server = http.createServer(async (req, res) => {
     // 4. Android Mobile UI Assets (`/__ce_android_boot.js`, `/__ce_plugins_catalog.json`, `/codex-icon.png`)
     if (
       pathname === "/__ce_android_boot.js" ||
+      pathname === "/__ce_selection.js" ||
       pathname === "/__ce_workbench.js" ||
       pathname === "/__ce_recover_fork.js" ||
       pathname === "/__ce_automations.js" ||

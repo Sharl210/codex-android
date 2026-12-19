@@ -157,6 +157,12 @@
     closePreview.title = copy.close;
     closePreview.append(icon("close"));
     const editFile = button("ce-fx-edit ce-fx-save", copy.edit, save);
+    const copyAll = button("ce-fx-edit", "", async()=>{
+      try {
+        await navigator.clipboard.writeText(editorInput?.value??file.text);
+        notify(language==="zh"?"已复制":"Copied");
+      } catch {notify(language==="zh"?"复制失败，请重试":"Copy failed");}
+    });
     let editorInput = null;
     const drafts = new Map();
     const normalize = text => text.replace(/\r\n?/g, "\n");
@@ -194,7 +200,7 @@
     }
     const viewer = button("ce-fx-edit", language === "zh" ? "打开方式" : language === "ar" ? "فتح باستخدام" : "Open with",
       () => chooseViewer(workspace, selected));
-    top.append(breadcrumb, viewer, editFile, closePreview);
+    top.append(breadcrumb, viewer, copyAll, editFile, closePreview);
     const tree = element("div", "ce-fx-tree");
     tree.setAttribute("role", "tree");
     tree.setAttribute("aria-label", copy.files);
@@ -268,6 +274,9 @@
       editorInput = null;
       editFile.disabled = true;
       editFile.hidden = !selected || !file?.revision;
+      copyAll.hidden = !selected || !file || file.failed || file.binary || file.image || typeof file.text!=="string";
+      copyAll.textContent=file?.truncated?(language==="zh"?"复制可见内容":"Copy visible text"):
+        (language==="zh"?"复制":language==="ar"?"نسخ":"Copy");
       preview.removeAttribute("aria-busy");
       preview.replaceChildren();
       if (!selected) return;
@@ -686,7 +695,28 @@
 
     renderBreadcrumb();
     renderPreview();
-    return { setWorkspace, refresh, cancelExit, closePanel(next) {
+    function reveal(path,line,expected){
+      confirmExit(async()=>{
+        if (expected!==workspace) {notify(copy.failed);return;}
+        leavePreview(parentOf(path));
+        if (!initialized) {initialized=true;void loadDirectory("");}
+        await openFile(path);
+        if (expected!==workspace || selected!==path || !file || file.failed) return;
+        const target=editorInput||preview.querySelector(".ce-fx-editor");
+        if (!target || !Number.isInteger(line) || line<1) return;
+        requestAnimationFrame(()=>{
+          const lineHeight=parseFloat(getComputedStyle(editorInput||target.querySelector("pre")||target).lineHeight)||20;
+          target.scrollTop=Math.max(0,(line-3)*lineHeight);
+          if (editorInput) {
+            const lines=target.value.split("\n");
+            if (line>lines.length) return;
+            const start=lines.slice(0,line-1).reduce((s,x)=>s+x.length+1,0);
+            target.setSelectionRange(start,start+lines[line-1].length);
+          }
+        });
+      });
+    }
+    return { setWorkspace, refresh, reveal, cancelExit, closePanel(next) {
       if (selected === null) return next();
       confirmExit(() => {
         leavePreview(parentOf(selected));

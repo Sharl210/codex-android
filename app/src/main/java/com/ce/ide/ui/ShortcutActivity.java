@@ -11,6 +11,7 @@ import android.view.View;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import com.ce.ide.ui.webview.SelectionWebView;
 import android.webkit.WebViewClient;
 import android.widget.LinearLayout;
 import android.widget.Toast;
@@ -63,7 +64,7 @@ public final class ShortcutActivity extends Activity {
         bar.addView(control(Action.REFRESH, fg), size, size);
         bar.addView(control(Action.BROWSER, fg), size, size);
         layout.addView(bar, -1, size);
-        web = new WebView(this);
+        web = new SelectionWebView(this);
         web.setBackgroundColor(bg);
         WebSettings settings = web.getSettings();
         if (android.os.Build.VERSION.SDK_INT >= 29) {
@@ -76,6 +77,12 @@ public final class ShortcutActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+                ((SelectionWebView)view).pageStarting();
+            }
+            @Override public void onPageFinished(WebView view, String url) {
+                if (allowed(url)) ((SelectionWebView)view).installCopyBar(zh);
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return !allowed(request.getUrl().toString());
             }
@@ -105,7 +112,8 @@ public final class ShortcutActivity extends Activity {
                 paint.setColor(fg);
                 if (sidebar) {
                     canvas.drawRoundRect(14,15,34,33,1,1,paint);
-                    canvas.drawLine(21,15,21,33,paint);
+                    paint.setStyle(Paint.Style.FILL);
+                    canvas.drawRect(14,15,21,33,paint);
                 } else if (action == Action.REFRESH) {
                     canvas.drawArc(15,15,33,33,0,315,false,paint);
                     canvas.drawLines(new float[]{31,12,31,18, 31,18,25,18},paint);

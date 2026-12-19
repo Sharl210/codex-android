@@ -182,6 +182,22 @@ html[dir="rtl"] .ce-wb-right { --ce-wb-slide: -1; }
 }
 
 .ce-wb-embedded { gap: 2px !important; min-width: 0; }
+.ce-wb-actions button[hidden], .ce-wb-embedded .ce-replaced-title {display:none!important}
+[data-ce-header].ce-wb-embedded {padding:0!important;min-height:48px;justify-content:flex-start!important;}
+.ce-native-title,.ce-home-title {flex:1; min-width:0; margin:0!important;}
+.ce-home-title {text-align:start; color:inherit; background:transparent; border:0; padding:0 4px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:44px;font:inherit;}
+[data-ce-header].ce-wb-embedded > :not(.ce-native-title,.ce-wb-actions,.ce-home-title,:has([data-ce-thread-more])) {
+  display:none!important;
+}
+[data-ce-header].ce-wb-embedded > :has([data-ce-thread-more]) :not(:has([data-ce-thread-more]),[data-ce-thread-more],[data-ce-thread-more] *) {display:none!important}
+[data-ce-header] [data-ce-thread-more] {flex:none!important; width:44px!important;height:44px!important;}
+.ce-wb-embedded .ce-wb-actions {gap:2px;}
+.ce-wb .ce-when {flex:none;font-variant-numeric:tabular-nums;}
+::selection {background-color:rgba(64,145,242,.36)!important;color:inherit!important}
+[data-ce-theme=dark] ::selection {background-color:rgba(117,181,255,.46)!important}
+.ce-fold-source {padding:0 1rem .75rem; white-space:pre; overflow:auto; font:inherit; line-height:1.5;}
+.ce-fold-source pre {font-family:var(--vscode-editor-font-family,monospace);margin:0;}
 .ce-wb-embedded > :not(.ce-wb-actions) { min-width: 0; }
 .ce-wb-actions button { width: 29px; height: 32px; }
 .ce-wb-actions svg { width: 16px; height: 16px; }
@@ -316,12 +332,14 @@ dialog.ce-edit-page::backdrop { background:#0005; }
 .ce-group-head { margin-block-start:12px; color:var(--ce-fg-secondary); }
 .ce-group-head > .ce-wb-row { font-weight:600; font-size:13px; }
 .ce-wb .ce-grip { touch-action:none; cursor:grab; font-size:20px; }
-.ce-movable { user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+.ce-movable { transform:translateY(var(--ce-y,0)); transition:transform .15s cubic-bezier(.22,.7,.22,1); user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
 .ce-held { background:var(--ce-bg-active); border-radius:10px; }
+.ce-wb .ce-lifted { opacity:0; }
+@media(prefers-reduced-motion:reduce){.ce-movable{transition:none}}
 .ce-before { box-shadow:inset 0 2px var(--vscode-focusBorder,#4385e7); }
 .ce-after { box-shadow:inset 0 -2px var(--vscode-focusBorder,#4385e7); }
 .ce-when { margin-inline-start:auto; font-size:11px; color:var(--ce-fg-secondary); white-space:nowrap; }
-.ce-floating-row { position:fixed; z-index:9000; pointer-events:none; padding:12px; box-sizing:border-box; border-radius:12px;
+.ce-floating-row { position:fixed; z-index:9000; pointer-events:none; padding:0; scale:1.015; box-sizing:border-box; border-radius:12px;
   background:var(--ce-bg-primary); color:var(--ce-fg-primary); box-shadow:0 4px 18px #0003; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .ce-drop { box-shadow:inset 0 0 0 2px var(--ce-fg-secondary); border-radius:10px; }
 .ce-mark { flex:none; width:18px; height:18px; margin-inline:10px; border:1px solid currentColor; border-radius:50%; text-align:center; line-height:16px; }
@@ -383,15 +401,19 @@ dialog.ce-edit-page::backdrop { background:#0005; }
 .ce-outline-search { width:calc(100% - 24px); margin:8px 12px 4px; border:1px solid var(--ce-border,#8884);
   border-radius:12px; padding:9px 12px; font:inherit; color:inherit; background:var(--ce-bg-hover); box-sizing:border-box; }
 .ce-outline-pop > p { margin:4px 14px; color:var(--ce-fg-secondary); }
-body:has(.ce-outline-pop) .ce-message-save { visibility:hidden; pointer-events:none; }
 .ce-outline { color:var(--ce-fg-primary); font:var(--vscode-font-size,14px)/1.4 var(--vscode-font-family,sans-serif); }
 .ce-outline button { color:inherit; padding:0; font:inherit; background:transparent; border:0; }
 .ce-outline .ce-rail {
   position:fixed; left:0; top:46%; transform:translateY(-50%); width:22px; z-index:30; border:0;
   display:flex; flex-direction:column; align-items:flex-start; justify-content:space-around;
   padding-left:3px; touch-action:pinch-zoom; user-select:none; -webkit-tap-highlight-color:transparent;
+  opacity:.6; transition:opacity 240ms ease;
+  mask-image:linear-gradient(transparent,black var(--rail-start,0%),black var(--rail-end,100%),transparent);
 }
-.ce-rail i { display:block; width:9px; height:2px; background:currentColor; opacity:.48; border-radius:2px; }
+.ce-rail[data-top=true] { --rail-start:18%; }
+.ce-rail[data-bottom=true] { --rail-end:82%; }
+.ce-outline .ce-rail.ce-reading { opacity:1; transition:none; }
+.ce-rail i { display:block; width:9px; height:2px; background:currentColor; border-radius:2px; transition:width 90ms; }
 .ce-rail i[data-saved=true] { opacity:1; background:var(--vscode-focusBorder,#4679dc); height:4px; }
 .ce-rail i[data-active=true] { opacity:1; width:15px; }
 .ce-outline-pop, .ce-outline .ce-return {
@@ -412,10 +434,9 @@ body:has(.ce-outline-pop) .ce-message-save { visibility:hidden; pointer-events:n
 .ce-outline-pop .ce-jump { min-width:0; flex:1; text-align:start; padding:8px 10px; }
 .ce-jump span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; }
 .ce-save { display:grid; place-items:center; width:44px; }
-.ce-save[aria-pressed=true], .ce-message-save[aria-pressed=true] { color:var(--vscode-focusBorder,#4679dc); }
-.ce-message-save { width:44px; height:44px; background:transparent; border:none; display:inline-grid; place-items:center; color:var(--ce-fg-secondary); }
-.ce-message-save::before { content:""; width:11px; height:15px; background:currentColor; clip-path:polygon(0 0,100% 0,100% 100%,50% 76%,0 100%,0 0,13% 10%,13% 82%,50% 65%,87% 82%,87% 10%,13% 10%); }
-.ce-message-save[aria-pressed=true]::before { clip-path:polygon(0 0,100% 0,100% 100%,50% 76%,0 100%); }
+.ce-outline .ce-save[aria-pressed=true] { color:var(--ce-fg-primary); }
+.ce-outline .ce-save[aria-busy=true] { opacity:.5; }
+@media(prefers-reduced-motion:reduce){.ce-outline .ce-rail,.ce-rail i{transition:none}}
 .ce-outline .ce-return { top:auto; bottom:20%; width:auto; left:50%; transform:translateX(-50%); padding:12px 18px; white-space:nowrap; border-radius:24px; }
 .ce-revealed { outline:2px solid var(--vscode-focusBorder,#4679dc); outline-offset:2px; border-radius:12px; }
 body:is(.ce-wb-right-open,.ce-wb-left-open) .ce-outline,

@@ -43,6 +43,8 @@ MENU_LEVEL = br"""
 function ceMenuGlyph(item) {
   if (item.icon && item.id!=="delete-thread") return item.icon;
   const paths={
+    "ce-settings":"M10 3h4l.5 2.2 2 1.1 2.2-.6 2 3.5-1.6 1.7v2.2l1.6 1.7-2 3.5-2.2-.6-2 1.1L14 21h-4l-.5-2.2-2-1.1-2.2.6-2-3.5 1.6-1.7v-2.2L3.3 9.2l2-3.5 2.2.6 2-1.1Z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+    "sort":"M4 5h12M4 12h8M4 19h5M18 10v10m-3-3 3 3 3-3",
     "delete-thread":"M4 7H20M9 7V4H15V7M6 7L7 20H17L18 7M10 11V16M14 11V16",
     "select":"M4 4H20V20H4ZM8 12L11 15L16 9",
     "move-thread-to-project":"M3 5H10L12 8H21V19H3Z",
@@ -159,10 +161,79 @@ function ceLevels(levels, enabled) {
 }
 """
 
+CODE_FOLD = br"""
+function CeFold({content,style}) {
+  const [closed,toggle]=l.useState(false);
+  const button=l.useRef(null);
+  const zh=String(window.__CE_HOST_LOCALE__||document.documentElement.lang).startsWith("zh");
+  const lines=typeof content==="string"?content.split(/\r\n?|\n/,11):[];
+  const usable=lines.length>10;
+  const label=closed?(zh?"\u5c55\u5f00\u5168\u90e8":"Expand all"):(zh?"\u6536\u8d77\u5230 10 \u884c":"Show 10 lines");
+  l.useLayoutEffect(()=>{
+    if (!closed || !usable) return;
+    const root=button.current?.closest("[data-code-block]");
+    const source=root?.querySelector("[data-code-block-source]");
+    if (!source || source.hidden) return;
+    const old=source.style.display;
+    const compact=document.createElement("div");
+    compact.className="ce-fold-source";
+    compact.dataset.markdownCopy="exclude";
+    const pre=document.createElement("pre");
+    pre.textContent=lines.slice(0,10).join("\n");
+    const expand=document.createElement("button");
+    expand.type="button";
+    expand.textContent=label;
+    expand.onclick=()=>toggle(false);
+    compact.append(pre,expand);
+    source.style.display="none";
+    source.after(compact);
+    return ()=>{source.style.display=old;compact.remove();};
+  },[closed,usable,content,label]);
+  if (!usable) return null;
+  return (0,r.jsx)(h.$,{ref:button,color:style.color,size:style.size,uniform:style.uniform,title:label,
+    "aria-label":label,"aria-expanded":!closed,onClick:()=>toggle(v=>!v),
+    children:(0,r.jsx)("svg",{width:16,height:16,viewBox:"0 0 16 16",fill:"none",stroke:"currentColor",strokeWidth:1.5,
+      strokeLinecap:"round",strokeLinejoin:"round",children:(0,r.jsx)("path",{d:closed?"M3 6l5 5 5-5":"M3 10l5-5 5 5"})})});
+}
+"""
+
 # The pre-hydration textarea is swapped for a scoped editor. Transfer its
 # queue along the same path as the extension's initial image attachments.
 CHANGES = {
     COMPOSER: [
+        (b'st.o("add-context-file",sv.view.dom,e8);',
+         br'''st.o("add-context-file",sv.view.dom,e8);
+         (0,p.useLayoutEffect)(()=>{
+           const dom=sv.view.dom;
+           const quote=ev=>{
+             if (!dom.isConnected || !dom.getClientRects().length || !sv.view.editable) return;
+             const tr=sv.view.state.tr;
+             const pos=tr.doc.content.size-1;
+             const text=ev.detail.text.replace(/\r\n?|\n/g,"\n> ");
+             sv.view.dispatch(tr.insertText((tr.doc.textContent?"\n\n":"")+"> "+text+"\n",pos,pos).scrollIntoView());
+             sv.view.focus();
+             ev.preventDefault();
+           };
+           dom.addEventListener("ce:quote",quote);
+           return ()=>dom.removeEventListener("ce:quote",quote);
+         },[sv]);'''),
+        (b'u=sz.d();return null==s&&null==i&&null==l?',
+         br'''u=sz.d();
+         (0,p.useLayoutEffect)(()=>{
+           if (!s || !window.__CE_WORKBENCH_ENABLED__) return;
+           const add=event=>{
+             const {target,range,text,rect}=event.detail;
+             if(event.defaultPrevented || !d?.some(ref=>ref.current?.contains(target))) return;
+             const annotation=sY.e(target,range,text);
+             if(!annotation) return;
+             event.preventDefault();
+             s(annotation,{x:rect.right/u,y:rect.top/u-12.5},()=>{});
+           };
+           document.addEventListener("ce:annotation",add);
+           return ()=>document.removeEventListener("ce:annotation",add);
+         },[s,d,u]);
+         if(window.__CE_WORKBENCH_ENABLED__) return null;
+         return null==s&&null==i&&null==l?'''),
         (b'function rh(e){let t,n,r,s,i,l,d,c,u,m,p,g=(0,a.c)(29)',
          USAGE + b'function rh(e){let t,n,r,s,i,l,d,c,u,m,p,g=(0,a.c)(29)'),
         (b'(0,o.jsx)(eS.m,{content:d,align:"center",sideOffset:4,children:m})',
@@ -177,6 +248,10 @@ CHANGES = {
          b'case"appearance":return{visible:!0,pending:!1};case"gateways":case"debug":'),
     ],
     MENU: [
+        (b'function C(e){let t,n,b,x,v,C,N,I,M,T,E,L,P,z,R,D,O,B,_,F,W=(0,a.c)(103)',
+         CODE_FOLD+b'function C(e){let t,n,b,x,v,C,N,I,M,T,E,L,P,z,R,D,O,B,_,F,W=(0,a.c)(103)'),
+        (b'eB?J:null,ew&&(0,r.jsx)(g.i,{variant:eH.copyVariant',
+         b'eB?J:null,!eR&&window.__CE_WORKBENCH_ENABLED__&&(0,r.jsx)(CeFold,{content:G,style:eH}),ew&&(0,r.jsx)(g.i,{variant:eH.copyVariant'),
         (b'icon:s?(0,r.jsx)(y.y,{as:"span"}):n.icon,item:n,reserveIcon:t.some(j)',
          b'icon:s?(0,r.jsx)(y.y,{as:"span"}):ceMenuGlyph(n),item:n,reserveIcon:t.some(j)'),
         (b'function k(e){let t=e.target;if(!(t instanceof HTMLElement))return;let n=t.querySelector(\'[role="menuitem"]',

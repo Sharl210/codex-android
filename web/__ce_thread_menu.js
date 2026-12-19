@@ -86,8 +86,9 @@
         const items = await build();
         if (index!==ticket) return;
         window.__ceCodexMenu.open({key:index,items,
-          x:Math.max(6,Math.min(point?.x ?? rect.left,innerWidth-220)),
-          y:point?.y ?? rect.bottom,
+          x:Math.max(4,rect.left),y:Math.max(0,rect.top-6),
+          width:Math.max(1,Math.min(innerWidth-8,rect.width)),
+          height:Math.min(rect.height+12,innerHeight),
           closed() { if (ticket===index) active=false; }
         });
       } catch (e) {
@@ -297,9 +298,24 @@
       for (const b of footer.children) b.disabled=archiving || !ids.length;
       if (archiving) header.querySelectorAll("button").forEach(b=>b.disabled=true);
     }
+    function headerMenu(anchor,entry){
+      if (entry) return show(entry,anchor);
+      return popup(anchor,()=>[
+        item("new",tr("新聊天","New chat"),host.newChat),
+        item("history",tr("历史会话","History"),host.history),
+        item("ce-settings",tr("设置","Settings"),()=>window.dispatchEvent(new Event("ce:profile")))
+      ]);
+    }
     function projectMenu(line,path,entries) {
       movable(line,{kind:"project",key:"projects",id:path},()=>line.lastChild.click());
       line.append(more(tr("项目操作","Project actions"),()=>[
+        item("sort",tr("排序方式","Sort by"),[
+          ["updated",tr("最近更新","Last updated")],["name",tr("名称","Name")],["manual",tr("手动","Manual")]
+        ].map(([id,label])=>item(id,label,()=>update(data=>{
+          const key="chats:"+path;
+          data.$order??={};
+          data.$order[key]={...data.$order[key],sort:id};
+        }),{type:"radio",checked:orderFor("chats:"+path).sort===id}))),
         destinations(["project:"+path]),...actionsFor(entries.map(e=>e.id),{project:path},path)
       ]));
     }
@@ -338,7 +354,11 @@
       }
     }
     const lane=e=>e.pinned?"pins":info(e.id).section?"section:"+info(e.id).section:"chats:"+(projectOf(e)||"");
-    const orderFor=key=>key.startsWith("section:")?sections().find(g=>g.name===key.slice(8)):meta.$order?.[key];
+    const orderFor=key=>{
+      if (key.startsWith("section:")) return sections().find(g=>g.name===key.slice(8));
+      const saved=meta.$order?.[key];
+      return key.startsWith("chats:")?{sort:"updated",...saved}:saved;
+    };
     const byLane=(key,entries)=>ordered(orderFor(key)||{},entries);
     const projectList=()=>byLane("projects",host.projects().map(p=>({...p,id:p.path})));
     const inLane=key=>byLane(key,host.sessions().filter(e=>lane(e)===key));
@@ -346,7 +366,7 @@
       const {kind,id}=from;
       const key=to.key;
       const group=key.startsWith("section:") && orderFor(key);
-      if (group?.sort && group.sort!=="manual" &&
+      if (orderFor(key)?.sort && orderFor(key).sort!=="manual" &&
         !confirm(tr("切换为手动排序？","Switch to manual sorting?"))) return;
       const ids=kind==="section"?sections().map(g=>g.name):kind==="project"?
         projectList().map(p=>p.path):inLane(key).map(e=>e.id);
@@ -365,7 +385,7 @@
           data[id]={...data[id],project:null,section:group.name};
         } else {
           data.$order??={};
-          data.$order[key]={order:ids};
+          data.$order[key]={order:ids,sort:"manual"};
         }
       });
     }
@@ -378,7 +398,8 @@
       press=null;
       clearTimeout(p.timer);
       cancelAnimationFrame(p.frame);
-      p.line.classList.remove("ce-held");
+      p.line.classList.remove("ce-held","ce-lifted");
+      for (const el of p.offsets||[]) el.style.removeProperty("--ce-y");
       p.mark?.classList.remove("ce-before","ce-after","ce-drop");
       p.ghost?.remove();
     }
@@ -386,13 +407,36 @@
       const rect=p.scroll.getBoundingClientRect();
       const y=Math.min(rect.bottom-1,Math.max(rect.top+1,p.cy));
       const el=document.elementFromPoint(p.cx,y);
+      const restore=()=>{for(const el of p.offsets || []) el.style.removeProperty("--ce-y");p.offsets=[];};
       p.mark?.classList.remove("ce-before","ce-after","ce-drop");
       p.mark=p.to=null;
-      if (!el || !p.scroll.contains(el)) return;
+      if (!el || !p.scroll.contains(el)) {restore();return;}
       const head=el.closest("[data-ce-group]")?.querySelector(".ce-group-head");
       const line=p.kind==="section"?head:el.closest(".ce-wb-line");
       let row=rows.get(line);
-      if (!row || row.id===p.id && row.kind===p.kind) return;
+      if (!row || row.key===p.key) {
+        const targets=p.targets;
+        const dy=p.scroll.scrollTop-p.initialScroll;
+        const slot=targets.findIndex(t=>y<t.mid-dy);
+        const at=slot<0?targets.length:slot;
+        if (p.slot!==at) {
+          restore();
+          p.slot=at;
+          for (let i=0;i<targets.length;i++) {
+            const direction=(i>=at?1:0)-(i>=p.start?1:0);
+            if (!direction) continue;
+            targets[i].node.style.setProperty("--ce-y",direction*p.height+"px");
+            p.offsets.push(targets[i].node);
+          }
+        }
+        if (at!==p.start && targets.length) {
+          p.after=at===targets.length;
+          p.to=targets[at-Number(p.after)].row;
+        }
+        return;
+      }
+      restore();p.slot=null;
+      if (row.id===p.id && row.kind===p.kind) return;
       let zone=false;
       if (p.kind==="chat" && p.key!=="pins" && row.kind==="section" && p.key!=="section:"+row.id) {
         row={key:"section:"+row.id};
@@ -418,6 +462,7 @@
       p.held=true;
       p.line.classList.add("ce-held");
       host.haptic?.();
+      if (!p.grip) p.menu();
     }
     function movable(line,row,menu) {
       rows.set(line,row);
@@ -426,7 +471,7 @@
         if (!e.isPrimary || e.button!==0 || e.target.closest(".ce-wb-icon:not(.ce-grip)")) return;
         cancelPress();
         const p=press={...row,line,menu,x:e.clientX,y:e.clientY,pointer:e.pointerId,
-          scroll:line.closest(".ce-wb-scroll")};
+          grip:!!e.target.closest(".ce-grip"),scroll:line.closest(".ce-wb-scroll")};
         if (e.target.closest(".ce-grip")) hold(p);
         else p.timer=setTimeout(()=>hold(p),host.holdTime||460);
       });
@@ -452,15 +497,33 @@
       if (!p || p.pointer!==e.pointerId) return;
       const dy=e.clientY-p.y;
       if (!p.held) {
-        if (Math.hypot(e.clientX-p.x,dy)>12) cancelPress();
+        if (Math.hypot(e.clientX-p.x,dy)>18) cancelPress();
         return;
       }
-      if (!p.ghost && Math.abs(dy)<7) return;
+      if (!p.ghost && Math.abs(dy)<(p.grip?4:16)) return;
       p.cx=e.clientX;
       p.cy=e.clientY;
       if (!p.ghost) {
+        close();
         const rect=p.line.getBoundingClientRect();
-        p.ghost=element("div","ce-floating-row",p.line.querySelector(".ce-wb-ellip")?.textContent);
+        p.height=rect.height;
+        p.targets=[];
+        p.initialScroll=p.scroll.scrollTop;
+        for (const node of p.scroll.querySelectorAll(".ce-movable")) {
+          const row=rows.get(node);
+          if (!row || row.kind!==p.kind || row.key!==p.key ||
+            (p.kind==="project" && groupOf(row.id)!==groupOf(p.id))) continue;
+          if (node===p.line) { p.start=p.targets.length; continue; }
+          const box=node.getBoundingClientRect();
+          if (box.height) p.targets.push({node,row,mid:box.top+box.height/2});
+        }
+        p.ghost=p.line.cloneNode(true);
+        p.ghost.classList.remove("ce-held","ce-movable");
+        p.ghost.classList.add("ce-wb","ce-floating-row");
+        p.ghost.inert=true;
+        p.ghost.removeAttribute("data-ce-thread");
+        for (const node of p.ghost.querySelectorAll("[id]")) node.removeAttribute("id");
+        p.line.classList.add("ce-lifted");
         p.ghost.setAttribute("aria-hidden","true");
         Object.assign(p.ghost.style,{left:rect.left+"px",width:rect.width+"px",top:rect.top+"px"});
         document.body.append(p.ghost);
@@ -481,10 +544,9 @@
       const release=()=>document.removeEventListener("click",block,true);
       document.addEventListener("pointerdown",release,{once:true,capture:true});
       setTimeout(release,550);
-      if (!p.ghost) p.menu({x:p.x,y:p.y});
-      else if (p.to) safely(()=>reorder(p,p.to,p.after))();
+      if (p.ghost && p.to) safely(()=>reorder(p,p.to,p.after))();
     },true);
-    document.addEventListener("pointercancel",cancelPress,true);
+    document.addEventListener("pointercancel",()=>{if(press?.held)close();cancelPress();},true);
     document.addEventListener("pointerdown",e=>{if (!e.isPrimary) cancelPress();},true);
     window.addEventListener("blur",cancelPress);
     document.addEventListener("visibilitychange",cancelPress);
@@ -521,7 +583,7 @@
       movable(line,{kind:"chat",id:entry.id,key:lane(entry)},point=>show(entry,line,point));
     }
 
-    return {holding:()=>!!press?.held,cancelPress,projectList,byLane,sections,chosen:id=>!!selected?.has(id) && selected.size===1,editing:()=>!!(selected || sorting),cancel(){if(press){cancelPress();return true;}if(!selected && !sorting)return false;select(null);return true;},bind,info,controls,drawGroups,projectMenu,groupOf,projectOf,
+    return {headerMenu,holding:()=>!!press?.held,busyGesture:()=>!!press||active,cancelPress,projectList,byLane,sections,chosen:id=>!!selected?.has(id) && selected.size===1,editing:()=>!!(selected || sorting),cancel(){if(press){cancelPress();return true;}if(!selected && !sorting)return false;select(null);return true;},bind,info,controls,drawGroups,projectMenu,groupOf,projectOf,
       newSection:()=>move([],null,null,true),
       read(id) { if (info(id).unread) set(id,{unread:false}); }};
   };

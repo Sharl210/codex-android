@@ -105,11 +105,15 @@ public final class AndroidBridge {
     }
 
     @JavascriptInterface
-    public void drawerEdges(String token, boolean enabled) {
+    public void outlineTick(String token, boolean fast) {
         if (!isAuthorized(token)) return;
         mainHandler.post(() -> {
             MainActivity host = MainActivity.activeActivity;
-            if (host != null && isAuthorized(token)) host.enableEdges(enabled);
+            if (host == null || !host.hasWindowFocus() || !isAuthorized(token)) return;
+            host.getWindow().getDecorView().performHapticFeedback(
+                    fast && android.os.Build.VERSION.SDK_INT >= 29
+                        ? android.view.HapticFeedbackConstants.TEXT_HANDLE_MOVE
+                        : android.view.HapticFeedbackConstants.CLOCK_TICK);
         });
     }
 

@@ -78,12 +78,7 @@ public class MainActivity extends Activity
     private WebViewHost webViewHost;
     private SplashController splash;
     private static final int REQUEST_SHORTCUT = 8142;
-    private com.ce.ide.ui.webview.DrawerGesture edges;
     private FrameLayout rootLayout;
-
-    public void enableEdges(boolean enabled) {
-        if (edges != null) edges.enable(enabled);
-    }
 
     public void openShortcut(String address, String rows) {
         if (!hasWindowFocus()) return;
@@ -215,7 +210,6 @@ public class MainActivity extends Activity
         setContentView(rootLayout);
 
         rootLayout.addView(webViewHost.getWebView(), ViewParams.full());
-        edges = new com.ce.ide.ui.webview.DrawerGesture(getWebView());
 
         splash = new SplashController(this, themeManager, rootLayout);
         splash.setRetryListener(this::retryCore);
@@ -356,6 +350,7 @@ public class MainActivity extends Activity
     @Override
     protected void onPause() {
         super.onPause();
+        com.ce.ide.update.AppUpdateManager.getInstance(this).onActivityPaused();
         if (appLoaded) {
             handler.removeCallbacks(pollServer);
         }

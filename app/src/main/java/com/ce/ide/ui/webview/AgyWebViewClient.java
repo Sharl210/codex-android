@@ -110,6 +110,7 @@ public final class AgyWebViewClient extends WebViewClient {
 
     @Override
     public void onPageStarted(WebView v, String url, Bitmap favicon) {
+        if (v instanceof SelectionWebView) ((SelectionWebView)v).pageStarting();
         if (url == null || url.equals("about:blank")) {
             mainFrameOnCoreOrigin = false;
             bridge.setCoreOriginActive(false);
@@ -241,6 +242,7 @@ public final class AgyWebViewClient extends WebViewClient {
 
     @Override
     public void onPageFinished(WebView v, String url) {
+        if (v instanceof SelectionWebView) ((SelectionWebView)v).checkSelectionBar();
         if (listener != null) {
             listener.onPageFinished(url);
         }

@@ -74,9 +74,12 @@
     androidPicker: { es: "Selector nativo de Android", en: "Android System Picker", ar: "منتقي ملفات أندرويد" },
     pickerUnavailable: { es: "Selector no disponible", en: "Picker unavailable", ar: "المنتقي غير متاح" },
     useFolder: { es: "Usar esta carpeta", en: "Use folder", ar: "استخدام هذا المجلد" },
-    save: { es: "Guardar", en: "Save", ar: "حفظ" },
-    savedPrefix: { es: "Guardado ", en: "Saved ", ar: "تم حفظ " },
-    saveErr: { es: "Error al guardar", en: "Save failed", ar: "فشل الحفظ" },
+    copy: { zh:"复制", en:"Copy", es:"Copiar", ar:"نسخ" },
+    copied: { zh:"已复制", en:"Copied", es:"Copiado", ar:"تم النسخ" },
+    copyError: { zh:"复制失败，请重试", en:"Copy failed", es:"No se pudo copiar", ar:"تعذر النسخ" },
+    save: { zh:"保存", es: "Guardar", en: "Save", ar: "حفظ" },
+    savedPrefix: { zh:"已保存 ", es: "Guardado ", en: "Saved ", ar: "تم حفظ " },
+    saveErr: { zh:"保存失败，请重试", es: "Error al guardar", en: "Save failed", ar: "فشل الحفظ" },
     attachFolder: { es: "Adjuntar carpeta", en: "Attach folder", ar: "إرفاق مجلد" },
     fileTooLargePrefix: { es: "Archivo mayor de 11 MB: ", en: "File exceeds 11 MB: ", ar: "الملف يتجاوز 11 ميجابايت: " },
     otaChecking: { zh: "正在检查更新…", es: "Comprobando GitHub Releases…", en: "Checking GitHub Releases…", ar: "جارٍ التحقق من إصدارات GitHub…" },
@@ -1708,6 +1711,15 @@
       ta.value = initialContent != null ? initialContent : "";
       container.appendChild(ta);
 
+      const copyBtn=document.createElement("button");
+      copyBtn.className="ce-btn";
+      copyBtn.type="button";
+      copyBtn.textContent=t("copy");
+      copyBtn.onclick=async()=>{
+        try {await navigator.clipboard.writeText(ta.value);showToast(t("copied"));}
+        catch {showToast(t("copyError"));}
+      };
+      hdrRight.append(copyBtn);
       var saveBtn = document.createElement("button");
       saveBtn.type = "button";
       saveBtn.className = "ce-btn primary";
@@ -1727,10 +1739,12 @@
       hdrRight.appendChild(saveBtn);
 
       if (initialContent == null) {
+        saveBtn.disabled=copyBtn.disabled=ta.readOnly=true;
         ta.placeholder = "…";
         apiGet("/api/fs/read?path=" + encodeURIComponent(filePath)).then(function (r) {
           ta.placeholder = "";
           ta.value = (r && r.content) || "";
+          saveBtn.disabled=copyBtn.disabled=ta.readOnly=false;
         }).catch(function () {
           ta.placeholder = "";
         });
@@ -1941,6 +1955,28 @@
       right.appendChild(chkBtn);
     }
 
+    const repo = document.createElement("button");
+    repo.type = "button";
+    repo.className = "ce-mkt-desc";
+    repo.style.cssText = "border:none;background:transparent;padding:4px 0;color:inherit;text-decoration:underline;overflow-wrap:anywhere";
+    repo.textContent = "Sharl210/codex-android";
+    repo.onclick = () => rpc?.openUrl("https://github.com/Sharl210/codex-android/releases/latest");
+    body.append(repo);
+    const last = document.createElement("div");
+    last.className = "ce-mkt-desc";
+    const reasons = isZh ? {network:"网络连接失败", rate:"GitHub 请求受限", asset:"发布附件尚未就绪", verification:"安装包校验失败"} :
+      {network:"Network error", rate:"Rate limited", asset:"Assets unavailable", verification:"Verification failed"};
+    const result = reasons[st.error] || (st.result === "up-to-date" ? (isZh ? "已是最新版本" : "Up to date") : "");
+    last.textContent = [stateKind !== "idle" && "v" + instVer, st.lastCheck && new Date(st.lastCheck).toLocaleString(), result].filter(Boolean).join(" · ");
+    body.append(last);
+    if (stateKind === "ready") {
+      const again = document.createElement("button");
+      again.className = "ce-btn";
+      again.type = "button";
+      again.textContent = t("otaCheckBtn");
+      again.onclick = () => rpc?.checkForUpdates(true);
+      body.append(again);
+    }
     row.appendChild(body);
     row.appendChild(right);
     card.appendChild(row);
@@ -2174,10 +2210,11 @@
     applyResolvedTheme(getBridge()?.getTheme?.() || INITIAL_THEME);
     paintAppearance();
     if (WORKBENCH_ENABLED && typeof window.__ceMountWorkbench === "function") {
+      window.__ceOutlineTick = fast => getBridge()?.outlineTick?.(BRIDGE_TOKEN, fast);
       workbench = window.__ceMountWorkbench({
         holdTime: getBridge()?.holdDelay?.(BRIDGE_TOKEN),
         haptic: () => getBridge()?.holdFeedback?.(BRIDGE_TOKEN),
-        drawerEdges: enabled => getBridge()?.drawerEdges?.(BRIDGE_TOKEN, enabled),
+
         openPage: (address,rows) => getBridge()?.openShortcutAuth?.(BRIDGE_TOKEN,address,rows),
         share: (title,text) => getBridge()?.shareChatAuth?.(BRIDGE_TOKEN,title,text),
         locale: currentLocale,

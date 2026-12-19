@@ -107,9 +107,27 @@ async function* rollouts(directory, depth = 0) {
         if (error.code === "ENOENT") return null;
         throw error;
       });
-      if (stat?.isFile()) yield { id, filename, updatedAt: stat.mtimeMs };
+      if (stat?.isFile()) yield { id, filename, updatedAt: stat.mtimeMs, size:stat.size };
     }
   }
+}
+
+function activityTime(event) {
+  const item=event?.payload;
+  if (!(event?.type==="event_msg" && ["user_message","agent_message","task_started","task_complete",
+      "turn_started","turn_complete","turn_aborted"].includes(item?.type)) &&
+      !(event?.type==="response_item" && item?.type==="message" &&
+        ["user","assistant"].includes(item.role))) return 0;
+  const v=event.timestamp;
+  const stamp=typeof v==="number" ? (v<1e12?v*1000:v) : Date.parse(v);
+  return Number.isFinite(stamp) && stamp>0 ? stamp : 0;
+}
+
+async function lastActivity(filename) {
+  const tail=jsonLines(await readWindow(filename,MAX_ROLLOUT_HEADER,true));
+  let last=tail.reduce((t,event)=>Math.max(t,activityTime(event)),0);
+  if (!last) for await (const event of streamRows(filename)) last=Math.max(last,activityTime(event));
+  return last;
 }
 
 function createWorkbenchSessions({ codexDir, storageDir, normalizeWorkspace, isAllowedWorkspace }) {
@@ -178,8 +196,8 @@ function createWorkbenchSessions({ codexDir, storageDir, normalizeWorkspace, isA
 
   async function readSession(row, state) {
     let metadata = headers.get(row.filename);
-    if (!metadata || metadata.updatedAt !== row.updatedAt) {
-      metadata = { updatedAt: row.updatedAt, meta: null, preview: "" };
+    if (!metadata || metadata.updatedAt !== row.updatedAt || metadata.size!==row.size) {
+      metadata = { updatedAt: row.updatedAt, size: row.size, meta: null, preview: "", activity:await lastActivity(row.filename) };
       const events = jsonLines(await readWindow(row.filename, MAX_ROLLOUT_HEADER));
       // Large initial instructions can push the first line beyond our preview window.
       if (!events.length) {
@@ -199,7 +217,11 @@ function createWorkbenchSessions({ codexDir, storageDir, normalizeWorkspace, isA
         }
       }
       headers.delete(row.filename);
-      if (headers.size >= CANDIDATE_LIMIT + MAX_PINS) headers.delete(headers.keys().next().value);
+      if (state === full.value && !state.pruned) {
+        state.pruned=true;
+        const keep=new Set(Array.from(state.rows.values(),v=>v.filename));
+        for(const name of headers.keys()) if(!keep.has(name)) headers.delete(name);
+      }
       headers.set(row.filename, metadata);
     }
     const meta = metadata.meta;
@@ -216,7 +238,7 @@ function createWorkbenchSessions({ codexDir, storageDir, normalizeWorkspace, isA
       id: row.id,
       title,
       workspace,
-      updatedAt: row.updatedAt,
+      updatedAt: metadata.activity,
       pinned: state.pins.includes(row.id),
       isSubagent: Boolean(source || meta.source === "subagent"),
       parentThreadId,
@@ -238,7 +260,7 @@ function createWorkbenchSessions({ codexDir, storageDir, normalizeWorkspace, isA
         if (all || session.pinned) sessions.push(session);
         else if (recentCount++ < RECENT_LIMIT) sessions.push(session);
       }
-      if (recentCount >= RECENT_LIMIT && i + 12 >= state.pins.length) break;
+      if (!all && recentCount >= RECENT_LIMIT && i + 12 >= state.pins.length) break;
     }
     sessions.sort((a, b) => b.updatedAt - a.updatedAt);
     return { sessions };

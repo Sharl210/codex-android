@@ -69,7 +69,7 @@ public final class AppUpdateManager {
     private static final String RELEASES_LATEST_URL =
             "https://api.github.com/repos/" + RELEASE_REPOSITORY + "/releases/latest";
     private static final String USER_AGENT = "Codex-Android-Updater/" + RuntimeConfig.CORE_VERSION;
-    private static final long MIN_AUTO_CHECK_GAP_MS = 45_000L;
+    private static final long MIN_AUTO_CHECK_GAP_MS = 30 * 60_000L;
     private static final String UPDATES_CHANNEL_ID = "ce_updates_channel";
     private static final String UPDATE_NOTIFICATION_TAG = "ce_ota_ready";
     private static final int UPDATE_NOTIFICATION_ID = 2003;
@@ -87,7 +87,14 @@ public final class AppUpdateManager {
     private volatile String lastNotifiedVersion = null;
     private volatile boolean checkInFlight = false;
     private volatile long lastCheckStartedMs = 0L;
-    private volatile boolean initialAutoCheckScheduled = false;
+    private long firstCheckDue;
+    private boolean foreground;
+    private final Object stageLock = new Object();
+    private final Runnable automaticCheck = () -> {
+        if (!foreground || this.activeWebViewRef.get() == null) return;
+        checkForUpdates(false);
+        scheduleCheck();
+    };
     private volatile boolean pendingInstallAfterPermission = false;
     private volatile WeakReference<WebView> activeWebViewRef = new WeakReference<>(null);
 
@@ -120,7 +127,7 @@ public final class AppUpdateManager {
 
     private AppUpdateManager(Context context) {
         this.appContext = context.getApplicationContext();
-        Thread cleaner = new Thread(this::cleanupStaleStagedApk, "CeOtaCleanup");
+        Thread cleaner = new Thread(() -> { synchronized(stageLock) { cleanupStaleStagedApk(); } }, "CeOtaCleanup");
         cleaner.setDaemon(true);
         cleaner.start();
     }
@@ -154,10 +161,20 @@ public final class AppUpdateManager {
 
     public void attachWebView(WebView webView) {
         this.activeWebViewRef = new WeakReference<>(webView);
-        if (!initialAutoCheckScheduled) {
-            initialAutoCheckScheduled = true;
-            mainHandler.postDelayed(() -> checkForUpdates(false), 10_000L);
-        }
+        if (firstCheckDue == 0) firstCheckDue = System.currentTimeMillis() + 10_000L;
+        scheduleCheck();
+    }
+
+    public void onActivityPaused() {
+        foreground = false;
+        mainHandler.removeCallbacks(automaticCheck);
+    }
+
+    private void scheduleCheck() {
+        mainHandler.removeCallbacks(automaticCheck);
+        if (!foreground) return;
+        long next = lastCheckStartedMs == 0 ? firstCheckDue : lastCheckStartedMs + MIN_AUTO_CHECK_GAP_MS;
+        mainHandler.postDelayed(automaticCheck, Math.max(checkInFlight ? 60_000L : 0, next - System.currentTimeMillis()));
     }
 
     public void detachWebView(WebView webView) {
@@ -177,6 +194,7 @@ public final class AppUpdateManager {
     }
 
     public void onActivityResumed(Activity activity, WebView webView) {
+        foreground = true;
         if (webView != null) {
             attachWebView(webView);
         }
@@ -207,6 +225,8 @@ public final class AppUpdateManager {
             String err = this.lastError;
             obj.put("type", st);
             obj.put("installedVersion", getInstalledVersion());
+            obj.put("repository", RELEASE_REPOSITORY);
+            obj.put("lastCheck", lastCheckStartedMs);
             if (ver != null && !ver.isEmpty()) {
                 obj.put("version", ver);
                 if (STATE_AVAILABLE.equals(st) || STATE_DOWNLOADING.equals(st) || STATE_READY.equals(st)) {
@@ -369,7 +389,7 @@ public final class AppUpdateManager {
                 long expectedSize = obj.optLong("size", -1L);
                 if (!stagedVer.isEmpty() && isRemoteNewer(installed, stagedVer)
                         && apk.isFile() && (expectedSize <= 0L || apk.length() == expectedSize)
-                        && isValidApkArchive(apk)) {
+                        && verified(apk, stagedVer, obj.optString("digest"))) {
                     this.stateType = STATE_READY;
                     this.targetVersion = stagedVer;
                     Log.i(TAG, "Restored verified staged update v" + stagedVer);
@@ -384,7 +404,7 @@ public final class AppUpdateManager {
         }
     }
 
-    public void checkForUpdates(final boolean manual) {
+    public synchronized void checkForUpdates(final boolean manual) {
         long now = System.currentTimeMillis();
         if (checkInFlight) {
             if (manual) {
@@ -392,16 +412,7 @@ public final class AppUpdateManager {
             }
             return;
         }
-        if (STATE_READY.equals(stateType) && targetVersion != null && getStagedApkFile(appContext).isFile()) {
-            if (manual) {
-                showToast(tr("Actualización v" + targetVersion + " lista para instalar",
-                        "Update v" + targetVersion + " is ready to install",
-                        "التحديث v" + targetVersion + " جاهز للتثبيت"));
-            }
-            updateState(STATE_READY, targetVersion);
-            return;
-        }
-        if (!manual && (now - lastCheckStartedMs) < MIN_AUTO_CHECK_GAP_MS) {
+        if (!manual && now >= lastCheckStartedMs && (now - lastCheckStartedMs) < MIN_AUTO_CHECK_GAP_MS) {
             return;
         }
         checkInFlight = true;
@@ -409,7 +420,7 @@ public final class AppUpdateManager {
 
         Thread worker = new Thread(() -> {
             try {
-                runUpdateCheck(manual);
+                synchronized (stageLock) { runUpdateCheck(manual); }
             } finally {
                 checkInFlight = false;
             }
@@ -419,141 +430,91 @@ public final class AppUpdateManager {
     }
 
     private void runUpdateCheck(boolean manual) {
-        this.lastCheckResult = "";
-        this.lastError = null;
+        String previous = STATE_READY.equals(stateType) ? targetVersion : null;
+        boolean zh = getLangCode().startsWith("zh");
+        lastCheckResult = "";
+        lastError = null;
         updateState(STATE_CHECKING, null);
+        File part = new File(getOtaDir(appContext), "update.apk.part");
         try {
-            String installedVer = getInstalledVersion();
             JSONObject release = fetchJsonFollowRedirects(RELEASES_LATEST_URL);
-            if (release == null) {
-                // HTTP 404 on /releases/latest means no newer release has been published yet
-                this.lastCheckResult = "up-to-date";
+            if (release == null || release.optBoolean("draft") || release.optBoolean("prerelease")) {
+                throw new IllegalStateException("release");
+            }
+            String tag = release.optString("tag_name");
+            if (!tag.matches("v[0-9]{1,8}(\\.[0-9]{1,8}){2,3}")) throw new IllegalStateException("release");
+            String version = tag.substring(1);
+            if (!isRemoteNewer(getInstalledVersion(), version)) {
+                lastCheckResult = "up-to-date";
                 updateState(STATE_IDLE, null);
-                if (manual) {
-                    showToast(tr("Codex está actualizado (v" + installedVer + ")",
-                            "Codex is up to date (v" + installedVer + ")",
-                            "تطبيق Codex محدّث (v" + installedVer + ")"));
-                }
+                if (manual) showToast(zh ? "已是最新版本" : "Codex is up to date");
                 return;
             }
-            String tagName = release.optString("tag_name", "").trim();
-            if (tagName.isEmpty()) {
-                this.lastCheckResult = "up-to-date";
-                updateState(STATE_IDLE, null);
-                if (manual) {
-                    showToast(tr("Codex está actualizado (v" + installedVer + ")",
-                            "Codex is up to date (v" + installedVer + ")",
-                            "تطبيق Codex محدّث (v" + installedVer + ")"));
-                }
-                return;
-            }
-            String remoteVer = normalizeVersion(tagName);
-            if (!isRemoteNewer(installedVer, remoteVer)) {
-                this.lastCheckResult = "up-to-date";
-                updateState(STATE_IDLE, null);
-                if (manual) {
-                    showToast(tr("Codex está actualizado (v" + installedVer + ")",
-                            "Codex is up to date (v" + installedVer + ")",
-                            "تطبيق Codex محدّث (v" + installedVer + ")"));
-                }
-                return;
-            }
-
+            String filename = (BuildConfig.DEBUG ? "Codex-Dev-" : "Codex-") + tag + ".apk";
+            String url = "https://github.com/" + RELEASE_REPOSITORY + "/releases/download/" + tag + "/" + filename;
             JSONArray assets = release.optJSONArray("assets");
-            JSONObject chosenAsset = selectApkAsset(assets);
-            if (chosenAsset == null) {
-                this.lastCheckResult = "up-to-date";
-                updateState(STATE_IDLE, null);
-                if (manual) {
-                    showToast(tr("La versión v" + remoteVer + " aún no incluye APK",
-                            "Release v" + remoteVer + " has no APK asset yet"));
-                }
-                return;
+            JSONObject found = null;
+            for (int i = 0; assets != null && i < assets.length(); i++) {
+                JSONObject a = assets.getJSONObject(i);
+                if (filename.equals(a.optString("name")) && url.equals(a.optString("browser_download_url"))) found = a;
             }
-
-            String downloadUrl = chosenAsset.optString("browser_download_url", "");
-            long expectedSize = chosenAsset.optLong("size", -1L);
-            if (downloadUrl.isEmpty()) {
-                updateState(STATE_IDLE, null);
-                return;
+            if (found == null || found.optLong("size") < 1024 ||
+                    !found.optString("digest").matches("sha256:[a-f0-9]{64}")) throw new IllegalStateException("asset");
+            long length = found.getLong("size");
+            String digest = found.getString("digest");
+            File apk = getStagedApkFile(appContext);
+            if (apk.length() != length || !verified(apk, version, digest)) {
+                updateState(STATE_AVAILABLE, version);
+                updateState(STATE_DOWNLOADING, version);
+                downloadBinaryFollowRedirects(url, part, length, version);
+                if (!verified(part, version, digest)) throw new SecurityException("verification");
+                android.system.Os.rename(part.getPath(), apk.getPath());
             }
-
-            File stagedApk = getStagedApkFile(appContext);
-            File stagedMeta = getStagedMetaFile(appContext);
-            if (stagedApk.isFile() && (expectedSize <= 0L || stagedApk.length() == expectedSize)
-                    && isValidApkArchive(stagedApk)) {
-                PackageInfo archiveInfo = appContext.getPackageManager()
-                        .getPackageArchiveInfo(stagedApk.getAbsolutePath(), 0);
-                if (archiveInfo != null && remoteVer.equals(normalizeVersion(archiveInfo.versionName))) {
-                    writeStagedMeta(stagedMeta, remoteVer, stagedApk.length());
-                    this.lastCheckResult = "ready";
-                    updateState(STATE_READY, remoteVer);
-                    if (manual) {
-                        showToast(tr("Actualización v" + remoteVer + " lista para instalar",
-                                "Update v" + remoteVer + " ready to install"));
-                    }
-                    return;
-                }
-            }
-
-            updateState(STATE_AVAILABLE, remoteVer);
-            this.downloadProgress = 0;
-            updateState(STATE_DOWNLOADING, remoteVer);
-
-            File partFile = new File(getOtaDir(appContext), "update.apk.part");
-            if (partFile.exists()) {
-                partFile.delete();
-            }
-
-            downloadBinaryFollowRedirects(downloadUrl, partFile, expectedSize, remoteVer);
-
-            if (!isValidApkArchive(partFile)) {
-                partFile.delete();
-                throw new IllegalStateException("Downloaded APK failed archive verification");
-            }
-
-            if (stagedApk.exists() && !stagedApk.delete()) {
-                throw new IllegalStateException("Cannot replace previous staged APK");
-            }
-            if (!partFile.renameTo(stagedApk)) {
-                copyFile(partFile, stagedApk);
-                partFile.delete();
-            }
-
-            writeStagedMeta(stagedMeta, remoteVer, stagedApk.length());
-            Log.i(TAG, "Update v" + remoteVer + " downloaded (" + stagedApk.length() + " bytes)");
-            this.lastCheckResult = "ready";
-            updateState(STATE_READY, remoteVer);
-            if (manual) {
-                showToast(tr("Actualización v" + remoteVer + " descargada — toca para instalar",
-                        "Update v" + remoteVer + " downloaded — tap to install"));
-            }
-        } catch (Throwable t) {
-            Log.w(TAG, "Update check failed: " + t.getMessage());
-            this.lastCheckResult = "error";
-            this.lastError = t.getMessage();
-            updateState(STATE_IDLE, null);
-            if (manual) {
-                showToast(tr("Error al buscar actualizaciones: " + t.getMessage(),
-                        "Update check failed: " + t.getMessage()));
-            }
+            writeStagedMeta(getStagedMetaFile(appContext), version, length, digest);
+            lastCheckResult = "ready";
+            updateState(STATE_READY, version);
+            if (manual) showToast(zh ? "新版本 " + tag + " 已就绪" : "Update " + tag + " is ready");
+        } catch (Exception e) {
+            Log.w(TAG, "Update check failed: " + e.getClass().getSimpleName());
+            lastCheckResult = "error";
+            String reason = String.valueOf(e.getMessage());
+            lastError = e instanceof SecurityException ? "verification"
+                    : reason.matches(".*HTTP (403|429).*") ? "rate"
+                    : reason.equals("asset") || reason.equals("release") ? "asset" : "network";
+            updateState(previous == null ? STATE_IDLE : STATE_READY, previous);
+            if (manual) showToast(zh ? "检查更新失败，请稍后重试" : "Update check failed. Try again later.");
+        } finally {
+            if (part.exists()) part.delete();
         }
     }
 
-    private static JSONObject selectApkAsset(JSONArray assets) {
-        if (assets == null || assets.length() == 0) {
-            return null;
+    private boolean verified(File file, String version, String digest) {
+        if (!digest.matches("sha256:[a-f0-9]{64}") || !isValidApkArchive(file)) return false;
+        try (FileInputStream input = new FileInputStream(file)) {
+            PackageManager pm = appContext.getPackageManager();
+            PackageInfo info = pm.getPackageArchiveInfo(file.getAbsolutePath(), 0);
+            if (info == null || !version.equals(info.versionName) || !isRemoteNewer(getInstalledVersion(), version)
+                    || info.getLongVersionCode() <= pm.getPackageInfo(appContext.getPackageName(), 0).getLongVersionCode()) return false;
+            MessageDigest sha = MessageDigest.getInstance("SHA-256");
+            byte[] buffer = new byte[65536];
+            for (int n; (n = input.read(buffer)) >= 0;) sha.update(buffer, 0, n);
+            StringBuilder hash = new StringBuilder("sha256:");
+            for (byte b : sha.digest()) hash.append(String.format(Locale.ROOT, "%02x", b & 255));
+            return digest.contentEquals(hash);
+        } catch (Exception e) {
+            return false;
         }
-        String prefix = BuildConfig.DEBUG ? "Codex-Dev-v" : "Codex-v";
-        for (int i = 0; i < assets.length(); i++) {
-            JSONObject a = assets.optJSONObject(i);
-            if (a == null) continue;
-            String name = a.optString("name", "");
-            if (name.startsWith(prefix) && name.endsWith(".apk")) {
-                return a;
+    }
+
+    private boolean verifyStaged(File apk) {
+        synchronized (stageLock) {
+            try {
+                JSONObject meta = new JSONObject(readSmallFile(getStagedMetaFile(appContext)));
+                return apk.length() == meta.getLong("size") && verified(apk, meta.getString("version"), meta.getString("digest"));
+            } catch (Exception e) {
+                return false;
             }
         }
-        return null;
     }
 
     private static boolean isAllowedOtaUrl(URL url) {
@@ -561,13 +522,13 @@ public final class AppUpdateManager {
             return false;
         }
         String host = url.getHost();
-        if (host == null) {
+        if (host == null || url.getUserInfo() != null || url.getPort() != -1 || url.getRef() != null) {
             return false;
         }
         String lower = host.trim().toLowerCase(Locale.ROOT);
         String path = url.getPath() != null ? url.getPath() : "";
         if ("api.github.com".equals(lower)) {
-            return path.startsWith("/repos/" + RELEASE_REPOSITORY + "/releases/");
+            return RELEASES_LATEST_URL.equals(url.toString());
         }
         if ("github.com".equals(lower)) {
             return path.startsWith("/" + RELEASE_REPOSITORY + "/releases/download/");
@@ -598,8 +559,8 @@ public final class AppUpdateManager {
                         throw new IllegalStateException("Redirect missing Location");
                     }
                     URL nextUrl = new URL(u, loc);
-                    if (!isAllowedOtaUrl(nextUrl)) {
-                        throw new SecurityException("Blocked OTA redirect host: " + nextUrl.getHost());
+                    if (!RELEASES_LATEST_URL.equals(nextUrl.toString())) {
+                        throw new SecurityException("Blocked OTA metadata redirect");
                     }
                     currentUrl = nextUrl.toString();
                     continue;
@@ -649,8 +610,9 @@ public final class AppUpdateManager {
                         throw new IllegalStateException("Asset redirect missing Location");
                     }
                     URL nextUrl = new URL(u, loc);
-                    if (!isAllowedOtaUrl(nextUrl)) {
-                        throw new SecurityException("Blocked OTA asset redirect host: " + nextUrl.getHost());
+                    if (!isAllowedOtaUrl(nextUrl) || !("objects.githubusercontent.com".equals(nextUrl.getHost())
+                            || "release-assets.githubusercontent.com".equals(nextUrl.getHost()))) {
+                        throw new SecurityException("Blocked OTA asset redirect");
                     }
                     currentUrl = nextUrl.toString();
                     continue;
@@ -669,6 +631,7 @@ public final class AppUpdateManager {
                     while ((n = in.read(buf)) != -1) {
                         out.write(buf, 0, n);
                         total += n;
+                        if (total > expectedSize) throw new SecurityException("Unexpected size");
                         if (denom > 0L) {
                             int pct = (int) Math.min(100L, (total * 100L) / denom);
                             long now = System.currentTimeMillis();
@@ -773,7 +736,7 @@ public final class AppUpdateManager {
         cancelUpdateReadyNotification();
         final File apk = getStagedApkFile(appContext);
         Thread installerThread = new Thread(() -> {
-            if (!apk.isFile() || !isValidApkArchive(apk)) {
+            if (!apk.isFile() || !verifyStaged(apk)) {
                 checkForUpdates(true);
                 return;
             }
@@ -904,17 +867,19 @@ public final class AppUpdateManager {
         }
     }
 
-    private static void writeStagedMeta(File metaFile, String version, long size) {
-        try {
+    private static void writeStagedMeta(File metaFile, String version, long size, String digest) throws Exception {
+        File temp = new File(metaFile.getParentFile(), "update.json.part");
+        {
             JSONObject obj = new JSONObject();
             obj.put("version", version);
             obj.put("size", size);
+            obj.put("digest", digest);
             obj.put("savedAt", System.currentTimeMillis());
-            try (FileOutputStream fos = new FileOutputStream(metaFile)) {
+            try (FileOutputStream fos = new FileOutputStream(temp)) {
                 fos.write(obj.toString().getBytes(StandardCharsets.UTF_8));
             }
-        } catch (Throwable ignored) {
         }
+        android.system.Os.rename(temp.getPath(), metaFile.getPath());
     }
 
     private static String readSmallFile(File f) throws Exception {

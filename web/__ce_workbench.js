@@ -43,10 +43,19 @@
     path.setAttribute("d", ICONS[name]);
     path.setAttribute("fill", "none");
     path.setAttribute("stroke", "currentColor");
-    path.setAttribute("stroke-width", "1.6");
+    path.setAttribute("stroke-width", name==="more"?"3.4":"1.6");
     path.setAttribute("stroke-linecap", "round");
     path.setAttribute("stroke-linejoin", "round");
     svg.append(path);
+    if (name==="chats"||name==="tools") {
+      const fill=document.createElementNS(namespace,"rect");
+      fill.setAttribute("x",name==="chats"?"3":"15");
+      fill.setAttribute("y","4");
+      fill.setAttribute("width","6");
+      fill.setAttribute("height","16");
+      fill.setAttribute("fill","currentColor");
+      svg.append(fill);
+    }
     return svg;
   }
 
@@ -118,10 +127,19 @@
     const leading = element("span", "ce-wb-actions");
     const trailing = element("span", "ce-wb-actions");
     const chatToggle = button(chats, () => activate("left"), "chats", "icon");
-    const agentsToggle = button(agents, () => activate(rightView==="agents"?"tools":"agents"), "agents", "icon");
+    const agentsToggle = button(agents, () => activate("agents"), "agents", "icon");
     const toolsToggle = button(tools, () => activate("tools"), "tools", "icon");
     leading.append(chatToggle);
-    trailing.append(toolsToggle);
+    const homeTitle = button(locale==="zh"?"最近会话":"Recent chats",()=>threadId?window.__ceToggleOutline():activate("left"),null);
+    homeTitle.className="ce-home-title";
+    const headerMore=button(locale==="zh"?"更多":"More",async()=>{
+      const id=threadId;
+      try {
+        const entry=id?(sessions.find(e=>e.id===id)||await api("session?id="+encodeURIComponent(id))):null;
+        if(id===threadId) chatActions.headerMenu(headerMore,entry);
+      } catch {showError();}
+    },"more","icon");
+    trailing.append(headerMore,agentsToggle,toolsToggle);
     const scrim = element("div", "ce-wb ce-wb-scrim");
     scrim.addEventListener("click", () => closeDrawer());
     const left = panel(chats, "left");
@@ -178,7 +196,7 @@
       chat: button(sideChat, () => setTool("chat"), "chat", "tool")
     };
     toolBody.append(...Object.values(toolButtons));
-    right.header.insertBefore(agentsToggle,right.header.lastChild);
+
     left.header.insertBefore(button(refresh, () => loadSessions(), "refresh", "icon"), left.header.lastChild);
     const rightRefresh=button(refresh, () => {
       if (rightView === "agents") pollAgents();
@@ -204,6 +222,7 @@
     });
     const chatActions = window.__ceCreateChatActions({
       holdTime:options.holdTime,haptic:options.haptic,
+      newChat:()=>createSession(workspace),history:()=>activate("left"),
       locale, pin, unpin, changePin, notify, share:options.share, render:renderSessions,
       sessions:()=>sessions, load:loadSessions, button, element,
       projects:()=>projects, form:options.rename,
@@ -305,7 +324,7 @@
         if (box.width >= root.clientWidth * .7 && getComputedStyle(row).display.includes("flex")) break;
         row = row.parentElement;
       }
-      const header = (row !== root && row) || [...root.querySelectorAll("[data-app-shell-main-titlebar], [data-app-shell-header-toolbar], [data-app-shell-titlebar]")].find(visible);
+      const header = [...root.querySelectorAll("[data-ce-header]")].find(visible) || (row !== root && row) || [...root.querySelectorAll("[data-app-shell-main-titlebar], [data-app-shell-header-toolbar], [data-app-shell-titlebar]")].find(visible);
       if (header) {
         header.classList.add("ce-wb-embedded");
         const title=header.querySelector("[data-ce-outline-title]");
@@ -313,6 +332,21 @@
         const actions=header.querySelector("[data-ce-history]")?.parentElement;
         if (actions?.querySelector("[data-ce-settings]") && actions!==header && !actions.contains(title))
           actions.classList.add("ce-title-extras");
+        const more=header.querySelector("[data-ce-thread-more]");
+        const native=header.hasAttribute("data-ce-header");
+        headerMore.hidden=!!more;
+        if (native) {
+          const titleSlot=Array.from(header.children).find(el=>!el.matches(".ce-wb-actions,.ce-home-title"));
+          titleSlot?.classList.add("ce-native-title");
+          header.classList.toggle("ce-native-more",!!more);
+          if (!title) {
+            const text=threadId?(titleSlot?.textContent?.trim()||sessions.find(e=>e.id===threadId)?.title||untitled):
+              (locale==="zh"?"最近会话":"Recent chats");
+            if (homeTitle.firstChild.textContent!==text) homeTitle.firstChild.textContent=text;
+            if (homeTitle.parentElement!==header) header.insertBefore(homeTitle,titleSlot||null);
+          } else homeTitle.remove();
+          titleSlot?.classList.toggle("ce-replaced-title",!title);
+        }
         const start = header.querySelector('[data-app-shell-header-slot="start"]') || header;
         const end = header.querySelector('[data-app-shell-header-slot="end"]') || header;
         if (leading.parentElement !== start) start.prepend(leading);
@@ -352,7 +386,6 @@
       const rightOpen = Boolean(rightView) && (wide.matches || drawer === "right");
       setPanelVisible(left.outer, leftOpen);
       setPanelVisible(right.outer, rightOpen);
-      syncEdges();
       watchRunning();
       scrim.classList.toggle("ce-wb-visible", !wide.matches && (leftOpen || rightOpen));
       document.body.classList.toggle("ce-wb-left-open", leftOpen);
@@ -361,7 +394,7 @@
       agentsToggle.setAttribute("aria-expanded", String(rightOpen && rightView === "agents"));
       toolsToggle.setAttribute("aria-expanded", String(rightOpen && rightView === "tools"));
       right.heading.textContent = rightView === "agents" ? agents : tools;
-      agentsToggle.title=rightView==="agents"?tools:agents;
+      agentsToggle.title=agents;
       agentsToggle.setAttribute("aria-label",agentsToggle.title);
       rightRefresh.hidden=rightView==="agents"?!threadId:tool!=="files";
       agentBody.hidden = rightView !== "agents";
@@ -383,7 +416,7 @@
       panel.setAttribute("aria-hidden", String(!visible));
     }
 
-    function activate(kind) {
+    function activate(kind, refresh = true) {
       const edge = kind === "left" ? "left" : "right";
       if ((edge === "left" && !left.outer.inert) || (edge === "right" && !right.outer.inert && rightView === kind)) {
         closeDrawer(edge);
@@ -407,7 +440,7 @@
         if (kind === "agents") pollAgents();
       }
       updatePanels();
-      if (kind === "tools" && tool === "files") void refreshFiles();
+      if (refresh && kind === "tools" && tool === "files") void refreshFiles();
       (edge === "left" ? left : right).header.lastChild.focus({ preventScroll: true });
     }
 
@@ -518,6 +551,35 @@
       toolButtons.files.setAttribute("aria-busy", String(selected && workspaceSwitching));
     }
 
+    function resolveReadFile(location, root) {
+      const {path,cwd,hostId} = location || {};
+      if (!path || typeof path !== "string" || (hostId && hostId !== "local") || !root?.startsWith("/")) return null;
+      const absolute = path.startsWith("/") ? path : (cwd || root) + "/" + path;
+      if (!absolute.startsWith("/") || /[\\\0\r\n]/.test(absolute) || /^\w+:/.test(path)) return null;
+      const parts = [];
+      for (const piece of absolute.split("/")) {
+        if (!piece || piece === ".") continue;
+        if (piece === "..") { if (!parts.pop()) return null; }
+        else parts.push(piece);
+      }
+      const full = "/" + parts.join("/");
+      const prefix = root.replace(/\/+$/, "") + "/";
+      return full.startsWith(prefix) && full.slice(prefix.length) || null;
+    }
+
+    window.__ceOpenReadFile = location => {
+      const origin = threadId;
+      void whenWorkspaceReady(true).then(ok => {
+        if (origin !== threadId) return;
+        const relative = ok && resolveReadFile(location, workspace);
+        if (!relative) return notify(locale === "zh" ? "无法定位文件，或文件不在当前工作区" : "File is outside this workspace or unavailable");
+        if (rightView !== "tools" || right.outer.inert) activate("tools", false);
+        if (tool !== "files") setTool("files", false);
+        explorer.reveal(relative, Number(location.line ?? location.startLine), workspace);
+      }).catch(showError);
+      return true;
+    };
+
     async function refreshFiles() {
       if (await whenWorkspaceReady(true) && rightView === "tools" && tool === "files" && !right.outer.inert) {
         await explorer.refresh();
@@ -579,6 +641,30 @@
       await loadSessions();
     }
 
+    const recentActivity=new Map();
+    const dateLabel=ms=>{
+      if (!ms) return "—";
+      const date=new Date(ms),now=new Date();
+      if (!Number.isFinite(+date)) return "—";
+      const pad=n=>String(n).padStart(2,"0");
+      return (date.getFullYear()===now.getFullYear()?"":date.getFullYear()+"/")+
+        (date.toDateString()===now.toDateString()?"":pad(date.getMonth()+1)+"/"+pad(date.getDate())+" ")+
+        pad(date.getHours())+":"+pad(date.getMinutes());
+    };
+    let nextActivityRender=0;
+    function activity(id,time){
+      const stamp=typeof time==="number"?(time<1e12?time*1000:time):Date.parse(time);
+      if (!Number.isFinite(stamp)||stamp<=(recentActivity.get(id)||0)) return;
+      recentActivity.set(id,stamp);
+      const entry=sessions.find(s=>s.id===id);
+      if (!entry || entry.updatedAt>=stamp) return;
+      entry.updatedAt=stamp;
+      if (!nextActivityRender && !left.outer.inert) nextActivityRender=setTimeout(function repaint(){
+        if (!left.outer.inert && chatActions.busyGesture()) {nextActivityRender=setTimeout(repaint,250);return;}
+        nextActivityRender=0;
+        if (!left.outer.inert) renderSessions();
+      },600);
+    }
     function threadRow(entry) {
       const line = element("div", "ce-wb-line");
       const row = button(entry.title || untitled, () => openSession(entry.id), null);
@@ -599,10 +685,7 @@
       }, entry.pinned ? "pinned" : "pin", "icon");
       togglePin.setAttribute("aria-pressed", String(entry.pinned));
       if (/^(?:[a-z]:[\\/]|\/|~\/)/i.test(row.title)) row.lastChild.classList.add("ce-path");
-      if (duplicates.has(entry.title) && entry.updatedAt) {
-        const date=new Date(entry.updatedAt*(entry.updatedAt<1e12?1000:1));
-        if (Number.isFinite(+date)) row.append(element("small","ce-when",date.toLocaleString(undefined,{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})));
-      }
+      row.append(element("small","ce-when",dateLabel(entry.updatedAt)));
       line.append(row);
       if (entry.pinned) line.append(togglePin);
       chatActions.bind(line,entry);
@@ -622,14 +705,14 @@
       catch { return []; }
     }
 
-    const duplicates=new Set();
+
     // The isolated pages process receives display labels and opaque row numbers.
     let shortcuts=[];
     function openShortcut(page) {
       const labels=[];
       shortcuts=[];
-      const add=(name,action,level=0,current=false)=>{
-        labels.push([name,level,current]);
+      const add=(name,action,level=0,current=false,stamp="")=>{
+        labels.push([name,level,current,stamp]);
         shortcuts.push(action);
       };
       add(newChat,()=>createSession(workspace));
@@ -637,7 +720,7 @@
       add(locale==="zh"?"自动化":"Automations",()=>options.openAutomations(threadId));
       for (const link of pages()) add(link.name,()=>openShortcut(link),0,link.url===page.url);
       const threads=(entries,level=1)=>{
-        for (const entry of entries) add(entry.title || untitled,()=>openSession(entry.id),level);
+        for (const entry of entries) add(entry.title || untitled,()=>openSession(entry.id),level,false,dateLabel(entry.updatedAt));
       };
       const pinned=sessions.filter(e=>e.pinned);
       if (pinned.length) {add(pinnedLabel,null,-1); threads(chatActions.byLane("pins",pinned));}
@@ -667,12 +750,6 @@
 
     function renderSessions() {
       if (chatActions.holding()) return;
-      duplicates.clear();
-      const titles=new Set();
-      for (const e of sessions) {
-        if (titles.has(e.title)) duplicates.add(e.title);
-        titles.add(e.title);
-      }
       const list = document.createDocumentFragment();
       left.header.hidden=chatActions.editing();
       if (!left.header.hidden) list.append(
@@ -783,10 +860,6 @@
         .some(el => el.getClientRects().length && !el.closest('[hidden],[inert],[aria-hidden=true],[data-state=closed]'));
     }
 
-    function syncEdges() {
-      options.drawerEdges?.(!wide.matches && !drawer && !document.hidden && !modalOpen());
-    }
-
     function bindEdges() {
       let drag;
       const end = cancel => {
@@ -808,9 +881,8 @@
         }
         layoutTerminal();
       };
-      window.addEventListener("resize",()=>{end(true);syncEdges();});
-      document.addEventListener("visibilitychange", () => { end(true);syncEdges(); watchRunning(); });
-      document.addEventListener("toggle", syncEdges, true);
+      window.addEventListener("resize",()=>end(true));
+      document.addEventListener("visibilitychange", () => { end(true); watchRunning(); });
       document.addEventListener("touchstart", e => {
         end(true);
         if (wide.matches || e.touches.length!==1 || modalOpen() ||
@@ -888,6 +960,9 @@
         sessions = (history.sessions || []).filter(entry => !entry.isSubagent);
         const directoryMap = new Map((registry.workspaces || []).map(item => [item.path, item]));
         for (const entry of sessions) {
+          const transient=recentActivity.get(entry.id);
+          if (transient && transient>entry.updatedAt) entry.updatedAt=transient;
+          else recentActivity.delete(entry.id);
           if (entry.workspace && !directoryMap.has(entry.workspace)) {
             directoryMap.set(entry.workspace, { path: entry.workspace });
           }
@@ -986,7 +1061,7 @@
       try {
         return await rpc("thread/fork", params);
       } catch (e) {
-        if (!window.__ceRecoverFork || !/rollout path .*must be in Codex home directory/i.test(e?.message ?? e)) throw e;
+        if (!window.__ceRecoverFork || !/rollout path|codex home directory|no rollout found|missing rollout/i.test(e?.message ?? e)) throw e;
         return window.__ceRecoverFork(params, rpc);
       }
     }
@@ -1016,7 +1091,12 @@
       header.append(discard, save);
       view.append(header, status, slot);
       chatBody.append(view);
-      const report = e => { status.textContent = e?.message || String(e || error); };
+      const report = e => {
+        const msg = String(e?.message || e || "");
+        status.textContent = /^[\u4e00-\u9fff]/.test(msg) && !msg.includes("/") ? msg
+          : saving ? trSide("另存失败，临时会话已保留，请重试。","Could not save. The side chat is still here.","تعذر الحفظ.")
+          : trSide("无法载入原对话，请等历史消息加载完成后重试。","Could not load the original chat. Wait for the history to load and retry.","تعذر تحميل المحادثة، حاول مجدداً.");
+      };
       const retryButton = action => button(trSide("重试","Retry","إعادة المحاولة"), action, null, "side-action");
       const chat = {parentId, view, slot, loading, connect, id:null, attempt:0, report(e) {
         report(e);
@@ -1069,11 +1149,12 @@
           }
           if (!current()) return;
           save.disabled = false;
-          status.textContent = child.creation?.firstTurn?.message || "";
+          status.textContent = "";
           bridge.mount(chat);
         } catch (e) {
           if (!current()) return;
           report(e);
+          snapshot = null;
           if (chat.id) {
             await release();
             chat.id = null;
@@ -1146,7 +1227,7 @@
       }
     }
 
-    function setTool(kind) {
+    function setTool(kind, refresh = true) {
       if (!kind && rightView==="tools") kind="files";
       tool = kind;
       toolButtons.terminal.setAttribute("aria-pressed", String(kind === "terminal"));
@@ -1157,7 +1238,7 @@
       toolButtons.files.setAttribute("aria-pressed", String(kind === "files"));
       toolButtons.chat.setAttribute("aria-pressed", String(kind === "chat"));
       updatePanels();
-      if (kind === "files") void refreshFiles();
+      if (refresh && kind === "files") void refreshFiles();
       if (kind === "chat") startSideChat();
     }
 
@@ -1170,6 +1251,14 @@
       if (msg.type === "mcp-notification" && (!msg.hostId || msg.hostId === "local")) {
         const id = msg.params?.threadId || msg.params?.thread?.id;
         const state = msg.method === "thread/status/changed" ? msg.params?.status?.type : null;
+        if (id) {
+          const {item,turn}=msg.params;
+          const at=msg.params.timestamp??Date.now();
+          if (msg.method==="turn/started") activity(id,turn?.startedAt??at);
+          if (msg.method==="turn/completed") activity(id,turn?.completedAt??at);
+          if ((msg.method==="item/agentMessage/delta" && msg.params.delta) ||
+              (msg.method==="item/completed" && ["userMessage","agentMessage"].includes(item?.type))) activity(id,at);
+        }
         if (id && (msg.method === "turn/started" || state === "active")) live.add(id);
         else if (id && (["turn/completed","thread/closed"].includes(msg.method) ||
           ["idle","notLoaded","systemError"].includes(state))) live.delete(id);

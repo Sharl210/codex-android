@@ -14,7 +14,8 @@ HISTORY_BUTTONS = {
 }
 MANAGER_ASSET = "assets/async/885943.e8ad8941e7.js"
 HEADER_ASSET = "assets/async/698949.29e71a1332.js"
-WORKBENCH_ASSETS = ("assets/async/381003.69acfc58ce.js", HEADER_ASSET, MANAGER_ASSET, task_picker.ASSET, *HISTORY_BUTTONS, *mobile.ASSETS)
+READ_ASSET = "assets/async/613960.91c66e2f8f.js"
+WORKBENCH_ASSETS = (READ_ASSET, "assets/async/381003.69acfc58ce.js", HEADER_ASSET, MANAGER_ASSET, task_picker.ASSET, *HISTORY_BUTTONS, *mobile.ASSETS)
 
 # Keep recovery inside the manager's fork transaction. This way the manager still
 # registers the new thread, establishes its streams and inherits the parent's tier.
@@ -27,12 +28,12 @@ FORK_REPLACEMENT = br"""await (async () => {
   if (o.lastTurnId) {
     try { return await i.sendRequest("thread/fork",r.request,v); }
     catch (error) {
-      if (!/rollout path .*must be in Codex home directory/i.test(error?.message ?? error)) throw error;
+      if (!/rollout path|codex home directory|no rollout found|missing rollout/i.test(error?.message ?? error)) throw error;
     }
   }
   const ceRecovery = {};
   __CE_RECOVERY__
-  return ceRecovery.__ceRecoverFork(r.request, (method, params) => i.sendRequest(method, params, v),
+  return ceRecovery.__ceRecoverFork({...r.request,path:undefined}, (method, params) => i.sendRequest(method, params, v),
     {lastTurnId:o.lastTurnId});
 })()"""
 
@@ -185,7 +186,7 @@ function CeMenuPortal() {
     trigger:"click", defaultOpen:true, items:request.items, align:"start",
     onCloseAutoFocus:event=>{event.preventDefault();done()},
     children:(0,r.jsx)("button",{tabIndex:-1,style:{position:"fixed",pointerEvents:"none",
-      left:request.x,top:request.y,width:1,height:1,padding:0,opacity:0}})
+      left:request.x,top:request.y,width:request.width,height:request.height,padding:0,opacity:0}})
   },request.key);
   return g.createPortal(menu,document.body);
 }
@@ -218,7 +219,16 @@ def patch_asset(name, original):
         return patch_paste_file.patch(name, original)
     if name == task_picker.ASSET:
         return task_picker.patch(original)
+    if name == READ_ASSET:
+        anchor = b't.stopPropagation(),c.$(f,e,r.L(t))'
+        if original.count(anchor) != 1:
+            raise ValueError("Missing activity file link")
+        return original.replace(anchor, b't.stopPropagation(),window.__ceOpenReadFile?.(e)||c.$(f,e,r.L(t))')
     if name == HEADER_ASSET:
+        more = b'className:tE,size:tV,uniform:"toolbar"===tV,color:tG,radius:void 0,ref:t5'
+        if original.count(more) != 1:
+            raise ValueError("Missing thread menu trigger")
+        original = original.replace(more, b'"data-ce-thread-more":"",'+more)
         anchor = b'let ra=e8;'
         if original.count(anchor) != 1 or b'getItems:ra' not in original:
             raise ValueError("Missing conversation header menu")
@@ -227,12 +237,23 @@ def patch_asset(name, original):
         if original.count(FORK_ANCHOR) != 1:
             raise ValueError(f"Missing side chat fork request in {name}")
         source = (Path(__file__).resolve().parents[2] / "web/__ce_recover_fork.js").read_bytes()
-        recovery = source.replace(b"window.", b"ceRecovery.")
+        recovery = source.replace(b"window.__ceRecoverFork =", b"ceRecovery.__ceRecoverFork =").replace(
+            b"window.__ceSideHistory =", b"ceRecovery.__ceSideHistory =")
         return original.replace(FORK_ANCHOR, FORK_REPLACEMENT.replace(b"__CE_RECOVERY__", recovery), 1)
     if name in HISTORY_BUTTONS:
         anchor = b'color:"ghost",size:"icon",className:"relative",' + HISTORY_BUTTONS[name]
         if original.count(anchor) != 1:
             raise ValueError(f"Missing history button in {name}")
+        row = b'className:"flex items-center justify-between electron:h-toolbar'
+        if original.count(row) != 1:
+            raise ValueError("Missing mobile header")
+        original = original.replace(row, b'"data-ce-header":"",'+row)
+        back = b'A?(0,r.jsx)(ex,{onClick:C}):null' if "360989" in name else b'_?(0,a.jsx)(ek,{onClick:A}):null'
+        fallback = b'onBack:C,showBackButton:A' if "360989" in name else b'onBack:A,showBackButton:_'
+        if original.count(back) != 1 or original.count(fallback) != 1:
+            raise ValueError("Missing mobile back control")
+        original = original.replace(back, b'window.__CE_WORKBENCH_ENABLED__?null:'+back).replace(
+            fallback, fallback[:-1]+b'!window.__CE_WORKBENCH_ENABLED__&&'+fallback[-1:])
         handler = b"eg" if "360989" in name else b"ex"
         title = b'color:"ghostActive",type:"button",onClick:' + handler + b',className:"min-w-0 flex-1 truncate !px-0'
         if original.count(title) != 1:
@@ -243,7 +264,11 @@ def patch_asset(name, original):
             # Keep rw's account-scoped subscriptions and the virtual history controller.
             for before, after in [
                 (b'(nw||nI)&&(0,r.jsx)(rw,{bookmarkKey:n,enabled:nw&&(eP||null!=rd)',
-                 b'(nw||nI||window.__CE_WORKBENCH_ENABLED__)&&(0,r.jsx)(rw,{bookmarkKey:n,enabled:nw&&(eP||null!=rd)'),
+                 b'(nw||nI||window.__CE_WORKBENCH_ENABLED__)&&(0,r.jsx)(rw,{bookmarkKey:n,enabled:window.__CE_WORKBENCH_ENABLED__||nw&&(eP||null!=rd)'),
+                (b'showDefaultRail:nw,supportsSparseThreadNavigation:e8',
+                 b'showDefaultRail:nw||window.__CE_WORKBENCH_ENABLED__,supportsSparseThreadNavigation:e8'),
+                (b'iV({...t,isConversationHistoryComplete:eP})})(e$)',
+                 b'iV({...t,isConversationHistoryComplete:eP||window.__CE_WORKBENCH_ENABLED__})})(e$)'),
                 (b'function rm(e){let t,n,i,a,l,o,u,d,h=(0,s.c)(20)',
                  (Path(__file__).resolve().parents[2] / "web/__ce_outline.js").read_bytes() +
                  b'function rm(e){let t,n,i,a,l,o,u,d,h=(0,s.c)(20)'),
@@ -264,6 +289,8 @@ def patch_asset(name, original):
             raise ValueError(f"Missing workbench scope symbol {symbol} in {name}")
     settings = b'color:"ghost",size:"icon","aria-label":q,children:n'
     for anchor, replacement in (
+        (b'n.d(t,{},{Q:function(e,t){p(e,t,e=>0===e.length?e:[])},Y:',
+         b'n.d(t,{},{ceReady:r.u(a.u,({get:e})=>null!=e(c)&&null!=e(d)),Q:function(e,t){p(e,t,e=>0===e.length?e:[])},Y:'),
         (b'parentNavigationPath:h,openPerformance:f}){let g="user"===n;',
          b'parentNavigationPath:h,openPerformance:f,ceOpening,lastTurnId}){let g="user"===n;'),
         (b'o.y(e,d,{sourceConversationId:t,threadSource:n,cwd:r,workspaceRoots:m,',

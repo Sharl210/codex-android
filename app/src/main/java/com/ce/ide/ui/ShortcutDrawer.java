@@ -88,7 +88,15 @@ final class ShortcutDrawer extends FrameLayout {
                         @Override public boolean areAllItemsEnabled() { return false; }
                         @Override public boolean isEnabled(int i) { return getItem(i).optInt(1)>=0; }
                         @Override public View getView(int i, View old, android.view.ViewGroup parent) {
-                            TextView text = old instanceof TextView ? (TextView)old : new TextView(host);
+                            android.widget.LinearLayout line;
+                            if (old instanceof android.widget.LinearLayout) line=(android.widget.LinearLayout)old;
+                            else {
+                                line=new android.widget.LinearLayout(host);
+                                line.setGravity(Gravity.CENTER_VERTICAL);
+                                line.addView(new TextView(host),new android.widget.LinearLayout.LayoutParams(0,-2,1));
+                                line.addView(new TextView(host),new android.widget.LinearLayout.LayoutParams(-2,-2));
+                            }
+                            TextView text=(TextView)line.getChildAt(0),time=(TextView)line.getChildAt(1);
                             JSONArray row = getItem(i);
                             int level = row.optInt(1);
                             text.setSingleLine();
@@ -101,7 +109,11 @@ final class ShortcutDrawer extends FrameLayout {
                             text.setTextColor(dark ? 0xffeeeeee : 0xff202020);
                             text.setAlpha(level<0 ? .7f : 1);
                             text.setBackgroundColor(row.optBoolean(2)?0x20888888:0);
-                            return text;
+                            time.setText(row.optString(3,""));
+                            time.setTextSize(11);
+                            time.setPadding(0,0,dp(10),0);
+                            time.setTextColor(dark ? 0xffbbbbbb : 0xff666666);
+                            return line;
                         }
                     });
                     list.setOnItemClickListener((parent,view,index,id)->{

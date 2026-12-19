@@ -7,7 +7,48 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
   const [pending,setPending]=c.useState(false), [notice,setNotice]=c.useState("");
   const [origin,setOrigin]=c.useState(null), operation=c.useRef(null);
   const [active,show]=c.useState(false);
-  const panel=c.useRef(null), finger=c.useRef(null);
+  const panel=c.useRef(null), finger=c.useRef(null), rail=c.useRef(null);
+  const canSave=T.y(ri.ceReady);
+  const [saving,setSaving]=c.useState(null);
+  const [screen,setScreen]=c.useState(()=>window.visualViewport?.height||innerHeight);
+  const idle=c.useRef(0);
+  const brighten=()=>{
+    clearTimeout(idle.current);
+    rail.current?.classList.add("ce-reading");
+    idle.current=setTimeout(()=>{if(!finger.current)rail.current?.classList.remove("ce-reading");},3000);
+  };
+  const stopWheel=(cancel=false)=>{
+    const state=finger.current;
+    finger.current=null;
+    clearTimeout(state?.timer);
+    if (state && cancel) setView(null);
+    if (state) brighten();
+  };
+  c.useEffect(()=>{
+    const resize=()=>setScreen(window.visualViewport?.height||innerHeight);
+    const reset=()=>stopWheel(true);
+    window.addEventListener("resize",resize);
+    window.visualViewport?.addEventListener("resize",resize);
+    document.addEventListener("visibilitychange",reset);
+    return ()=>{
+      window.removeEventListener("resize",resize);
+      window.visualViewport?.removeEventListener("resize",resize);
+      document.removeEventListener("visibilitychange",reset);
+      clearTimeout(finger.current?.timer);
+      clearTimeout(idle.current);
+      finger.current=null;
+    };
+  },[]);
+  c.useEffect(()=>{
+    if (!saving) return;
+    const match=items.find(item=>(item.bookmarkId??item.id)===saving.id);
+    if (match && !!match.isBookmarked===saving.value) {setSaving(null);return;}
+    const timer=setTimeout(()=>{
+      setSaving(null);
+      setNotice(tr("书签未保存，请重试","Bookmark was not saved. Try again."));
+    },2000);
+    return ()=>clearTimeout(timer);
+  },[items,saving]);
   const index=c.useMemo(()=>new Map(items.map((item,i)=>[item.id,i])),[items]);
   const close=()=>{search("");operation.current?.abort();setPending(false);setView(null);setNotice("");};
   const local=()=>document.getElementById("root")?.dataset.ceActiveThread===thread;
@@ -66,10 +107,23 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
     return term && at>22 ? "…"+value.slice(at-18,at+100) : (value.trim() || label(item)).slice(0,160);
   };
   const preview=view?.id!=null?items[index.get(view.id)]:null;
-  const ready=item=>item.isLoaded!==false || item.bookmarkId!=null;
+  const ready=item=>item.bookmarkId!=null || (!("bookmarkId" in item) && item.isLoaded!==false && !!item.id);
+  const marked=item=>saving && saving.id===(item.bookmarkId??item.id)?saving.value:!!item.isBookmarked;
+  const toggle=item=>{
+    if (!local() || saving) return;
+    if (!canSave || !ready(item)) {
+      setNotice(tr("提问或账号信息尚未就绪，请稍后重试","Waiting for message or account. Try again shortly."));
+      if (!ready(item)) Promise.resolve(onPreviewItem?.(item)).catch(()=>setNotice(tr("载入失败，请重试","Unable to load. Retry.")));
+      return;
+    }
+    const value=!item.isBookmarked;
+    const failed=()=>{setSaving(null);setNotice(tr("书签未保存，请重试","Bookmark failed. Try again."));};
+    setSaving({id:item.bookmarkId??item.id,value});
+    try {Promise.resolve(onBookmarkChange(item,value)).catch(failed);} catch {failed();}
+  };
   const label=item=>item.getLabel()?.trim() || (item.previewState==="unavailable"?
     tr("无法加载预览","Preview unavailable"):!ready(item)?tr("加载提问…","Loading…"):tr("附件消息","Attachment"));
-  const bookmark=item=>tr(item.isBookmarked?"移除书签":"添加书签",item.isBookmarked?"Remove bookmark":"Bookmark");
+  const bookmark=item=>tr(marked(item)?"移除书签":"添加书签",marked(item)?"Remove bookmark":"Bookmark");
   c.useLayoutEffect(()=>{
     const root=document.getElementById("root");
     const sync=()=>show(local());
@@ -83,7 +137,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
     const open=()=>{if(list) close();else {search("");setView("all");}return true;};
     const back=()=>{if (!view && !pending) return false;close();return true;};
     const outside=e=>{
-      if (!e.target.closest(".ce-outline,[data-ce-outline-title],.ce-message-save")) back();
+      if (!e.target.closest(".ce-outline,[data-ce-outline-title]")) back();
     };
     const escape=e=>{if (e.key==="Escape" && back()) {e.preventDefault();e.stopPropagation();}};
     window.__ceOpenOutline=open;
@@ -104,7 +158,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
   c.useEffect(()=>{
     if (!active) return;
     let frame, root, disposed=false;
-    const buttons=new Map();
+    const scrolled=()=>{brighten();schedule();};
     const update=()=>{
       frame=0;
       const top=root.getBoundingClientRect().top+64;
@@ -114,22 +168,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
         if (!index.has(id)) continue;
         first??=id;
         if (el.getBoundingClientRect().top<=top) last=id;
-        const bubble=el.matches("[data-user-message-bubble]")?el:el.querySelector("[data-user-message-bubble]");
-        const item=items[index.get(id)];
-        if (!bubble || !onBookmarkChange || buttons.has(bubble) || !ready(item)) continue;
-        const button=document.createElement("button");
-        button.type="button";
-        button.className="ce-message-save";
-        button.setAttribute("aria-label",bookmark(item));
-        button.setAttribute("aria-pressed",!!item.isBookmarked);
-        button.onclick=e=>{e.stopPropagation();if (local()) onBookmarkChange(item,!item.isBookmarked);};
-        const actions=[...el.querySelectorAll("button")].find(b=>!bubble.contains(b) &&
-          !b.classList.contains("ce-message-save") && b.querySelector("svg") && b.parentElement?.querySelectorAll("button").length>=2);
-        if (actions) actions.parentElement.append(button);
-        else bubble.after(button);
-        buttons.set(bubble,button);
       }
-      for (const [bubble,button] of buttons) if (!root.contains(bubble) || !button.isConnected) {button.remove();buttons.delete(bubble);}
       if (last || first) highlight(last || first);
     };
     const schedule=()=>{if (!frame) frame=requestAnimationFrame(update);};
@@ -138,7 +177,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
       if (disposed) return;
       root=scroll();
       if (!root) {frame=requestAnimationFrame(attach);return;}
-      root.addEventListener("scroll",schedule,{passive:true});
+      root.addEventListener("scroll",scrolled,{passive:true});
       observer.observe(root,{subtree:true,childList:true});
       update();
     };
@@ -147,10 +186,10 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
       disposed=true;
       observer.disconnect();
       cancelAnimationFrame(frame);
-      root?.removeEventListener("scroll",schedule);
-      buttons.forEach(button=>button.remove());
+      root?.removeEventListener("scroll",scrolled);
     };
-  },[active,index,scroll,onBookmarkChange]);
+  },[active,index,scroll]);
+  c.useEffect(()=>{stopWheel(true);},[active,thread,items.length]);
   c.useEffect(()=>{
     if (!origin) return;
     const timer=setTimeout(()=>setOrigin(null),6000);
@@ -221,30 +260,86 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
   const row=item=>h("div",{key:item.id,className:"ce-outline-row","aria-current":item.id===current,
     "data-preview":item.id},
     btn(h("span",null,excerpt(item)),()=>jump(item),{className:"ce-jump",disabled:pending}),
-    onBookmarkChange && btn(h("svg",{viewBox:"0 0 24 24",width:19,height:19,"aria-hidden":true},
-      h("path",{d:"M6 4Q6 3 7 3H17Q18 3 18 4V21L12 17L6 21Z",fill:item.isBookmarked?"currentColor":"none",stroke:"currentColor",strokeWidth:1.7})),
-      ()=>{if (local()) onBookmarkChange(item,!item.isBookmarked);},
-      {className:"ce-save","aria-label":bookmark(item),"aria-pressed":!!item.isBookmarked,disabled:!ready(item)}));
-  const pick=e=>{
-    const rect=e.currentTarget.getBoundingClientRect();
-    const i=Math.max(0,Math.min(items.length-1,Math.floor(items.length*(e.clientY-rect.top)/rect.height)));
-    setView({id:items[i].id,y:Math.max(80,Math.min(innerHeight-170,e.clientY-32))});
-  };
-  const rows=items.filter(e=>(view!=="saved" || e.isBookmarked) && (!term || text(e).toLocaleLowerCase().includes(term)));
+    list && onBookmarkChange && btn(h("svg",{viewBox:"0 0 24 24",width:19,height:19,"aria-hidden":true},
+      h("path",{d:"M6 4Q6 3 7 3H17Q18 3 18 4V21L12 17L6 21Z",fill:marked(item)?"currentColor":"none",stroke:"currentColor",strokeWidth:1.7})),
+      ()=>toggle(item),
+      {className:"ce-save","aria-label":bookmark(item),"aria-pressed":marked(item),
+        "aria-busy":!canSave||!ready(item)||saving?.id===(item.bookmarkId??item.id),disabled:!!saving}));
+  const count=Math.min(items.length,Math.max(1,Math.floor(screen/54)));
+  const selected=index.get(preview?.id??current)??0;
+  const first=Math.min(Math.max(0,selected-Math.floor(count/2)),items.length-count);
+  function point(d,i) {
+    if (!local() || !items[i]) return;
+    d.i=i;
+    setView({id:items[i].id,y:Math.max(56,Math.min(screen-165,d.lastY-30))});
+  }
+  function step(d,delta) {
+    const next=Math.max(0,Math.min(items.length-1,d.i+delta));
+    if (next===d.i) return false;
+    point(d,next);
+    const now=performance.now();
+    if (!d.tick || now-d.tick>=32) {
+      d.tick=now;
+      window.__ceOutlineTick?.(d.speed>.6);
+    }
+    return true;
+  }
+  function repeat(d) {
+    clearTimeout(d.timer);
+    if (!d.edge) return;
+    d.timer=setTimeout(()=>{
+      if (finger.current===d && local() && step(d,d.edge)) repeat(d);
+    },Math.max(50,Math.round(340/(1+d.speed*3))));
+  }
+  function move(e) {
+    const d=finger.current;
+    if (!d || d.id!==e.pointerId) return;
+    const dx=Math.abs(e.clientX-d.x),dy=Math.abs(e.clientY-d.y);
+    if (!d.scrolling) {
+      if (Math.max(dx,dy)<5) return;
+      if (dx>=dy) {stopWheel(true);return;}
+      d.scrolling=true;
+      point(d,d.i);
+    }
+    const diff=d.lastY-e.clientY;
+    const stamp=performance.now();
+    d.speed=Math.min(3,d.speed*.35+.65*Math.abs(diff)/Math.max(8,stamp-d.time));
+    d.lastY=e.clientY;
+    d.time=stamp;
+    if (diff*d.distance<0) d.distance=0;
+    d.distance+=diff;
+    const pitch=Math.max(6,20-8*d.speed);
+    const delta=Math.trunc(d.distance/pitch);
+    if (delta) {d.distance-=delta*pitch;step(d,delta);}
+    const band=Math.min(28,d.rect.height/4);
+    const edge=d.lastY<d.rect.top+band&&d.i<items.length-1?1:
+      d.lastY>d.rect.bottom-band&&d.i>0?-1:0;
+    if (edge!==d.edge) {d.edge=edge;repeat(d);}
+  }
+  const rows=items.filter(e=>(view!=="saved" || marked(e)) && (!term || text(e).toLocaleLowerCase().includes(term)));
   return portal(h("div",{className:"ce-outline"},
-    items.length>=2 && !list && h("button",{type:"button",className:"ce-rail","aria-label":tr("对话目录","Conversation outline"),
-      style:{height:"min(48dvh,"+Math.max(90,items.length*17)+"px)"},
-      onPointerDown:e=>{finger.current=[e.clientX,e.clientY];e.currentTarget.setPointerCapture(e.pointerId);},
-      onPointerMove:e=>{
-        if (!finger.current) return;
-        const [x,y]=finger.current;
-        if (Math.abs(e.clientX-x)>Math.max(6,Math.abs(e.clientY-y))) finger.current=null;
-        else if (Math.abs(e.clientY-y)>5) pick(e);
+    items.length>0 && h("button",{ref:rail,type:"button",className:"ce-rail","aria-label":tr("对话目录","Conversation outline"),
+      style:{height:Math.min(screen/3,Math.max(44,count*18))+"px",pointerEvents:list?"none":undefined},
+      "data-top":first>0,"data-bottom":first+count<items.length,tabIndex:list?-1:0,
+      onPointerDown:e=>{
+        if (e.isPrimary===false || finger.current) {stopWheel(true);return;}
+        const rect=e.currentTarget.getBoundingClientRect();
+        const offset=Math.min(count-1,Math.max(0,Math.floor((e.clientY-rect.top)*count/rect.height)));
+        finger.current={id:e.pointerId,x:e.clientX,y:e.clientY,lastY:e.clientY,i:first+offset,
+          rect,speed:0,distance:0,time:performance.now(),edge:0};
+        brighten();
+        e.currentTarget.setPointerCapture(e.pointerId);
       },
-      onPointerCancel:()=>{finger.current=null;},
-      onPointerUp:e=>{if(finger.current) pick(e);finger.current=null;},
+      onPointerMove:move,
+      onPointerCancel:()=>stopWheel(true),
+      onLostPointerCapture:()=>stopWheel(true),
+      onPointerUp:e=>{
+        const d=finger.current;
+        if (d && d.id===e.pointerId && !d.scrolling) point(d,d.i);
+        stopWheel();
+      },
       onClick:e=>{if (!e.detail) setView("all");}
-    },items.map(item=>h("i",{key:item.id,"data-active":item.id===(preview?.id || current),"data-saved":!!item.isBookmarked}))),
+    },items.slice(first,first+count).map(item=>h("i",{key:item.id,"data-active":item.id===items[selected]?.id,"data-saved":marked(item)}))),
     (list || preview) && h("section",{ref:panel,className:"ce-outline-pop",style:preview?{top:view.y,left:26}:undefined},
       list && h("header",null,btn(tr("全部提问","All"),()=>setView("all"),{"aria-pressed":view==="all"}),
         btn(tr("书签","Bookmarks"),()=>setView("saved"),{"aria-pressed":view==="saved"}),
@@ -252,6 +347,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
       list && h("input",{type:"search",value:query,className:"ce-outline-search",
         placeholder:tr("搜索本对话中我的提问","Search my messages"),
         "aria-label":tr("搜索我的提问","Search my messages"),onChange:e=>search(e.target.value)}),
+      list && !canSave && h("p",{role:"status"},tr("正在载入书签…","Loading bookmarks…")),
       list && searching && h("p",{role:"status"},tr("正在搜索历史提问…","Searching history…")),
       list && incomplete && btn(tr("部分历史未加载，点此重试","Some history unavailable. Retry"),()=>{receive(null);reload(i=>i+1);}),
       preview?row(preview):h("div",{className:"ce-outline-rows"},rows.length?rows.map(row):
