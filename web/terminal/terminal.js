@@ -133,11 +133,12 @@
     const name = theme === "light" ? "light" : "dark";
     document.documentElement.dataset.theme = name;
     term.options.theme = themes[name];
+    if(reader){reader.first=-1;reader.nodes=null;paint();}
   }
 
   function geometry() {
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => {
+    clearTimeout(frame);
+    frame = setTimeout(() => {
       if (!port || viewport.clientWidth < 24 || viewport.clientHeight < 16) return;
       fit.fit();
       clearPick();paint();
@@ -146,7 +147,7 @@
       if (signature === lastGeometry) return;
       lastGeometry = signature;
       send("resize", { cols, rows });
-    });
+    },lastGeometry?110:0);
   }
 
   function configure(data) {
@@ -182,7 +183,7 @@
         configure(packet.data);
         break;
       case "reset":
-        if(reader)positions.set(tabId,reader);
+        if(reader){reader.nodes=null;positions.set(tabId,reader);}
         reader=positions.get(packet.data)||null;
         positions.delete(packet.data);
         if(reader)reader.first=-1;
@@ -320,7 +321,9 @@
     if(range&&reader){
       const lines=[];
       for(let i=Math.floor(range[0]/reader.cols);i<Math.ceil(range[1]/reader.cols);i++)
-        lines.push(slice(reader.lines[i],...bounds(i)));
+        if(i>Math.floor(range[0]/reader.cols)&&reader.lines[i].isWrapped)
+          lines[lines.length-1]+=slice(reader.lines[i],...bounds(i));
+        else lines.push(slice(reader.lines[i],...bounds(i)));
       text=lines.join("\n");
     }
     if(text)send("copy",{text});
@@ -341,30 +344,93 @@
     selection.hidden=false;
   }
   function stopScroll(){
-    clearTimeout(finger?.timer);finger=null;cancelAnimationFrame(inertia);
+    clearTimeout(finger?.timer);finger=null;cancelAnimationFrame(inertia);inertia=0;
+  }
+  function freeze(line){
+    // The bundled xterm recycles buffer lines on scroll. Its compact clone preserves cell attributes.
+    if(line._line?.clone)line._line=line._line.clone();
+    return line;
+  }
+  function color(c,fg){
+    const value=fg?c.getFgColor():c.getBgColor();
+    if(fg?c.isFgRGB():c.isBgRGB())return "#"+value.toString(16).padStart(6,"0");
+    if(!(fg?c.isFgPalette():c.isBgPalette()))return fg?"var(--text)":"var(--surface)";
+    const palette=term._core?._themeService?.colors?.ansi;
+    const index=fg&&c.isBold()&&value<8&&term.options.drawBoldTextInBrightColors?value+8:value;
+    return palette?.[index]?.css||themes[document.documentElement.dataset.theme||"dark"][
+      ["black","red","green","yellow","blue","magenta","cyan","white"][index%8]];
+  }
+  function drawRow(line,i,h,unit){
+    const div=document.createElement("div");
+    div.style.height=h+"px";
+    const [a,b]=range?bounds(i):[0,0];
+    let style="",span,start=0,content="";
+    const finish=end=>{
+      if(!span)return;
+      span.textContent=content;
+      span.style.width=((end-start)*unit)+"px";
+      div.append(span);
+    };
+    for(let j=0;j<Math.min(reader.cols,line.length);j++){
+      const c=line.getCell(j);
+      if(!c||!c.getWidth())continue;
+      const selected=j>=a&&j<b;
+      const key=c.fg+":"+c.bg+":"+selected;
+      if(key!==style){
+        finish(j);
+        span=document.createElement(selected?"mark":"span");style=key;start=j;content="";
+        span.style.color=color(c,!c.isInverse());
+        if(!selected)span.style.backgroundColor=color(c,!!c.isInverse());
+        if(c.isBold())span.style.fontWeight="bold";
+        if(c.isItalic())span.style.fontStyle="italic";
+        if(c.isDim())span.style.opacity=".6";
+        if(c.isUnderline())span.style.textDecoration="underline";
+      }
+      content+=c.isInvisible()?" ":c.getChars()||" ";
+    }
+    finish(Math.min(reader.cols,line.length));
+    return div;
   }
   function paint(){
     layer.hidden=latest.hidden=!reader;
     if(!reader){layer.replaceChildren();return;}
-    const h=height(),start=Math.max(0,Math.floor(reader.top)-2);
+    const h=height(),start=Math.max(0,Math.floor(reader.top)-4);
     layer.style.transform="translate3d(0,"+((start-reader.top)*h)+"px,0)";
-    if(reader.first===start&&reader.pick===range&&reader.h===h&&reader.rows===term.rows)return;
-    Object.assign(reader,{first:start,pick:range,h,rows:term.rows});
+    const unit=box().width/term.cols;
+    if(reader.first===start&&reader.pick===range&&reader.h===h&&reader.rows===term.rows&&reader.unit===unit)return;
+    const cache=reader.pick===range&&reader.h===h&&reader.unit===unit?reader.nodes:null;
+    const nodes=new Map();
+    Object.assign(reader,{first:start,pick:range,h,rows:term.rows,unit,nodes});
     layer.style.lineHeight=h+"px";
-    const visible=[];
-    for(let i=start;i<Math.min(reader.lines.length,start+term.rows+6);i++){
-      const div=document.createElement("div"),line=reader.lines[i];
-      div.style.height=h+"px";
-      const [a,b]=range?bounds(i):[0,0];
-      if(a<b){
-        const mark=document.createElement("mark");mark.textContent=slice(line,a,b);
-        div.append(slice(line,0,a),mark,slice(line,b,reader.cols));
-      }else div.textContent=slice(line,0,reader.cols);
-      visible.push(div);
+    const end=Math.min(reader.lines.length,start+term.rows+10);
+    for(let i=start;i<end;i++){
+      const line=reader.lines[i];
+      const div=cache?.get(line)||drawRow(line,i,h,unit);
+      nodes.set(line,div);
     }
-    layer.replaceChildren(...visible);
+    for(const el of [...layer.children])if(!cache||!nodes.has(el.row))el.remove();
+    let cursor=layer.firstChild;
+    for(const [line,node] of nodes){
+      node.row=line;
+      if(node!==cursor)layer.insertBefore(node,cursor);
+      cursor=node.nextSibling;
+    }
   }
   function loadPage(data){
+    if(!data?.rows?.length||!reader)return appendPage(data);
+    const original=reader;
+    const parser=new Terminal({cols:reader.cols,rows:data.rows.length,scrollback:0,allowProposedApi:true});
+    // capture-pane -e emits SGR; do not interpret any other terminal controls.
+    const source=data.rows.map(row=>row.replace(/\x1b(?!\[[0-9:;]*m)|[\x00-\x1a\x1c-\x1f]/g,"")).join("\r\n");
+    parser.write(source,()=>{
+      if(original===reader){
+        const rows=data.rows.map((_,i)=>freeze(parser.buffer.active.getLine(i)));
+        appendPage({...data,rows});
+      }
+      parser.dispose();
+    });
+  }
+  function appendPage(data){
     waiting=false;
     if(!reader||data?.offset!==undefined&&data.offset!==reader.loaded)return;
     if(!data?.rows?.length||reader.pane&&reader.pane!==data.pane||data.offset!==reader.loaded){
@@ -385,7 +451,7 @@
       if(dy>=0)return;
       const b=term.buffer.active;
       if(!b.baseY&&!tmux){showStatus("已到历史开头");return;}
-      const lines=Array.from({length:b.length},(_,i)=>b.getLine(i).translateToString(true));
+      const lines=Array.from({length:b.length},(_,i)=>freeze(b.getLine(i)));
       reader={lines,cols:term.cols,top:b.baseY,loaded:0,more:tmux,limit:b.baseY};
     }
     const top=reader.top+dy/height();
@@ -398,18 +464,20 @@
   }
   viewport.addEventListener("contextmenu",e=>e.preventDefault(),true);
   viewport.addEventListener("touchstart",e=>{
+    const stopped=!!inertia||!!reader;
     stopScroll();
-    if(e.touches.length!==1)return;
     e.stopImmediatePropagation();
+    if(e.cancelable)e.preventDefault();
+    if(e.touches.length!==1)return;
     const {clientX:x,clientY:y}=e.touches[0];
-    const f=finger={x,y,last:y,time:performance.now(),velocity:0};
+    const f=finger={stopped,x,y,last:y,time:performance.now(),velocity:0};
     f.timer=setTimeout(()=>{
       if(finger!==f)return;
       f.start=cell(x,y);
       select(f.start,1);
       selection.hidden=false;
     },420);
-  },{capture:true,passive:true});
+  },{capture:true,passive:false});
   viewport.addEventListener("touchmove",e=>{
     const f=finger;if(!f)return;
     e.stopImmediatePropagation();
@@ -420,7 +488,7 @@
       select(start,Math.abs(end-f.start)+1);
       return;
     }
-    if(!f.moved&&Math.hypot(x-f.x,y-f.y)<6)return;
+    if(!f.moved&&Math.hypot(x-f.x,y-f.y)<4)return;
     if(!f.moved)clearPick();clearTimeout(f.timer);f.moved=true;
     const now=performance.now(),dy=f.last-y;
     f.velocity=.35*f.velocity+.65*dy/Math.max(8,now-f.time);
@@ -429,13 +497,20 @@
   viewport.addEventListener("touchend",e=>{
     const f=finger;if(!f)return;
     stopScroll();
-    if(f.start==null&&!f.moved){clearPick();if(!reader)term.focus();return;}
     e.stopImmediatePropagation();if(e.cancelable)e.preventDefault();
+    if(f.start==null&&!f.moved){
+      const end=e.changedTouches?.[0];
+      const tap=!end||Math.hypot(end.clientX-f.x,end.clientY-f.y)<4;
+      clearPick();
+      if(active&&tap&&!f.stopped&&!reader&&performance.now()-f.time<420)term.focus();
+      return;
+    }
     if(f.start!=null||performance.now()-f.time>100)return;
     let last=performance.now();
     const roll=now=>{
       const dt=Math.max(1,Math.min(48,now-last));last=now;
       f.velocity*=Math.exp(-dt/205);
+      inertia=0;
       if(Math.abs(f.velocity)<.05)return;
       scrolled(f.velocity*dt);if(!reader)return;inertia=requestAnimationFrame(roll);
     };
@@ -460,6 +535,11 @@
     else input(keyMap[name]);
     term.focus();
   });
+  function keyHint(){
+    keys.classList.toggle("more",keys.scrollWidth-keys.clientWidth-keys.scrollLeft>2);
+  }
+  keys.addEventListener("scroll",keyHint,{passive:true});
+  new ResizeObserver(keyHint).observe(keys);
   new ResizeObserver(geometry).observe(viewport);
   window.visualViewport?.addEventListener("resize", geometry);
   setActive(false);

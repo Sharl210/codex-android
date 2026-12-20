@@ -86,11 +86,15 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
       target.dispatchEvent(new TouchEvent(type,{touches,bubbles:true,cancelable:true}));
     };
     emit("active",true);
-    emit("output",btoa("test line\\r\\n".repeat(120)+"partial"));
+    let keyboardFocus=0;
+    document.querySelector(".xterm-helper-textarea").addEventListener("focus",()=>keyboardFocus++);
+    emit("output",btoa("\\x1b[34mtest line\\x1b[0m\\r\\n".repeat(120)+"partial"));
   `);
   await waitFor('packets.some(p=>p.type==="rendered")');
   await run('touch("touchstart",200);touch("touchmove",207)');
   assert.equal(await run('!paper.hidden && Math.abs(new DOMMatrix(getComputedStyle(paper).transform).m42 % 1)<0.1 && paper.style.transform.includes("px")'),true);
+  assert.equal(await run('keyboardFocus'),0);
+  assert.equal(await run('getComputedStyle(paper.querySelector("span")).color'),"rgb(39, 90, 161)");
   const pos=await run('paper.style.transform');
   await run('touch("touchmove",209)');
   assert.notEqual(await run('paper.style.transform'),pos);
@@ -100,9 +104,11 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   await pause(60);
   await run('touch("touchstart",210);touch("touchmove",240);touch("touchend")');
   await waitFor('packets.some(p=>p.type==="scrollback")');
-  await run('emit("scrollback",{rows:Array(100).fill("retained output"),pane:"%1",offset:0,size:100})');
+  await run('emit("scrollback",{rows:Array(100).fill("\\x1b[31mretained output\\x1b[0m"),pane:"%1",offset:0,size:100})');
   await waitFor('!paper.hidden&&paper.textContent.includes("retained output")');
   assert.equal(await run('packets.filter(p=>p.type==="input").length'),0);
+  assert.equal(await run('keyboardFocus'),0);
+  assert.equal(await run('getComputedStyle(paper.querySelector("span")).color'),"rgb(168, 40, 50)");
 
   const html = '<!doctype html><html lang="zh"><meta name="viewport" content="width=device-width,initial-scale=1">'+
     '<style>body{margin:0} [data-ce-header]{display:flex;height:44px} :root{--ce-bg-primary:white;--ce-border:#dedede}'+
@@ -224,6 +230,17 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   await waitFor('selected().dataset.tab==="B1"');
   await run('rail.children[3].click()');
   await waitFor('selected().dataset.tab==="B4" && rail.scrollLeft>0');
+  await run('press("更多")');
+  const hit=await run(`(()=>{
+    const r=host.querySelector("form input").getBoundingClientRect();
+    const x=r.x+r.width/2,y=r.y+r.height/2;
+    return {x,y,covered:document.elementFromPoint(x,y).classList.contains("ce-b-shield")};
+  })()`);
+  assert.equal(hit.covered,true);
+  for(const type of ["mousePressed","mouseReleased"])
+    await call("Input.dispatchMouseEvent",{type,x:hit.x,y:hit.y,button:"left",clickCount:1});
+  await waitFor('host.querySelector(".ce-b-sheet").hidden');
+  assert.equal(await run('document.activeElement===host.querySelector("form input")'),false);
   await run('press("共享")');
   assert.equal(await run('let sheet=host.querySelector(".ce-b-sheet");!sheet.hidden && sheet.scrollWidth<=sheet.clientWidth'),true);
   await run('press("当前账号全部 AI")');

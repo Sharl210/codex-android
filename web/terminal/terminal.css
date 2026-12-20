@@ -109,3 +109,7 @@ footer button { flex: 1 0 auto; min-width: 33px; height: 38px; padding-inline: 7
 #paper mark {background:var(--selected);color:inherit}
 #follow {flex:none;padding:0 6px;font-size:12px;min-height:36px}
 #take {white-space:nowrap}
+
+#paper span,#paper mark {display:inline-block;vertical-align:top;white-space:pre;}
+#keys.more {mask-image:linear-gradient(to right,black calc(100% - 22px),transparent);}
+#follow {margin-left:4px;border-left:1px solid var(--line);white-space:nowrap;}

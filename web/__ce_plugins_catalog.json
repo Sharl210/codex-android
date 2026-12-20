@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "tag": "plugins-v2.4.0",
+  "tag": "plugins-v2.5.0",
   "plugins": [
     {
       "id": "craft-anything",
@@ -103,7 +103,7 @@
       "license": "MIT",
       "source": "upstream-package",
       "minAppVersion": "26.51215.12",
-      "archiveUrl": "https://github.com/Sharl210/antigravity-android-plugins/releases/download/plugins-v2.4.0/github-2.1.1-android.zip",
+      "archiveUrl": "https://github.com/Sharl210/antigravity-android-plugins/releases/download/plugins-v2.5.0/github-2.1.1-android.zip",
       "sha256": "676df6f984b067ffc11744c6c63d3992c9f55e92ae317106a9e59d2d5bb75e83",
       "modules": {}
     },
@@ -291,7 +291,7 @@
       "id": "chrome-devtools-plugin",
       "name": "chrome-devtools-plugin",
       "title": "Chrome DevTools · Live Browser",
-      "version": "2.4.0-android",
+      "version": "2.5.0-android",
       "icon": "globe",
       "shortEs": "Automatización Chromium headless ARM64, inspección DOM/red y capturas",
       "shortEn": "Browse, inspect and share individual Chromium tabs with chats.",
@@ -301,11 +301,11 @@
       "descriptionAr": "أتمتة متصفح Chromium الأصلي على أندرويد ARM64 وفحص عناصر الصفحة وطلبات الشبكة والتقاط الشاشة وتدقيق الأداء عبر بروتوكول CDP.",
       "license": "Apache-2.0",
       "source": "source",
-      "minAppVersion": "26.51215.20",
-      "archiveUrl": "https://github.com/Sharl210/antigravity-android-plugins/releases/download/plugins-v2.4.0/chrome-devtools-plugin-2.4.0-android.zip",
-      "sha256": "6e2c90de2bd3e661d117df4408049bca25532a1fea7fc6b1a8034b00801b1684",
+      "minAppVersion": "26.51215.21",
+      "archiveUrl": "https://github.com/Sharl210/antigravity-android-plugins/releases/download/plugins-v2.5.0/chrome-devtools-plugin-2.5.0-android.zip",
+      "sha256": "0e624056ad269b50dd67d96b00dc0efd7dac3766b8b5cf734e915694314dc636",
       "modules": {
-        "browser.cjs": "b1c161a3d12d43e2665f04ff163211fcbcb753efe50e9f69565cb4822e756043",
+        "browser.cjs": "201b7f4f7bf974dfc25765220edcab1acaa27979a30c4074b682ee614bfe104b",
         "pipe.cjs": "fb4cd123ac98c5c4ea8e596c8a04b393aef73cfa213199f28405f9b3e2fd79ef"
       },
       "shortZh": "在右栏打开 Chromium 标签，选取元素或共享给对话",
@@ -326,7 +326,7 @@
       "license": "Apache-2.0",
       "source": "upstream-package",
       "minAppVersion": "26.51215.12",
-      "archiveUrl": "https://github.com/Sharl210/antigravity-android-plugins/releases/download/plugins-v2.4.0/android-cli-plugin-1.0.16625373-android.zip",
+      "archiveUrl": "https://github.com/Sharl210/antigravity-android-plugins/releases/download/plugins-v2.5.0/android-cli-plugin-1.0.16625373-android.zip",
       "sha256": "a5723fe56ebf94befc524a3c1aba4db40cb2db584f3ad1e1fb54ff0dd0a03bd2",
       "modules": {}
     },

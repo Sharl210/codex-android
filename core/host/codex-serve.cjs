@@ -1552,6 +1552,10 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    if(pathname==="/api/native/site-item"&&req.method==="POST"){
+      if(!configCap||req.headers["x-ce-config"]!==configCap||req.headers.origin)return sendJson(res,403,{ok:false});
+      return sendJson(res,200,await browserHost.localCookie(await readJsonBody(req)));
+    }
     if(pathname==="/api/native/file-roots" && req.method==="GET"){
       if(!configCap||req.headers["x-ce-config"]!==configCap||req.headers.origin)return sendJson(res,403,{ok:false});
       return sendJson(res,200,{items:await fileProjects()});

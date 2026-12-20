@@ -1233,6 +1233,8 @@
       const stages={
         connect:["主对话连接失败","Connection unavailable"],history:["无法读取主对话历史","History unavailable"],
         create:["无法创建临时会话","Cannot start a side chat"],inject:["无法载入当前轮次","Cannot load the current turn"],
+        invalid:["临时会话信息不完整","Incomplete side chat response"],
+        sync:["临时会话同步失败，重试将继续使用此会话","Side chat sync failed. Retry to reconnect."],
         mount:["侧聊界面加载失败","Side chat view unavailable"]
       };
       const report = e => {
@@ -1283,13 +1285,21 @@
           stage="create";
           if(!chat.id){
             const child=await bridge.create(snapshot);
+            stage="invalid";
             if(!child?.conversationId||child.conversationId===parentId||
-              child.hostId!=="local"||child.persistent!==false)throw Error(error);
+              child.hostId!=="local"||child.persistent!==false)throw Error("Invalid child");
             chat.id=child.conversationId;
             if(!current())return release();
-            if(child.creation?.firstTurn?.status==="not-started"){
-              await release();chat.id=null;throw Error(error);
-            }
+            chat.sync=child.creation?.firstTurn?.status==="not-started";
+          }
+          if(chat.sync){
+            stage="sync";
+            const cache=await bridge.history(chat.id,true);
+            try{
+              if(!cache||!Array.isArray(cache.turns))throw Error("Sync failed");
+              chat.sync=false;
+            }finally{cache?.[Symbol.dispose]?.();}
+            if(!current())return;
           }
           stage="inject";
           chat.remaining??=Array.from(window.__ceSideHistory.batches([],snapshot.prefix));
@@ -1299,15 +1309,15 @@
             if(!current())return;
           }
           stage="mount";
-          header.hidden=false;save.disabled=false;ready=true;
           status.textContent="";
           bridge.mount({...chat});
+          header.hidden=false;save.disabled=false;ready=true;
         } catch (e) {
           if (!current()) return;
           if(!chat.id)snapshot=null;
           header.hidden=!chat.id;
           const retry=()=>connect(window.__ceNativeSide?.get(parentId));
-          if((stage==="history"||stage==="connect")&&retries++<2){
+          if((stage==="history"||stage==="connect"||stage==="sync")&&retries++<2){
             waitTimer=setTimeout(()=>{if(current())retry();},350*retries);
             return;
           }

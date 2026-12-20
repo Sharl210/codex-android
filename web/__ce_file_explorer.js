@@ -233,8 +233,19 @@
     async function selectProject(){
       const box=popup(lang("本机目录","Local folders"));
       disclosure(breadcrumb.querySelector("button"),box);
-      const {items}=await projects();
+      box.style.height="min(60dvh,420px)";
+      const note=element("bdi",null,copy.loading);
+      box.append(note);
+      let items;
+      try{({items}=await projects());}
+      catch{
+        if(menu!==box||!box.open)return;
+        note.textContent=lang("无法读取目录","Could not load folders");
+        option(box,lang("重试","Retry"),selectProject);
+        return;
+      }
       if(menu!==box||!box.open)return;
+      note.remove();
       for(const item of items){
         const title=item.kind==="data"?lang("应用内部数据","App data"):
           item.kind==="external"?lang("Android 外部专属目录","Android app directory"):

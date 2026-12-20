@@ -157,6 +157,19 @@ public final class AndroidBridge {
     }
 
     @JavascriptInterface
+    public boolean siteItem(String token,String callback,String scope,String key,String info) {
+        if(!isAuthorized(token)||callback==null||!callback.matches("cookie_[a-zA-Z0-9_-]+")||scope==null||key==null)return false;
+        MainActivity host=MainActivity.activeActivity;
+        if(host==null)return false;
+        mainHandler.post(()->{
+            if(isAuthorized(token)&&host==MainActivity.activeActivity&&host.hasWindowFocus())
+                new SiteItemDialog(host,engine,scope,key,info,()->emitPluginCallback(callback,"{}")).show();
+            else emitPluginCallback(callback,"{}");
+        });
+        return true;
+    }
+
+    @JavascriptInterface
     public boolean browserPasswords(String token,String scope,String site) {
         if(!isAuthorized(token)||scope==null||!scope.matches("[a-f0-9]{64}"))return false;
         MainActivity host=MainActivity.activeActivity;

@@ -40,7 +40,7 @@ final class Sessions {
         if(!session.matches("ce-[0-9a-f]{32}")||offset<0||offset>Integer.MAX_VALUE-256)throw new SecurityException();
         String target=" -t '="+session+":'";
         return "tmux display-message -p"+target+" '#{pane_id} #{history_size} #{pane_current_path}' && "+
-            "exec tmux capture-pane -p"+target+" -S -"+(offset+256)+" -E -"+(offset+1);
+            "exec tmux capture-pane -pe"+target+" -S -"+(offset+256)+" -E -"+(offset+1);
     }
     static String history(Session ssh,String session,int offset)throws Exception{
         ChannelExec op=(ChannelExec)ssh.openChannel("exec");

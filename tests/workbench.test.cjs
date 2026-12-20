@@ -443,3 +443,31 @@ test("app windows do not request screenshot blocking",()=>{
       assert.doesNotMatch(fs.readFileSync(path.join(root,name),"utf8"),/FLAG_SECURE|setRecentsScreenshotEnabled\(false|setSecure\(true/,name);
   }
 });
+
+test("temporary side chat reuses child across a failed sync and injects only once",async t=>{
+  const w=page();t.after(()=>w.close());
+  const src=fragment(read("web/__ce_workbench.js"),"const sideChats = new Map()","function setTool(");
+  w.eval(read("web/__ce_recover_fork.js"));
+  let forks=0,sync=0,mount=0,injected=0;
+  const bridge={
+    async history(id){
+      if(id==="parent")return {isComplete:true,turns:[{id:"p",status:"inProgress",items:[{type:"agentMessage",text:"working"}]}]};
+      if(!sync++)throw Error("loading");
+      return {isComplete:true,turns:[]};
+    },
+    async create(){forks++;return {conversationId:"child",persistent:false,hostId:"local",creation:{firstTurn:{status:"not-started"}}};},
+    mount(chat){assert.equal(chat.id,"child");mount++;}
+  };
+  w.__ceNativeSide=new Map([["parent",bridge]]);
+  w.__ceSideRequest=async(method,p)=>{assert.equal(method,"thread/inject_items");assert.equal(p.threadId,"child");injected++;};
+  const start=w.eval(`(()=>{
+    const locale="zh",loading="load",threadId="parent",chatBody=document.body;
+    const element=(name,cls)=>Object.assign(document.createElement(name),{className:cls});
+    const button=(text,onclick)=>Object.assign(element("button"),{textContent:text,onclick});
+    ${src}
+    return startSideChat;
+  })()`);
+  start();start();
+  await wait(500);
+  assert.deepEqual([forks,sync,mount,injected],[1,2,1,1]);
+});

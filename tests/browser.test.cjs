@@ -212,6 +212,7 @@ test("browser submits IME, persists bookmarks and UA independently of history an
   press("更多");press("历史",sheet);press("清除全部历史",sheet);press("清除",sheet);
   assert.equal(stored().history.length,0);
   assert.equal(books.length,2);app.back();
+  assert.match(sheet.textContent,/凭据/);app.back();
   press("更多");press("书签",sheet);await sleep(25);
   const search=sheet.querySelector("input");
   search.value="Revised";search.dispatchEvent(new w.Event("input"));
@@ -222,7 +223,7 @@ test("browser submits IME, persists bookmarks and UA independently of history an
   press("编辑",sheet);sheet.querySelector("input").value="Revised on mobile";press("保存",sheet);
   await sleep(25);
   assert.equal(books[0].title,"Revised on mobile");
-  app.back();press("书签");press("取消收藏",sheet);
+  app.back();app.back();press("书签");press("取消收藏",sheet);
   await sleep(25);
   assert.deepEqual(Array.from(books,b=>b.title),["Previous"]);
   assert.equal(host.querySelector('[aria-label="书签"]').getAttribute("aria-pressed"),"false");

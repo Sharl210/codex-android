@@ -510,7 +510,7 @@ public final class TerminalPanel {
             cwd=dest==null?workspace.getAbsolutePath():dest.optString("cwd",dest.optString("dir"));
             identity=dest==null?"":dest.optString("identity");
             name=dest==null?(rootMode?"ROOT":tr("本机","Local")):dest.optString("name","SSH");
-            lastStatus=tr("正在启动…","Starting…");
+            lastStatus=name+" · "+(remote!=null?tr("正在连接…","Connecting…"):tr("正在启动…","Starting…"));
             requestedSize=new Size(80,24);
         }
         void start(){

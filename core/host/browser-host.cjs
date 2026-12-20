@@ -296,6 +296,7 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
     }catch(e){
       const error=/Bookmark changed/.test(e.message)?"bookChanged":
         /Address already bookmarked/.test(e.message)?"duplicate":
+        /Cannot locate control/.test(e.message)?"control":
         /Page changed|Tab unavailable/.test(e.message)?"stale":
         /Invalid URL|Address unavailable|web address/.test(e.message)?"url":input.action==="books"?"bookError":"unavailable";
       return {state,error};
@@ -304,11 +305,25 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
   let queue=Promise.resolve();
   function ui(body){
     const owner=accountId();
+    if(body.action==="frame"&&owner===activeOwner)return handle(body);
     const run=queue.then(()=>owner===accountId()?handle(body):{state,error:"account"});
     queue=run.catch(()=>{});
     return run;
   }
   refresh();
-  return {ui,refresh};
+  function localCookie(body){
+    const instance=plugin,owner=accountId();
+    const valid=()=>instance&&instance===plugin&&owner===activeOwner&&owner===accountId()&&body.scope===scopeOf(owner);
+    const run=queue.then(async()=>{
+      if(!valid())return {error:"account"};
+      try{
+        const result=await instance.localCookie(body);
+        return valid()?result:{error:"account"};
+      }catch{return {error:"changed"};}
+    });
+    queue=run.catch(()=>{});
+    return run;
+  }
+  return {ui,refresh,localCookie};
 }
 module.exports={createBrowserHost};

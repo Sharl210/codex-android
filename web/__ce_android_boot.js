@@ -317,6 +317,13 @@
     }
   }
   window.__ceApplyThemeFromParent = applyResolvedTheme;
+  window.__ceSiteItem=(scope,key,info)=>new Promise((resolve,reject)=>{
+    const id="cookie_"+crypto.randomUUID();
+    pendingCallbacks[id]=resolve;
+    if(!getBridge()?.siteItem?.(BRIDGE_TOKEN,id,scope,key,info)){
+      delete pendingCallbacks[id];reject(Error("unavailable"));
+    }
+  });
   window.__cePasswords=(scope,url)=>getBridge()?.browserPasswords?.(BRIDGE_TOKEN,scope,/^https?:/.test(url)?new URL(url).origin:"");
   window.__cePageKeyboard=()=>getBridge()?.pageKeyboard?.(BRIDGE_TOKEN);
 
