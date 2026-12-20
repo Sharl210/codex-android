@@ -1004,16 +1004,16 @@
           if (ax<dy*1.08 && ax<13) return;
           if (ax<dy*.93) return end(true);
           const rtl=getComputedStyle(root).direction==="rtl";
-          // A second drag may catch a panel partway through its transition.
-          const moving=[left.outer,right.outer].find(p=>p.getAnimations?.().some(a=>a.transitionProperty==="transform"));
-          if (!d.edge) d.edge=moving?(moving===left.outer?"left":"right"):((dx>0)!==rtl?"left":"right");
+          // A closing drawer on the opposite side can still be animating.
+          if (!d.edge) d.edge=(dx>0)!==rtl?"left":"right";
           d.sign=(d.edge==="left")!==rtl?1:-1;
           const panel=d.edge==="left"?left.outer:right.outer;
-          if (!d.opening && dx*d.sign>0 && panel!==moving) return end(true);
+          const moving=panel.getAnimations?.().some(a=>a.transitionProperty==="transform");
+          if (!d.opening && dx*d.sign>0 && !moving) return end(true);
           d.panel=panel;
           d.width=panel.offsetWidth || 1;
           d.start=d.opening?0:d.width;
-          if (panel===moving) {
+          if (moving) {
             const bounds=panel.getBoundingClientRect();
             d.start=Math.max(0,Math.min(d.width,d.sign>0?bounds.right:innerWidth-bounds.left));
           }

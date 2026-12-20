@@ -10,7 +10,7 @@ const web = path.resolve(__dirname, "../web");
 const read = name => fs.readFileSync(path.join(web, name), "utf8");
 const pause = ms => new Promise(done => setTimeout(done, ms));
 
-test("phone tool tabs stay reachable across relayout and background updates", {
+test("phone header, reversing swipes and tool tabs stay usable across relayouts", {
   skip: !process.env.CHROME || !process.env.CE_PLUGIN_TEST, timeout: 45000
 }, async t => {
   const {launch} = require(path.resolve(process.env.CE_PLUGIN_TEST, "pipe.cjs"));
@@ -102,6 +102,56 @@ test("phone tool tabs stay reachable across relayout and background updates", {
     const workbench = __ceMountWorkbench({locale:"zh",workspace:"/demo",pushBack(){},popBack(){},
       engineStatus:()=>engineState,prepareEngine(){confirmations++;engineState="updating";return true;},
       remoteFiles:async()=>({hosts:[]}),positionTerminal:()=>true});
+    workbench.sync();
+    const touch=(type,x,y)=>{
+      const event=new Event("touch"+type,{bubbles:true,cancelable:true});
+      Object.defineProperty(event,"touches",{value:type==="cancel"?[]:[{clientX:x,clientY:y}]});
+      document.querySelector("#root").dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const header=document.querySelector("[data-ce-header]");
+    const headerLayout=()=>Array.from(header.querySelectorAll("button")).filter(b=>b.offsetWidth).map(b=>
+      [b.getAttribute("aria-label")||b.textContent.slice(0,4),b.offsetWidth,b.offsetHeight,
+       b.getBoundingClientRect().right,b.querySelector("rect")?.getAttribute("x")]);
+    true;
+  `);
+  const home=await run("headerLayout()");
+  assert.deepEqual(home.map(b=>b[0]),["会话","最近会话","更多","子代理","工具"]);
+  assert.ok(home.every(b=>b[1]>=44&&b[2]>=44));
+  assert.equal(home[0][4],"3");
+  assert.equal(home.at(-1)[4],"15");
+  // Force layout while the opposite panel is still in its closing transition.
+  for(const width of [320,360,393,430]) {
+    await resize(width);
+    const drags=await run(`
+      ["left","right","left"].map(edge=>{
+        touch("start",innerWidth/2,300);
+        const claimed=touch("move",innerWidth/2+(edge==="left"?80:-80),342);
+        const drawer=document.querySelector(".ce-wb-"+edge);
+        const follows=drawer.classList.contains("ce-tracking")&&drawer.style.transform.includes("translate3d");
+        const width=drawer.offsetWidth;
+        touch("cancel");
+        return [claimed,follows,width,!!document.querySelector(".ce-tracking,.ce-wb-panel.ce-wb-visible")];
+      })
+    `);
+    for(const result of drags)assert.deepEqual(result,[true,true,Math.round(width*.8),false],"drawer "+width);
+  }
+  assert.equal(await run('touch("start",160,200);touch("move",170,350)'),false);
+  await resize(320);
+  const longTitle=await run(`
+    const holder=header.querySelector(".ce-native-title");
+    holder.innerHTML='<button data-ce-outline-title>测试标题'+"超长文本".repeat(48)+"</button>";
+    const more=document.createElement("aside");
+    more.innerHTML='<button aria-label="原生更多" data-ce-thread-more>⋯</button>';
+    header.insertBefore(more,header.lastElementChild);
+    workbench.sync();
+    headerLayout()
+  `);
+  assert.deepEqual(longTitle.map(b=>b[0]),["会话","测试标题","原生更多","子代理","工具"]);
+  assert.ok(longTitle.slice(2).every(b=>b[1]>=44&&b[3]<=321));
+  await run(`
+    more.remove();
+    holder.textContent="Codex";
     workbench.sync();
     document.querySelector('[aria-label="工具"]').click();
     const panel = document.querySelector(".ce-wb-right");

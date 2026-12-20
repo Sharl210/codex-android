@@ -40,11 +40,15 @@ test("single rail, visible range, active tick only and bookmark readback", async
   const body = document.querySelector("main");
   const items = Array.from({length:50},(_,i)=>({id:"m"+i,bookmarkId:"b"+i,turnKey:"t"+i,getLabel:()=>"Question "+i}));
   const scroll = () => body;
-  let ticks=0;
+  let ticks=0, rejectSave=false;
   w.__ceOutlineTick = () => ticks++;
   function render(count) {
     dom.flushSync(()=>root.render(React.createElement(Outline,{thread:"chat",items:items.slice(0,count),scroll,
-      onBookmarkChange:(item,value)=>{ item.isBookmarked=value; render(count); }})));
+      onBookmarkChange:(item,value)=>{
+        if (rejectSave) return Promise.reject(Error("offline"));
+        item.isBookmarked=value;
+        render(count);
+      }})));
   }
   render(1);
   assert.equal(document.querySelectorAll(".ce-rail i").length,1);
@@ -55,6 +59,8 @@ test("single rail, visible range, active tick only and bookmark readback", async
   rail.getBoundingClientRect = () => ({top:50,height:216,bottom:266});
   body.dispatchEvent(new w.Event("scroll"));
   assert(rail.classList.contains("ce-reading"));
+  await wait(3100);
+  assert(!rail.classList.contains("ce-reading"));
   assert.equal(ticks,0);
   pointer(rail,"down",160);
   pointer(rail,"move",114);
@@ -69,6 +75,15 @@ test("single rail, visible range, active tick only and bookmark readback", async
   assert.equal(bookmark.getAttribute("aria-pressed"),"true");
   assert.equal(bookmark.querySelector("path").getAttribute("fill"),"currentColor");
   assert(items[0].isBookmarked);
+  rejectSave=true;
+  bookmark.click();await wait(24);
+  assert.equal(bookmark.getAttribute("aria-pressed"),"true");
+  assert.match(document.querySelector(".ce-return").textContent,/未保存/);
+  rejectSave=false;
+  bookmark.click();await wait(24);
+  assert.equal(bookmark.getAttribute("aria-pressed"),"false");
+  assert.equal(bookmark.querySelector("path").getAttribute("fill"),"none");
+  assert(!items[0].isBookmarked);
   assert(rail.isConnected);
 });
 
@@ -188,4 +203,158 @@ test("read links resolve exact cwd, refuse sibling directories and foreign hosts
   for (const item of [{path:"/work2/x"},{path:"../x"},{path:"/work/x",hostId:"remote"},{path:"https://example.org/"}]) {
     assert.equal(resolve(item,"/work"),null);
   }
+});
+
+test("side chat follows pagination and stops at the opening turn",async t=>{
+  const w=page();
+  t.after(()=>w.close());
+  w.eval(read("web/__ce_recover_fork.js"));
+  const history=[];
+  const send=async(method,p)=>{
+    if(method==="thread/turns/list")return p.cursor?{data:[
+      {id:"b",items:[{type:"agentMessage",text:"beta"}]},
+      {id:"c",items:[{type:"agentMessage",text:"too new"}]}
+    ]}:{data:[{id:"a",items:[{type:"userMessage",content:[{type:"text",text:"alpha"}]}]}],nextCursor:"next"};
+    if(method==="thread/start")return {thread:{id:"child",ephemeral:p.ephemeral}};
+    assert.equal(method,"thread/inject_items");
+    assert.equal(p.threadId,"child");
+    history.push(...p.items);
+  };
+  await w.__ceRecoverFork({threadId:"original",ephemeral:true,threadSource:"side_chat"},send,{lastTurnId:"b"});
+  assert.deepEqual(history.map(m=>m.content[0].text),["alpha","beta"]);
+});
+
+function fragment(source,begin,end) {
+  const start=source.indexOf(begin),stop=source.indexOf(end,start+1);
+  assert(start>=0 && stop>start);
+  return source.slice(start,stop);
+}
+test("editor and file pane copy unsaved text without committing changes",async t=>{
+  const w=page("<aside></aside><section></section><main></main>");
+  t.after(()=>w.close());
+  const doc=w.document, copied=[], calls=[], toasts=[];
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  Object.assign(w,{
+    apiPost:async (url,body)=>{calls.push([url,body]);return {ok:true};},
+    basename:p=>p.split("/").pop(), showToast:s=>toasts.push(s),
+    openDialog:(title,render)=>render(doc.querySelector('section'),doc.querySelector('aside'))
+  });
+  Object.defineProperty(w.navigator,"clipboard",{value:{writeText:async text=>copied.push(text)}});
+  const boot=read("web/__ce_android_boot.js");
+  w.eval("var isZh=true,isAr=false,isEs=false;\n"+fragment(boot,"var STRINGS","function applyDocumentDirection")+
+    fragment(boot,"function openFileEditorDialog","var MAX_ATTACHMENT_BYTES"));
+  w.openFileEditorDialog("/test/demo.txt","old");
+  const [copy,save]=doc.querySelectorAll("aside button");
+  assert.equal(copy.textContent,"复制");
+  assert.equal(save.textContent,"保存");
+  const changes="未保存的修改\n\n<code>&\n末行";
+  doc.querySelector("textarea").value=changes;
+  copy.click();await tick();
+  assert.deepEqual(copied,[changes]);
+  assert.equal(calls.length,0);
+  assert.deepEqual(toasts,["已复制"]);
+  save.click();await tick();
+  assert.equal(calls[0][1].content,changes);
+  assert.equal(toasts.at(-1),"已保存 demo.txt");
+  w.eval(read("web/__ce_file_explorer.js"));
+  const api=w.__ceCreateFileExplorer({container:doc.querySelector("main"),workspace:"/demo",locale:"zh",
+    notify:m=>toasts.push(m),request:async url=>{
+      if(url.startsWith("files?"))return {entries:[{name:"demo.txt",path:"demo.txt",type:"file"}]};
+      if(url.startsWith("file?"))return {text:"from disk",revision:"1",workspace:"/demo"};
+      calls.push(url);
+      throw Error("copy must not write");
+    }});
+  api.reveal("demo.txt",1,"/demo");await tick();
+  const field=doc.querySelector("main textarea");
+  field.value=changes+"!";
+  field.dispatchEvent(new w.Event("input"));
+  const copier=Array.from(doc.querySelectorAll("main button")).find(b=>b.textContent==="复制");
+  assert.ok(copier&&!copier.hidden);
+  copier.click();await tick();
+  assert.equal(copied.at(-1),changes+"!");
+  assert.equal(toasts.at(-1),"已复制");
+  assert.equal(calls.length,1);
+  assert.equal(doc.querySelector("main .ce-fx-save").disabled,false);
+});
+
+test("code folding keeps the original source and respects streamed additions",async t=>{
+  const w=page("<article></article>");
+  global.window=w;
+  const doc=global.document=w.document;
+  const React=w.l=require("react"),dom=require("react-dom");
+  w.r=require("react/jsx-runtime");
+  w.h={$:React.forwardRef(({uniform,...props},ref)=>React.createElement("button",{...props,ref}))};
+  const Fold=w.eval(fragment(read("build/tools/patch_mobile_controls.py"),"function CeFold(",'\n"""')+"\nCeFold");
+  const root=require("react-dom/client").createRoot(doc.querySelector("article")), mk=React.createElement;
+  t.after(async()=>{root.unmount();await new Promise(resolve=>setImmediate(resolve));w.close();});
+  const render=content=>dom.flushSync(()=>root.render(mk("div",{"data-code-block":""},
+    mk(Fold,{content,style:{}}),mk("pre",{"data-code-block-source":""},content))));
+  const source=()=>doc.querySelector("[data-code-block-source]");
+  const brief=()=>doc.querySelector(".ce-fold-source pre");
+  const button=()=>doc.querySelector("article button");
+  const rows=Array.from({length:200},(_,i)=>i===3?"":"第 "+(i+1)+" 行 <p>");
+  render(rows.slice(0,10).join("\n"));
+  assert.equal(button(),null);
+  const long=rows.join("\r\n");
+  render(long);
+  assert.equal(button().title,"收起到 10 行");
+  dom.flushSync(()=>button().click());
+  assert.equal(brief().textContent,rows.slice(0,10).join("\n"));
+  assert.equal(source().textContent,long);
+  assert.equal(source().style.display,"none");
+  render(long+"\r\n新增");
+  assert.equal(brief().textContent.split("\n").length,10);
+  assert.equal(source().textContent,long+"\r\n新增");
+  dom.flushSync(()=>doc.querySelector(".ce-fold-source button").click());
+  assert.equal(brief(),null);
+  assert.notEqual(source().style.display,"none");
+});
+
+test("project menu toggles, includes anchor bounds, keeps sorting per project",async t=>{
+  const w=page("<main><header></header><section></section></main>");
+  t.after(()=>w.close());
+  const doc=w.document, line=doc.querySelector("section");
+  const button=(label,click)=>{
+    const b=doc.createElement("button");
+    b.onclick=click;
+    b.getBoundingClientRect=()=>({top:110,left:230,width:42,height:42});
+    return b;
+  };
+  let menu;
+  w.__ceCodexMenu={open:value=>menu=value};
+  w.eval(read("web/__ce_thread_menu.js"));
+  const host={locale:"zh",button,render(){},fail:e=>assert.fail(e)};
+  const actions=w.__ceCreateChatActions(host);
+  const rows=[{id:"a",title:"A",updatedAt:1},{id:"b",title:"B",updatedAt:5}];
+  const order=(source,key)=>source.byLane("chats:"+key,rows.slice()).map(x=>x.id);
+  actions.projectMenu(line,"/a",rows);
+  const buttonNode=line.querySelector("button");
+  const trigger=async()=>{
+    pointer(buttonNode,"down",121,250);
+    buttonNode.click();
+    await wait(1);
+  };
+  await trigger();
+  assert.equal(menu.y,104);
+  assert.equal(menu.height,54);
+  assert.deepEqual(Array.from(menu.items[0].submenu,s=>s.messageValues.label),["最近更新","名称","手动"]);
+  assert.equal(menu.items[0].submenu[0].checked,true);
+  assert.deepEqual(order(actions,"/a"),["b","a"]);
+  await trigger();
+  assert.equal(menu,null);
+  await trigger();
+  await menu.items[0].submenu[1].onSelect();
+  const restored=w.__ceCreateChatActions(host);
+  assert.deepEqual(order(restored,"/a"),["a","b"]);
+  assert.deepEqual(order(restored,"/b"),["b","a"]);
+  restored.headerMenu(doc.querySelector("header"),null);
+  await wait(1);
+  const settings=menu.items.find(i=>i.id==="ce-settings");
+  assert.equal(settings.messageValues.label,"设置");
+  w.r=require("react/jsx-runtime");
+  const glyph=w.eval(fragment(read("build/tools/patch_mobile_controls.py"),"function ceMenuGlyph(","function CeMenuLevel(")+"\nceMenuGlyph");
+  const icon=glyph(settings);
+  assert.equal(icon.type,"svg");
+  assert.equal(icon.props.width,18);
+  assert.ok(icon.props.children.props.d);
 });

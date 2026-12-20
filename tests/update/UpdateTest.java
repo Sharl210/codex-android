@@ -1,0 +1,29 @@
+package com.ce.ide.update;
+
+import java.lang.reflect.Method;
+import java.net.URL;
+
+public final class UpdateTest {
+    public static void main(String[] args) throws Exception {
+        String latest="26.51215.15";
+        String[] previous={"26.51215.8","26.51215.9","26.51215.10","26.51215.11",
+                "26.51215.12","26.51215.13","26.51215.14","26.51214.99"};
+        for(String version:previous) {
+            if(!AppUpdateManager.isRemoteNewer(version,latest)||AppUpdateManager.isRemoteNewer(latest,version))
+                throw new AssertionError(version);
+        }
+        if(AppUpdateManager.isRemoteNewer(latest,latest))throw new AssertionError("equal");
+        String repo="Sharl210/codex-android", upstream="Yhoanes/codex-android";
+        String api="https://api.github.com/repos/"+repo+"/releases/latest";
+        String asset="https://github.com/"+repo+"/releases/download/v"+latest+"/Codex-v"+latest+".apk";
+        Method allow=AppUpdateManager.class.getDeclaredMethod("isAllowedOtaUrl",URL.class);
+        allow.setAccessible(true);
+        String[] good={api,asset,"https://release-assets.githubusercontent.com/a","https://objects.githubusercontent.com/b"};
+        String[] bad={api.replace(repo,upstream),asset.replace(repo,upstream),asset.replace("https:","http:"),
+                asset.replace(".com/",".com.invalid/"),asset.replace(".com/",".com:8080/"),
+                asset.replace("//","//n@"),api+"?ref=main",asset+"#other",api.replace("/latest","/tags/v"+latest)};
+        for(String url:good)if(!(boolean)allow.invoke(null,new URL(url)))throw new AssertionError(url);
+        for(String url:bad)if((boolean)allow.invoke(null,new URL(url)))throw new AssertionError(url);
+        System.out.println("PASS update source, "+(previous.length*2+1)+" version and "+(good.length+bad.length)+" URL checks");
+    }
+}

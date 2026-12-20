@@ -23,7 +23,7 @@ public final class Ssh {
     private static String pkg(Context ctx){return ctx.getPackageName()+".ssh";}
     // The broker and manager share the same v1 contract in this release range.
     static boolean compatible(long app,long helper) {
-        return helper>=app || (app>=265121512L && app<=265121514L && helper>=265121512L);
+        return helper>=app || (app>=265121512L && app<=265121515L && helper>=265121512L);
     }
     public static boolean installed(Context ctx){
         PackageManager pm=ctx.getPackageManager();
