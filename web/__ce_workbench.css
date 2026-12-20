@@ -531,3 +531,10 @@ body:has([contenteditable]:focus,textarea:focus,.ce-edit-resend:focus) .ce-outli
 
 dialog.ce-retry-edit {margin:auto;max-width:90vw;border:1px solid var(--ce-border);border-radius:16px;background:var(--ce-bg-primary);color:var(--ce-fg-primary);padding:16px;}
 .ce-retry-edit textarea {display:block;margin:12px 0;width:100%;min-height:100px;font:inherit;color:inherit;background:var(--ce-bg-active);}
+
+.ce-b-frame {transform-origin:0 0;will-change:transform}
+.ce-browser form.ce-b-row:focus-within button:not([type=submit]) {display:none;}
+.ce-browser .ce-b-state button:last-child {color:var(--ce-fg-primary);font-weight:550;}
+.ce-browser .ce-b-state button:disabled {opacity:1;}
+.ce-b-sheet small {overflow-wrap:anywhere}
+.ce-side-heading[hidden] {display:none}

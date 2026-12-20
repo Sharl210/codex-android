@@ -14,7 +14,8 @@ import java.util.*;
 import java.util.concurrent.*;
 import javax.crypto.*;
 import javax.crypto.spec.GCMParameterSpec;
-import org.json.JSONObject;
+import org.json.*;
+import com.ce.ide.ssh.Ssh;
 
 final class Recording {
     private static final ScheduledExecutorService io=Executors.newSingleThreadScheduledExecutor();
@@ -125,20 +126,96 @@ final class Recording {
         }
         return result;
     }
-    static void list(Activity a,List<Recording> live){
+    static void list(Activity a,List<Recording> live,JSONArray hosts,java.util.function.Consumer<JSONObject> attach){
         for(Recording r:live)r.flush();
         io.execute(()->{
             Map<File,JSONObject> data=collect(a);
-            String[] names=new String[data.size()];
-            int i=0;
-            for(JSONObject item:data.values())names[i++]=item.optString("name","记录不可读");
+            Map<JSONObject,String> sessions=new LinkedHashMap<>();
+            for(int i=0;hosts!=null&&i<hosts.length();i++){
+                JSONObject dest=hosts.optJSONObject(i);
+                JSONArray saved=dest.optJSONArray("recover");
+                for(int j=0;saved!=null&&j<saved.length();j++){
+                    try{
+                        JSONObject row=saved.getJSONObject(j);
+                        String id=row.getString("session");
+                        JSONObject target=new JSONObject(dest.toString()).put("recoverSession",id).put("cwd",row.optString("cwd"));
+                        sessions.put(target,dest.optString("name")+" · "+id.substring(3,9)+"\n"+
+                            java.text.DateFormat.getDateTimeInstance().format(new Date(row.getLong("time")))+" · 待接回");
+                    }catch(JSONException ignored){}
+                }
+            }
             a.runOnUiThread(()->{
                 if(a.isFinishing()||a.isDestroyed())return;
-                if(names.length==0){Toast.makeText(a,"暂无终端历史记录",Toast.LENGTH_SHORT).show();return;}
-                AppDialogs.builder(a).setTitle("终端历史记录").setItems(names,(d,index)->{
-                    File folder=new ArrayList<>(data.keySet()).get(index);
-                    show(a,folder,data.get(folder).optInt("page"),data.get(folder).optInt("page"),live);
-                }).show();
+                android.app.AlertDialog.Builder b=AppDialogs.builder(a).setTitle("终端历史记录");
+                Context ctx=b.getContext();
+                LinearLayout panel=new LinearLayout(ctx);panel.setOrientation(LinearLayout.VERTICAL);
+                EditText search=new EditText(ctx);search.setHint("搜索主机、终端或日期");search.setSingleLine();
+                panel.addView(search);
+                ScrollView scroll=new ScrollView(ctx);
+                LinearLayout items=new LinearLayout(ctx);items.setOrientation(LinearLayout.VERTICAL);
+                scroll.addView(items);panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+                android.app.AlertDialog view=b.setView(panel).setNegativeButton("关闭",null).create();
+                class Menu {
+                    void add(String label,Runnable action){
+                        TextView row=new TextView(ctx);row.setText(label);row.setTextSize(action==null?14:16);
+                        int pad=(int)(16*ctx.getResources().getDisplayMetrics().density);
+                        row.setPadding(pad,pad/2,pad,pad/2);
+                        if(action!=null){
+                            row.setMinHeight(3*pad);row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                            row.setOnClickListener(v->action.run());
+                        }else row.setAlpha(.72f);
+                        items.addView(row);
+                    }
+                    void clear(List<JSONObject> remote,List<File> files){
+                        AppDialogs.builder(a).setTitle("清除所选记录？").setMessage("仅移除本机记录，远程程序继续运行。所选输出将停止记录。")
+                            .setNegativeButton("取消",null).setPositiveButton("清除",(d,i)->{
+                                for(Recording r:live)if(files.contains(r.folder())){r.stop();r.page=0;}
+                                io.execute(()->{
+                                    List<JSONObject> forgotten=new ArrayList<>();
+                                    for(JSONObject entry:remote)try{
+                                        Ssh.call(a,new JSONObject().put("op","forget").put("host",entry.getString("id"))
+                                            .put("identity",entry.getString("identity")).put("session",entry.getString("recoverSession")));
+                                        forgotten.add(entry);
+                                    }catch(Exception ignored){}
+                                    for(File f:files)erase(f);
+                                    a.runOnUiThread(()->{
+                                        if(forgotten.size()!=remote.size())Toast.makeText(a,"部分会话已变化，请刷新",Toast.LENGTH_SHORT).show();
+                                        sessions.keySet().removeAll(forgotten);data.keySet().removeAll(files);refresh();
+                                    });
+                                });
+                            }).show();
+                    }
+                    void refresh(){
+                        String q=search.getText().toString().trim().toLowerCase(Locale.ROOT);
+                        items.removeAllViews();
+                        add("可接回会话"+(hosts==null?" · 无法读取主机":sessions.isEmpty()?" · 暂无":""),null);
+                        for(JSONObject s:sessions.keySet()){
+                            String label=sessions.get(s);
+                            if(label.toLowerCase(Locale.ROOT).contains(q))add(label,()->AppDialogs.builder(a).setTitle(s.optString("name"))
+                                .setItems(new String[]{"接回 tmux","移除记录"},(d,i)->{
+                                    if(i==0){view.dismiss();attach.accept(s);}
+                                    else clear(Collections.singletonList(s),Collections.emptyList());
+                                }).show());
+                        }
+                        if(!sessions.isEmpty())add("清空接回记录",()->clear(new ArrayList<>(sessions.keySet()),Collections.emptyList()));
+                        add("已保存输出"+(data.isEmpty()?" · 暂无":""),null);
+                        for(File f:data.keySet()){
+                            JSONObject meta=data.get(f);
+                            String title=meta.optString("name","记录不可读");
+                            int n=meta.optInt("page");
+                            if(title.toLowerCase(Locale.ROOT).contains(q))add(title,()->{view.dismiss();show(a,f,n,n,live);});
+                        }
+                        if(!data.isEmpty())add("清空保存的输出",()->clear(Collections.emptyList(),new ArrayList<>(data.keySet())));
+                        if(!sessions.isEmpty()&&!data.isEmpty())add("全部清空",()->clear(new ArrayList<>(sessions.keySet()),new ArrayList<>(data.keySet())));
+                    }
+                }
+                Menu menu=new Menu();
+                search.addTextChangedListener(new android.text.TextWatcher(){
+                    public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+                    public void onTextChanged(CharSequence s,int start,int before,int count){}
+                    public void afterTextChanged(android.text.Editable s){menu.refresh();}
+                });
+                menu.refresh();view.show();
             });
         });
     }
@@ -150,10 +227,11 @@ final class Recording {
             final String text=body;
             a.runOnUiThread(()->{
                 if(a.isFinishing()||a.isDestroyed())return;
-                TextView page=new TextView(a);page.setTextIsSelectable(true);page.setTextSize(13);
+                android.app.AlertDialog.Builder b=AppDialogs.builder(a).setTitle("历史记录 · "+n+"/"+total);
+                TextView page=new TextView(b.getContext());page.setTextIsSelectable(true);page.setTextSize(13);
                 page.setTypeface(android.graphics.Typeface.MONOSPACE);page.setPadding(30,8,30,8);page.setText(text);
-                ScrollView view=new ScrollView(a);view.addView(page);
-                android.app.AlertDialog.Builder b=AppDialogs.builder(a).setTitle("历史记录 · "+n+"/"+total).setView(view);
+                ScrollView view=new ScrollView(b.getContext());view.addView(page);
+                b.setView(view);
                 if(n>1)b.setNegativeButton("上一段",(d,w)->show(a,dir,n-1,total,live));
                 if(n<total)b.setPositiveButton("下一段",(d,w)->show(a,dir,n+1,total,live));
                 b.setNeutralButton("清除记录",(d,w)->AppDialogs.builder(a).setMessage("停止此标签的记录并删除已保存的内容？")

@@ -18,7 +18,10 @@ public final class TerminalTest {
         inherited.grant(who("all").put("everyone",true),false,true,false);
         ok(inherited.ticket(who("D").put("cwd","/other"),true)!=null);
         ok(inherited.ticket(who("D").put("owner","other"),true)==null);
+        Access.Ticket old=inherited.ticket(b,true);
         inherited.take();ok(inherited.ticket(b,true)==null);
+        ok(inherited.resume()&&!inherited.valid(old,true)&&inherited.ticket(b,true)!=null);
+        inherited.take();inherited.remove(null);ok(!inherited.resume());
         Access access=new Access();
         access.log.append(bytes("before"));
         access.grant(a,true,true,false);

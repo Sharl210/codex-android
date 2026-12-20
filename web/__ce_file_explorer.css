@@ -348,3 +348,5 @@ dialog.ce-fx-menu { padding:8px; border-radius:18px; width:min(300px,calc(100vw 
 
 dialog.ce-fx-menu { max-height: min(78dvh,640px); overflow:auto; overscroll-behavior:contain; }
 .ce-fx-menu button.ce-fx-delete { color:var(--vscode-errorForeground,#d33); }
+
+.ce-fx.ce-connecting > :not(.ce-fx-location) {visibility:hidden;pointer-events:none}

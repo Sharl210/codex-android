@@ -77,6 +77,33 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   await run('emit("reset",2);emit("tabs",rows)');
   await waitFor('strip.querySelector("[aria-pressed=true]")?.textContent.startsWith("#2") && strip.scrollLeft>0');
 
+  await run(`
+    const packets=[];
+    channel.port1.onmessage=e=>packets.push(JSON.parse(e.data));
+    const touch=(type,y)=>{
+      const target=document.querySelector("#terminal");
+      const touches=type==="touchend"?[]:[new Touch({identifier:1,target,clientX:100,clientY:y})];
+      target.dispatchEvent(new TouchEvent(type,{touches,bubbles:true,cancelable:true}));
+    };
+    emit("active",true);
+    emit("output",btoa("test line\\r\\n".repeat(120)+"partial"));
+  `);
+  await waitFor('packets.some(p=>p.type==="rendered")');
+  await run('touch("touchstart",200);touch("touchmove",207)');
+  assert.equal(await run('!paper.hidden && Math.abs(new DOMMatrix(getComputedStyle(paper).transform).m42 % 1)<0.1 && paper.style.transform.includes("px")'),true);
+  const pos=await run('paper.style.transform');
+  await run('touch("touchmove",209)');
+  assert.notEqual(await run('paper.style.transform'),pos);
+  await run('touch("touchend");latest.click();emit("output",btoa("\\x1b[?1049h\\x1b[?1000h"))');
+  await waitFor('packets.filter(p=>p.type==="rendered").length===2');
+  await run('touch("touchstart",200);touch("touchmove",290);touch("touchend");rows[1][8]=true;emit("tabs",rows)');
+  await pause(60);
+  await run('touch("touchstart",210);touch("touchmove",240);touch("touchend")');
+  await waitFor('packets.some(p=>p.type==="scrollback")');
+  await run('emit("scrollback",{rows:Array(100).fill("retained output"),pane:"%1",offset:0,size:100})');
+  await waitFor('!paper.hidden&&paper.textContent.includes("retained output")');
+  assert.equal(await run('packets.filter(p=>p.type==="input").length'),0);
+
   const html = '<!doctype html><html lang="zh"><meta name="viewport" content="width=device-width,initial-scale=1">'+
     '<style>body{margin:0} [data-ce-header]{display:flex;height:44px} :root{--ce-bg-primary:white;--ce-border:#dedede}'+
     ["automations","workbench","file_explorer"].map(name=>read("__ce_"+name+".css")).join("\n")+
@@ -204,7 +231,7 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   assert.equal(await permission(),"true");
   await run('press("允许操作")');
   assert.equal(await permission(),"false");
-  await run('press("允许操作");press("调试信息")');
+  await run('press("允许操作")');
   assert.equal(await permission(),"true");
   assert.equal(await run('sheet.querySelectorAll(".ce-b-toggle[aria-pressed=true]").length'),2);
   assert.equal(await run('sheet.scrollWidth<=sheet.clientWidth && !sheet.querySelector("select")'),true);

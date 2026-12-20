@@ -484,6 +484,7 @@
     }
 
     function closeDrawer(edge, fromBack, confirmed = false) {
+      if(edge!=="left")window.__ceClearSelection?.(right.outer);
       if (!confirmed && edge !== "left" && rightView === "tools" && tool === "files") {
         explorer.closePanel(() => closeDrawer(edge, fromBack, true));
         return true;
@@ -868,8 +869,13 @@
     function openSsh(){
       if(!options.manageSsh(threadId||"",explorer.busyHosts?.()||""))showError();
     }
+    let pressRepaint;
     function renderSessions() {
-      if (chatActions.holding()) return;
+      if (chatActions.pressing()) {
+        clearTimeout(pressRepaint);
+        pressRepaint=setTimeout(()=>{if(!left.outer.inert)renderSessions();},120);
+        return;
+      }
       const list = document.createDocumentFragment();
       left.header.hidden=chatActions.editing();
       if (!left.header.hidden) list.append(
@@ -1022,7 +1028,7 @@
         const d=drag, {clientX,clientY}=e.touches[0];
         const dx=clientX-d.x, ax=Math.abs(dx), dy=Math.abs(clientY-d.y);
         if (!d.panel) {
-          if (Math.max(ax,dy)<5) return;
+          if (Math.max(ax,dy)<(chatActions.pressing()?16:5)) return;
           if (dy>ax*1.25 || (d.target.closest(".ce-rail") && dy>=ax) ||
             modalOpen() || !window.getSelection()?.isCollapsed) return end(true);
           if (ax<dy*1.08 && ax<13) return;
@@ -1157,11 +1163,21 @@
           const page = await rpc("thread/turns/list", {
             threadId:parentId, limit:2, sortDirection:"desc", itemsView:"full"
           });
-          if (turns?.length) {
-            const latest = turns[0].turnId ?? turns[0].id;
-            if (!latest || page.data[0]?.id !== latest) throw Error(error);
-            turns.push(...page.data.slice(1));
-          } else turns = page.data;
+          const id=turn=>turn?.turnId??turn?.id;
+          if(!Array.isArray(page.data))throw Error(error);
+          if(!turns?.length)turns=page.data;
+          else if(id(turns[0])&&id(turns[0])===id(page.data[0]))turns.push(...page.data.slice(1));
+          else{
+            const fresh=await bridge.history(parentId,true);
+            try{
+              const head=fresh?.turns?.slice(-2).reverse();
+              if(!head?.length)throw Error(error);
+              if(id(head[0])===id(page.data[0]))turns=[head[0],...page.data.slice(1)];
+              else if(fresh.isComplete&&head[0].status==="inProgress")turns=head;
+              else if(page.data.some(t=>id(t)===id(head[0])))turns=page.data;
+              else throw Error(error);
+            }finally{fresh?.[Symbol.dispose]?.();}
+          }
         }
         const latest = turns[0];
         if (!latest) throw Error(trSide("请先在主对话发送一条消息。","Send a message in the main chat first.","أرسل رسالة أولاً."));
@@ -1208,15 +1224,23 @@
       const status = element("div", "ce-side-status", loading);
       status.setAttribute("role", "status");
       const slot = element("div", "ce-side-native");
+      header.hidden=true;
       save.disabled = true;
       header.append(discard, save);
       view.append(header, status, slot);
       chatBody.append(view);
+      let stage="connect",retries=0,ready=false;
+      const stages={
+        connect:["主对话连接失败","Connection unavailable"],history:["无法读取主对话历史","History unavailable"],
+        create:["无法创建临时会话","Cannot start a side chat"],inject:["无法载入当前轮次","Cannot load the current turn"],
+        mount:["侧聊界面加载失败","Side chat view unavailable"]
+      };
       const report = e => {
+        console.warn("side-chat",stage,e?.name||"Error");
         const msg = String(e?.message || e || "");
         status.textContent = /^[\u4e00-\u9fff]/.test(msg) && !msg.includes("/") ? msg
           : saving ? trSide("另存失败，临时会话已保留，请重试。","Could not save. The side chat is still here.","تعذر الحفظ.")
-          : trSide("无法载入原对话，请等历史消息加载完成后重试。","Could not load the original chat. Wait for the history to load and retry.","تعذر تحميل المحادثة، حاول مجدداً.");
+          : trSide(...stages[stage],"تعذر تحميل المحادثة، حاول مجدداً.");
       };
       const retryButton = action => button(trSide("重试","Retry","إعادة المحاولة"), action, null, "side-action");
       const chat = {parentId, view, slot, loading, connect, id:null, attempt:0, report(e) {
@@ -1237,7 +1261,7 @@
         clearTimeout(waitTimer);
         if (!route) {
           waitTimer = setTimeout(() => {
-            if (!current() || opening || chat.id) return;
+            if (!current() || opening || ready) return;
             const mounted = window.__ceNativeSide?.get(parentId);
             if (mounted) return connect(mounted);
             report(trSide("主对话尚未就绪。","Main chat not ready.","المحادثة غير جاهزة."));
@@ -1248,39 +1272,47 @@
         }
         bridge = route;
         if (opening) return;
-        if (chat.id) return bridge.mount({...chat});
+        if (ready) return bridge.mount({...chat});
         opening = true;
         status.textContent = loading;
         try {
-          source ??= window.__ceSourceSettings(parentId).catch(() => null);
+          stage="history";
+          source ??= Promise.resolve(window.__ceSourceSettings?.(parentId)).catch(() => null);
           snapshot ??= await snapshotParent(parentId, bridge);
           if (!current()) return;
-          const child = await bridge.create(snapshot);
-          if (!child?.conversationId || child.conversationId === parentId ||
-              child.hostId !== "local" || child.persistent !== false) {
-            throw Error(trSide("无法创建临时会话。","Could not start a temporary chat.","تعذر بدء محادثة مؤقتة."));
+          stage="create";
+          if(!chat.id){
+            const child=await bridge.create(snapshot);
+            if(!child?.conversationId||child.conversationId===parentId||
+              child.hostId!=="local"||child.persistent!==false)throw Error(error);
+            chat.id=child.conversationId;
+            if(!current())return release();
+            if(child.creation?.firstTurn?.status==="not-started"){
+              await release();chat.id=null;throw Error(error);
+            }
           }
-          chat.id = child.conversationId;
-          if (!current()) return release();
-          if (child.creation?.firstTurn?.status === "not-started") {
-            throw Error(child.creation.firstTurn.message || error);
+          stage="inject";
+          chat.remaining??=Array.from(window.__ceSideHistory.batches([],snapshot.prefix));
+          while(chat.remaining.length){
+            await rpc("thread/inject_items",{threadId:chat.id,items:chat.remaining[0]});
+            chat.remaining.shift();
+            if(!current())return;
           }
-          for (const items of window.__ceSideHistory.batches([], snapshot.prefix)) {
-            await rpc("thread/inject_items", {threadId:chat.id,items});
-          }
-          if (!current()) return;
-          save.disabled = false;
-          status.textContent = "";
-          bridge.mount(chat);
+          stage="mount";
+          header.hidden=false;save.disabled=false;ready=true;
+          status.textContent="";
+          bridge.mount({...chat});
         } catch (e) {
           if (!current()) return;
-          report(e);
-          snapshot = null;
-          if (chat.id) {
-            await release();
-            chat.id = null;
+          if(!chat.id)snapshot=null;
+          header.hidden=!chat.id;
+          const retry=()=>connect(window.__ceNativeSide?.get(parentId));
+          if((stage==="history"||stage==="connect")&&retries++<2){
+            waitTimer=setTimeout(()=>{if(current())retry();},350*retries);
+            return;
           }
-          status.append(retryButton(() => connect(window.__ceNativeSide?.get(parentId))));
+          report(e);
+          status.append(retryButton(()=>{retries=0;retry();}));
         } finally {
           opening = false;
         }
@@ -1349,6 +1381,7 @@
     }
 
     function setTool(kind, refresh = true) {
+      if(tool!==kind)window.__ceClearSelection?.(right.outer);
       if (!kind && rightView==="tools") kind="files";
       if (kind !== "terminal") terminalRequest = "";
       tool = kind;

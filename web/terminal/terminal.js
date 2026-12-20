@@ -50,7 +50,7 @@
   }
   new ResizeObserver(revealTab).observe(tabs);
   for (const name of ["new", "end", "share", "details", "take"]) {
-    document.getElementById(name).onclick = () => send(name);
+    document.getElementById(name).onclick = () => { clearPick(); send(name); };
   }
   let port;
   let active = false;
@@ -90,6 +90,7 @@
 
   function input(data) {
     if (!active || !data) return;
+    if(reader)bottom();
     if (ctrl) {
       setCtrl(false);
       if (/^[ @-_\x61-\x7a]$/.test(data)) data = String.fromCharCode(data.toUpperCase().charCodeAt(0) & 31);
@@ -139,6 +140,7 @@
     frame = requestAnimationFrame(() => {
       if (!port || viewport.clientWidth < 24 || viewport.clientHeight < 16) return;
       fit.fit();
+      clearPick();paint();
       const { cols, rows } = term;
       const signature = cols + "x" + rows;
       if (signature === lastGeometry) return;
@@ -180,9 +182,20 @@
         configure(packet.data);
         break;
       case "reset":
+        if(reader)positions.set(tabId,reader);
+        reader=positions.get(packet.data)||null;
+        positions.delete(packet.data);
+        if(reader)reader.first=-1;
+        tmux=false;waiting=false;debt=0;
         tabId = packet.data;
         setActive(false);
-        stopScroll();term.reset();latest.hidden=true;selection.hidden=true;
+        stopScroll();clearPick();term.reset();paint();
+        break;
+      case "follow":
+        follow=!!packet.data;followButton.setAttribute("aria-pressed",String(follow));
+        break;
+      case "scrollback":
+        loadPage(packet.data);
         break;
       case "fullscreen":fullIcon(packet.data);break;
       case "tabs": {
@@ -191,7 +204,14 @@
         tabs.dataset.active = String(tabId);
         const zh = document.documentElement.lang.startsWith("zh");
         const buttons = [];
-        for (const [id, shared, busy, label, writer, ended, privacy, activity] of packet.data.sort((a,b) => a[0]-b[0])) {
+        const current=packet.data.find(row=>row[0]===tabId);
+        const next=packet.data.filter(row=>row[2]&&row[4]&&!row[5]&&row[9]>seen)
+          .sort((a,b)=>b[9]-a[9])[0];
+        if(next&&seen!==null&&next[0]!==tabId&&follow&&!current?.[6]&&!reader&&!finger&&selection.hidden&&
+          !document.hidden&&document.activeElement!==term.textarea&&performance.now()>quiet)send("select",{id:next[0]});
+        seen=Math.max(seen||0,...packet.data.map(row=>row[9]||0));
+        for(const id of positions.keys())if(!packet.data.some(row=>row[0]===id))positions.delete(id);
+        for (const [id, shared, busy, label, writer, ended, paused, activity, persistent] of packet.data.sort((a,b) => a[0]-b[0])) {
           const btn = document.createElement("button");
           btn.textContent = "#" + id + (ended ? (zh?" · 已结束":" · Ended") : writer ? " · AI" : "") + " · " + label;
           btn.title = btn.textContent;
@@ -202,13 +222,17 @@
           if (id === tabId) {
             document.getElementById("share").setAttribute("aria-pressed", String(shared));
             document.getElementById("share").textContent = shared ? (zh?"已共享":"Shared") : (zh?"共享":"Share");
-            document.getElementById("take").hidden = !writer || ended;
+            tmux=persistent;
+            const take=document.getElementById("take");
+            take.hidden=!!ended||!shared;
+            take.textContent=paused?(zh?"交还 AI":"Resume AI"):writer?(zh?"接手":"Take over"):(zh?"允许操作":"Allow control");
+            take.onclick=()=>{clearPick();send(paused?"resume":writer?"take":"share");};
             const input = document.getElementById("workspace");
-            input.textContent = activity || label;
+            input.textContent = paused?(zh?"我在操作":"Manual"):writer&&!busy?(zh?"AI 可操作":"AI control"):activity||label;
             input.title = input.textContent;
           }
         }
-        document.getElementById("take").textContent = zh ? "接手" : "Take over";
+        followButton.textContent=zh?"跟随 AI":"Follow AI";
         document.getElementById("details").textContent = zh ? "详情" : "Details";
         document.getElementById("new").setAttribute("aria-label",zh ? "新建终端" : "New terminal");
         document.getElementById("end").textContent = zh ? "结束" : "End";
@@ -221,7 +245,7 @@
         const id = tabId;
         const raw = atob(packet.data);
         const bytes = Uint8Array.from(raw, char => char.charCodeAt(0));
-        term.write(bytes, () => {updateLatest();send("rendered", {id});});
+        term.write(bytes, () => {send("rendered", {id});});
         break;
       }
       case "status":
@@ -264,41 +288,113 @@
     full.querySelector("path").setAttribute("d",on?"M3 9h6V3m6 0v6h6M3 15h6v6m6 0v-6h6":"M9 3H3v6m12-6h6v6M3 15v6h6m6 0h6v-6");
   }
   full.onclick=()=>send("fullscreen");
-  const updateLatest=()=>{const b=term.buffer.active;latest.hidden=b.viewportY>=b.baseY;};
-  term.onScroll(updateLatest);
-  latest.onclick=()=>{term.scrollToBottom();updateLatest();};
-  selection.onpointerdown=e=>e.preventDefault();
-  term.onSelectionChange(()=>{selection.hidden=!term.hasSelection();});
-  document.getElementById("copy").onclick=()=>{
-    const text=term.getSelection();
-    if(text){send("copy",{text});term.clearSelection();}
+  const layer=document.createElement("div"), positions=new Map();
+  layer.id="paper";viewport.append(layer);
+  const followButton=document.createElement("button");
+  followButton.id="follow";keys.after(followButton);
+  let finger=null,inertia=0,reader=null,range=null,tmux=false,waiting=false,debt=0;
+  let follow=true,quiet=0,seen=null;
+  followButton.onclick=()=>{
+    follow=!follow;followButton.setAttribute("aria-pressed",String(follow));send("follow",{on:follow});
   };
-  document.getElementById("selectAll").onclick=()=>term.selectAll();
-  let finger=null,inertia=0,remainder=0;
+  document.addEventListener("pointerdown",()=>quiet=performance.now()+1800,true);
   const box=()=>viewport.querySelector(".xterm-screen").getBoundingClientRect();
+  const height=()=>Math.max(1,box().height/term.rows);
+  function bottom(){
+    stopScroll();reader=null;debt=0;clearPick();term.scrollToBottom();paint();
+  }
+  latest.onclick=bottom;
+  function clearPick(){term.clearSelection();range=null;selection.hidden=true;paint();}
+  selection.onpointerdown=e=>e.preventDefault();
+  term.onSelectionChange(()=>{selection.hidden=!range&&!term.hasSelection();});
+  function slice(line,start,end){
+    if(typeof line!=="string")return line.translateToString(true,start,end);
+    return Array.from(line).slice(start,end).join("");
+  }
+  function bounds(i){
+    const a=i*reader.cols;
+    return [Math.max(0,range[0]-a),Math.min(reader.cols,range[1]-a)];
+  }
+  document.getElementById("copy").onclick=()=>{
+    let text=term.getSelection();
+    if(range&&reader){
+      const lines=[];
+      for(let i=Math.floor(range[0]/reader.cols);i<Math.ceil(range[1]/reader.cols);i++)
+        lines.push(slice(reader.lines[i],...bounds(i)));
+      text=lines.join("\n");
+    }
+    if(text)send("copy",{text});
+    clearPick();
+  };
+  document.getElementById("selectAll").onclick=()=>{
+    if(reader){range=[0,reader.lines.length*reader.cols];paint();}else term.selectAll();
+  };
   function cell(x,y){
-    const r=box();
-    const row=Math.min(term.rows-1,Math.max(0,Math.floor((y-r.top)*term.rows/r.height)));
-    const col=Math.min(term.cols-1,Math.max(0,Math.floor((x-r.left)*term.cols/r.width)));
-    return (term.buffer.active.viewportY+row)*term.cols+col;
+    const r=box(),cols=reader?.cols||term.cols;
+    const row=Math.min((reader?.lines.length||term.rows)-1,Math.max(0,Math.floor((y-r.top)/height()+(reader?.top||0))));
+    const col=Math.min(cols-1,Math.max(0,Math.floor((x-r.left)*term.cols/r.width)));
+    return row*cols+col;
+  }
+  function select(start,count){
+    if(!reader)term.select(start%term.cols,Math.floor(start/term.cols),count);
+    else{range=[start,start+count];paint();}
+    selection.hidden=false;
   }
   function stopScroll(){
-    clearTimeout(finger?.timer);finger=null;
-    cancelAnimationFrame(inertia);remainder=0;
+    clearTimeout(finger?.timer);finger=null;cancelAnimationFrame(inertia);
+  }
+  function paint(){
+    layer.hidden=latest.hidden=!reader;
+    if(!reader){layer.replaceChildren();return;}
+    const h=height(),start=Math.max(0,Math.floor(reader.top)-2);
+    layer.style.transform="translate3d(0,"+((start-reader.top)*h)+"px,0)";
+    if(reader.first===start&&reader.pick===range&&reader.h===h&&reader.rows===term.rows)return;
+    Object.assign(reader,{first:start,pick:range,h,rows:term.rows});
+    layer.style.lineHeight=h+"px";
+    const visible=[];
+    for(let i=start;i<Math.min(reader.lines.length,start+term.rows+6);i++){
+      const div=document.createElement("div"),line=reader.lines[i];
+      div.style.height=h+"px";
+      const [a,b]=range?bounds(i):[0,0];
+      if(a<b){
+        const mark=document.createElement("mark");mark.textContent=slice(line,a,b);
+        div.append(slice(line,0,a),mark,slice(line,b,reader.cols));
+      }else div.textContent=slice(line,0,reader.cols);
+      visible.push(div);
+    }
+    layer.replaceChildren(...visible);
+  }
+  function loadPage(data){
+    waiting=false;
+    if(!reader||data?.offset!==undefined&&data.offset!==reader.loaded)return;
+    if(!data?.rows?.length||reader.pane&&reader.pane!==data.pane||data.offset!==reader.loaded){
+      reader.more=false;
+      if(!reader.top)showStatus(data?.error?"无法读取远程历史":"已到历史开头");
+      if(!reader.loaded&&!reader.top)bottom();
+      return;
+    }
+    reader.pane=data.pane;reader.loaded+=data.rows.length;
+    reader.more=reader.loaded<data.size;
+    reader.lines.unshift(...data.rows);reader.top+=data.rows.length;
+    if(range)range=range.map(n=>n+data.rows.length*reader.cols);
+    if(finger?.start!=null)finger.start+=data.rows.length*reader.cols;
+    const move=debt;debt=0;scrolled(move);
   }
   function scrolled(dy){
-    remainder+=dy*term.rows/Math.max(1,box().height);
-    const lines=Math.trunc(remainder);
-    if(!lines)return;
-    remainder-=lines;
-    if(term.buffer.active.type==="alternate"){
-      if(term.modes.mouseTrackingMode!=="none"){
-        const r=box();
-        viewport.querySelector(".xterm-screen").dispatchEvent(new WheelEvent("wheel",{deltaY:lines*18,
-          clientX:r.left+r.width/2,clientY:r.top+r.height/2,bubbles:true,cancelable:true}));
-      }else input(((term.modes.applicationCursorKeysMode?"\x1bO":"\x1b[")+(lines<0?"A":"B")).repeat(Math.abs(lines)));
-    }else term.scrollLines(lines);
-    updateLatest();
+    if(!reader){
+      if(dy>=0)return;
+      const b=term.buffer.active;
+      if(!b.baseY&&!tmux){showStatus("已到历史开头");return;}
+      const lines=Array.from({length:b.length},(_,i)=>b.getLine(i).translateToString(true));
+      reader={lines,cols:term.cols,top:b.baseY,loaded:0,more:tmux,limit:b.baseY};
+    }
+    const top=reader.top+dy/height();
+    if(top<16&&reader.more&&!waiting){
+      waiting=true;send("scrollback",{offset:reader.loaded});
+    }
+    debt=waiting?Math.min(0,top*height()):0;
+    if(dy>0&&top>=reader.limit+reader.loaded){bottom();return;}
+    reader.top=Math.max(0,top);paint();
   }
   viewport.addEventListener("contextmenu",e=>e.preventDefault(),true);
   viewport.addEventListener("touchstart",e=>{
@@ -310,7 +406,7 @@
     f.timer=setTimeout(()=>{
       if(finger!==f)return;
       f.start=cell(x,y);
-      term.select(f.start%term.cols,Math.floor(f.start/term.cols),1);
+      select(f.start,1);
       selection.hidden=false;
     },420);
   },{capture:true,passive:true});
@@ -321,11 +417,11 @@
     const {clientX:x,clientY:y}=e.touches[0];
     if(f.start!=null){
       const end=cell(x,y),start=Math.min(end,f.start);
-      term.select(start%term.cols,Math.floor(start/term.cols),Math.abs(end-f.start)+1);
+      select(start,Math.abs(end-f.start)+1);
       return;
     }
     if(!f.moved&&Math.hypot(x-f.x,y-f.y)<6)return;
-    clearTimeout(f.timer);f.moved=true;
+    if(!f.moved)clearPick();clearTimeout(f.timer);f.moved=true;
     const now=performance.now(),dy=f.last-y;
     f.velocity=.35*f.velocity+.65*dy/Math.max(8,now-f.time);
     f.last=y;f.time=now;scrolled(dy);
@@ -333,17 +429,23 @@
   viewport.addEventListener("touchend",e=>{
     const f=finger;if(!f)return;
     stopScroll();
-    if(f.start==null&&!f.moved){term.clearSelection();term.focus();return;}
+    if(f.start==null&&!f.moved){clearPick();if(!reader)term.focus();return;}
     e.stopImmediatePropagation();if(e.cancelable)e.preventDefault();
-    if(f.start!=null||performance.now()-f.time>100||term.buffer.active.type==="alternate")return;
-    const roll=()=>{
-      f.velocity*=.9;
+    if(f.start!=null||performance.now()-f.time>100)return;
+    let last=performance.now();
+    const roll=now=>{
+      const dt=Math.max(1,Math.min(48,now-last));last=now;
+      f.velocity*=Math.exp(-dt/205);
       if(Math.abs(f.velocity)<.05)return;
-      scrolled(f.velocity*16);inertia=requestAnimationFrame(roll);
+      scrolled(f.velocity*dt);if(!reader)return;inertia=requestAnimationFrame(roll);
     };
     inertia=requestAnimationFrame(roll);
   },{capture:true,passive:false});
   viewport.addEventListener("touchcancel",stopScroll,true);
+  viewport.addEventListener("wheel",e=>{
+    e.stopImmediatePropagation();e.preventDefault();stopScroll();scrolled(e.deltaY*(e.deltaMode?height():1));
+  },{capture:true,passive:false});
+  window.addEventListener("blur",clearPick);
   term.onData(input);
   // Preserve keyboard focus when tapping an auxiliary key.
   keys.addEventListener("pointerdown", event => {

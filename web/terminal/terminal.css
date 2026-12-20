@@ -104,3 +104,8 @@ footer button { flex: 1 0 auto; min-width: 33px; height: 38px; padding-inline: 7
 #selection {bottom:auto;top:5px;}
 #selection button,#latest {min-width:38px;min-height:38px;padding:6px;}
 #screen #terminal {touch-action:none;}
+
+#paper {position:absolute;inset:0 0 auto;min-height:100%;background:var(--surface);color:var(--text);font:14px ui-monospace,monospace;white-space:pre;z-index:3;pointer-events:none}
+#paper mark {background:var(--selected);color:inherit}
+#follow {flex:none;padding:0 6px;font-size:12px;min-height:36px}
+#take {white-space:nowrap}

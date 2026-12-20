@@ -22,7 +22,8 @@
     if (!sel?.rangeCount || sel.isCollapsed || !sel.toString().trim()) return;
     const range = sel.getRangeAt(0);
     const target = node(range.commonAncestorContainer);
-    if (!target || editable(target) || editable(node(sel.anchorNode)) || editable(node(sel.focusNode)) ||
+    if (!target?.isConnected || target.closest('[hidden],[aria-hidden="true"]') ||
+        target.checkVisibility?.({visibilityProperty:true})===false || editable(target) || editable(node(sel.anchorNode)) || editable(node(sel.focusNode)) ||
         bar.contains(target) || target.closest("[inert]")) return;
     const message = workbench && target.closest('[data-user-message-bubble],[data-markdown-text-style="assistant-message"],.thread-scroll-container [data-content-search-unit-key]');
     return {target, range, text:sel.toString(), rect:range.getBoundingClientRect(), message};
@@ -90,6 +91,11 @@
   function schedule() {
     if (!frame) frame = requestAnimationFrame(refresh);
   }
+  window.__ceClearSelection=container=>{
+    const selection=getSelection();
+    if(!selection||!container?.contains(selection.anchorNode)&&!container?.contains(selection.focusNode))return;
+    selection.removeAllRanges();bar.style.display="none";
+  };
   document.addEventListener("selectionchange", schedule);
   const track = () => { if (bar.style.display !== "none" || !getSelection()?.isCollapsed) schedule(); };
   document.addEventListener("scroll", track, {capture:true, passive:true});

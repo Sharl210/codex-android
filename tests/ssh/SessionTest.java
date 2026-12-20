@@ -8,6 +8,7 @@ public final class SessionTest {
         String socket=dir.getAbsolutePath()+"/ce-socket";
         String isolated=script.replace("exec tmux ","exec tmux -S "+socket+" -f /dev/null ");
         if(isolated.startsWith("tmux "))isolated="tmux -S "+socket+" "+isolated.substring(5);
+        if(isolated.contains("display-message"))isolated=isolated.replace("exec tmux -S "+socket+" -f /dev/null capture-pane","exec tmux -S "+socket+" capture-pane");
         ProcessBuilder process=new ProcessBuilder("/bin/sh","-c",isolated).directory(dir);
         process.environment().put("TMUX_TMPDIR",dir.getAbsolutePath());
         process.environment().remove("TMUX");
@@ -23,6 +24,7 @@ public final class SessionTest {
         try{
             if(run(Sessions.prepare(id,false,dir.getAbsolutePath()),dir)!=0)throw new AssertionError("create");
             if(run(Sessions.prepare(id,true,""),dir)!=0)throw new AssertionError("reconnect");
+            if(run(Sessions.inspect(id,0),dir)!=0)throw new AssertionError("read pane");
             if(run("tmux rename-session -t '="+id+"' "+id+"x",dir)!=0)throw new AssertionError("rename");
             if(run(Sessions.prepare(id,true,""),dir)==0)throw new AssertionError("prefix accepted");
             try{Sessions.prepare("unknown",true,"");throw new AssertionError();}catch(SecurityException expected){}

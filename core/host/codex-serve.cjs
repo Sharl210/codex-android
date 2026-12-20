@@ -732,6 +732,7 @@ const workbenchTools = createWorkbenchTools({
 });
 const documentsDir=path.join(HOME_DIR,"Documents");
 const fileRoots=new Map();
+const appDirs=[["data",process.env.CE_INTERNAL_ROOT],["external",process.env.CE_EXTERNAL_ROOT]];
 async function fileProjects(){
   const roots=new Set([...wsRegistry.workspaces,shim.getWorkspaceDirectory(),...await discoverSessionWorkspaceDirs()].map(canonicalizeAndroidPath));
   await fs.promises.mkdir(documentsDir,{recursive:true,mode:0o700});
@@ -744,9 +745,21 @@ async function fileProjects(){
       items.push({path:dir,name:path.basename(dir),internal:dir===documentsDir});
     }catch(e){if(e.code!=="ENOENT"&&e.code!=="EACCES")throw e;}
   }
-  for(const dir of fileRoots.keys())if(!items.some(x=>x.path===dir))fileRoots.delete(dir);
-  for(const {path:dir} of items)if(!fileRoots.has(dir))fileRoots.set(dir,createWorkbenchTools({
-    getWorkspace:()=>fileRoots.has(dir)?dir:null,isAllowedWorkspace:real=>dir===real&&isAllowedWorkspacePath(real)
+  const privateRoots=new Set();
+  for(const [kind,root] of appDirs){
+    let dir=root;
+    try{
+      if(!root||!path.isAbsolute(root))throw Error();
+      dir=await fs.promises.realpath(root);
+      if(dir==="/"||!(await fs.promises.stat(dir)).isDirectory())throw Error();
+      await fs.promises.access(dir,fs.constants.R_OK);
+      privateRoots.add(dir);
+      items.push({path:dir,kind,name:path.basename(dir)});
+    }catch{items.push({path:root||"",kind,unavailable:true});}
+  }
+  for(const dir of fileRoots.keys())if(!items.some(x=>!x.unavailable&&x.path===dir))fileRoots.delete(dir);
+  for(const {path:dir,unavailable} of items)if(!unavailable&&!fileRoots.has(dir))fileRoots.set(dir,createWorkbenchTools({
+    getWorkspace:()=>fileRoots.has(dir)?dir:null,isAllowedWorkspace:real=>dir===real&&(privateRoots.has(dir)||isAllowedWorkspacePath(real))
   }));
   return items;
 }

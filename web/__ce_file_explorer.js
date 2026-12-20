@@ -228,24 +228,30 @@
         option(box,lang("SSH 管理","Manage SSH"),manage);
       }
     }
-    let documents="";
+    const roots=new Map();
+    function localLabel(){return roots.get(workspace)||nameOf(workspace||"")||copy.files;}
     async function selectProject(){
       const box=popup(lang("本机目录","Local folders"));
       disclosure(breadcrumb.querySelector("button"),box);
       const {items}=await projects();
       if(menu!==box||!box.open)return;
       for(const item of items){
-        if(item.internal)documents=item.path;
-        const btn=option(box,(item.path===workspace?"✓  ":"")+(item.internal?lang("应用存储","App storage"):item.name),()=>{
+        const title=item.kind==="data"?lang("应用内部数据","App data"):
+          item.kind==="external"?lang("Android 外部专属目录","Android app directory"):
+          item.internal?lang("应用存储 · 文档","App documents"):item.name;
+        if(item.path)roots.set(item.path,title);
+        const btn=option(box,(item.path===workspace?"✓  ":"")+title,()=>{
           if(item.path===workspace)return jump("");
           setWorkspace(item.path);
         });
-        if(!item.internal)btn.append(element("small",null,item.path));
+        btn.disabled=!!item.unavailable;
+        btn.append(element("small",null,(item.path||"")+(btn.disabled?lang(" · 目录不可用"," · Unavailable"):"")));
       }
     }
     function local(target){
       if(target&&target!==localRoot)setWorkspace(target);
       ++switching;
+      endConnecting();
       if(!host)return;
       remember();
       host=null;
@@ -254,29 +260,43 @@
       if(back?.path)leavePreview(back.selected?parentOf(back.path):back.path);
       if(back?.selected)void openFile(back.selected);
     }
+    function endConnecting(){
+      explorer.classList.remove("ce-connecting");
+      actions.disabled=tree.inert=preview.inert=breadcrumb.inert=false;
+      location.textContent=host?host.name+" · "+host.user+"@"+host.address:lang("本机","Local");
+    }
     async function remote(target){
       if(target.choose)return selectLocation();
       const serial=++switching;
-      const {hosts}=await remoteFiles({op:"hosts"});
-      if(serial!==switching)return;
-      const h=hosts.find(x=>x.id===target.id&&x.identity===target.identity);
-      if(!h)throw Error(lang("主机或登录身份已变化，请重新选择","Host or account changed"));
-      const prev=positions.get(here(h));
-      const back=!target.path&&target.cwd===undefined?prev:null;
-      let dir=target.path?"/"+parentOf(target.path):back?"/"+(back.selected?parentOf(back.path):back.path):target.cwd;
-      if(!dir)dir=(await remoteFiles({op:"home",host:h.id,identity:h.identity,path:"/"})).path;
-      if(serial!==switching)return;
-      if(!dir?.startsWith("/")||dir.includes("//")||dir.split("/").some(x=>x==="."||x===".."))throw Error(copy.failed);
       remember();
-      host=h;
-      reset(here(h),true);
-      initialized=true;
-      breadcrumbPath=dir.replace(/^\/|\/$/g,"");
-      renderBreadcrumb();
-      const filename=target.path||back?.selected;
-      if(filename)reveal(filename,target.line,workspace);
-      else await loadDirectory(breadcrumbPath);
-      if(current(h))renderTree();
+      explorer.classList.add("ce-connecting");
+      location.textContent=(target.name||"SSH")+" · "+lang("连接中…","Connecting…");
+      actions.disabled=tree.inert=preview.inert=breadcrumb.inert=true;
+      try{
+        const {hosts}=await remoteFiles({op:"hosts"});
+        if(serial!==switching)return;
+        const h=hosts.find(x=>x.id===target.id&&x.identity===target.identity);
+        if(!h)throw Error(lang("主机或登录身份已变化，请重新选择","Host or account changed"));
+        const prev=positions.get(here(h));
+        const back=!target.path&&target.cwd===undefined?prev:null;
+        let dir=target.path?"/"+parentOf(target.path):back?"/"+(back.selected?parentOf(back.path):back.path):target.cwd;
+        if(!dir)dir=(await remoteFiles({op:"home",host:h.id,identity:h.identity,path:"/"})).path;
+        if(serial!==switching)return;
+        if(!dir?.startsWith("/")||dir.includes("//")||dir.split("/").some(x=>x==="."||x===".."))throw Error(copy.failed);
+        host=h;endConnecting();
+        reset(here(h),true);
+        initialized=true;
+        breadcrumbPath=dir.replace(/^\/|\/$/g,"");
+        renderBreadcrumb();
+        const filename=target.path||back?.selected;
+        if(filename)reveal(filename,target.line,workspace);
+        else await loadDirectory(breadcrumbPath);
+        if(current(h))renderTree();
+      }catch(e){
+        if(serial===switching)throw e;
+      }finally{
+        if(serial===switching)endConnecting();
+      }
     }
     function ask(title,value,onSubmit){
       const box=popup(title);
@@ -335,7 +355,7 @@
       add("删除","Delete",()=>apply("delete",absolute,{folder})).classList.add("ce-fx-delete");
     }
     function folderActions(path){
-      const box=popup((host?.name||(documents===workspace?lang("应用存储","App storage"):nameOf(workspace)))+" · /"+path);
+      const box=popup((host?.name||localLabel())+" · /"+path);
       fileOps(box,host,path,true,false);
       if(selected)option(box,lang("当前文件操作","File actions"),()=>fileOps(popup(nameOf(selected)),host,selected,false));
     }
@@ -446,7 +466,7 @@
     function renderBreadcrumb() {
       const root = button("ce-fx-crumb", null, () => host||!projects?jump(""):selectProject().catch(report));
       root.title = host ? "/" : workspace || copy.files;
-      const rootLabel = element("bdi", null, host?"/":(documents&&workspace===documents?lang("应用存储","App storage"):nameOf(workspace || "")||copy.files));
+      const rootLabel = element("bdi", null, host?"/":localLabel());
       root.append(icon("folder"), rootLabel);
       if(projects&&!host)disclosure(root);
       if (!breadcrumbPath) root.setAttribute("aria-current", "location");
@@ -631,10 +651,12 @@
     }
 
     function renderTree() {
+      const offset=tree.scrollTop;
       const hadFocus = tree.contains(document.activeElement);
       visibleItems.clear();
       const content = renderDirectory(host ? selected?parentOf(selected):breadcrumbPath : "");
       tree.replaceChildren(content);
+      tree.scrollTop=offset;
       if (!visibleItems.has(focused)) focused = visibleItems.keys().next().value ?? null;
       const active = visibleItems.get(focused);
       if (active) {
@@ -748,11 +770,12 @@
         reconcileDirectory(path, directory);
       } catch (_) {
         if (!isCurrent()) return;
-        directories.set(path, { failed: true,reason:host&&_.message });
+        if(force&&directories.get(path)?.entries){report(_);return;}
+        directories.set(path, { failed: true,reason:_.message });
       } finally {
         if (isCurrent()) loadingDirectories.delete(path);
       }
-      if (expanded.has(path)) enteringBranch = path;
+      if (!force&&expanded.has(path)) enteringBranch = path;
       renderTree();
     }
 
@@ -892,7 +915,6 @@
       if(host){
         const dir=selected?parentOf(selected):breadcrumbPath;
         loadingDirectories.clear();
-        renderTree();
         return Promise.all([loadDirectory(dir,true),selected&&!editorInput?openFile(selected):null]);
       }
       const paths = new Set(["", ...expanded]);
@@ -900,7 +922,6 @@
         paths.add(parent);
       }
       loadingDirectories.clear();
-      renderTree();
       const requests = Array.from(paths, path => loadDirectory(path, true));
       if (selected && !editorInput) requests.push(openFile(selected));
       return Promise.all(requests);

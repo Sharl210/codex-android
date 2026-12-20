@@ -28,6 +28,38 @@ final class Sessions {
         }
         return rows;
     }
+    static void forget(Context c,JSONObject p,String session)throws Exception{
+        if(!session.matches("ce-[0-9a-f]{32}")||live.contains(session))throw new SecurityException();
+        SharedPreferences saved=prefs(c);
+        String data=saved.getString(session,null);
+        if(data==null)return;
+        if(!binding(p).equals(new JSONObject(data).optString("binding")))throw new SecurityException();
+        if(!saved.edit().remove(session).commit())throw new IOException();
+    }
+    static String inspect(String session,int offset){
+        if(!session.matches("ce-[0-9a-f]{32}")||offset<0||offset>Integer.MAX_VALUE-256)throw new SecurityException();
+        String target=" -t '="+session+":'";
+        return "tmux display-message -p"+target+" '#{pane_id} #{history_size} #{pane_current_path}' && "+
+            "exec tmux capture-pane -p"+target+" -S -"+(offset+256)+" -E -"+(offset+1);
+    }
+    static String history(Session ssh,String session,int offset)throws Exception{
+        ChannelExec op=(ChannelExec)ssh.openChannel("exec");
+        try{
+            op.setCommand(inspect(session,offset));
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+            op.setOutputStream(bytes);op.connect(8000);op.getOutputStream().close();
+            long end=System.nanoTime()+8000000000L;
+            while(!op.isClosed()&&System.nanoTime()<end)Thread.sleep(25);
+            if(op.getExitStatus()!=0)throw new IOException();
+            String[] lines=bytes.toString("UTF-8").split("\n",-1);
+            String[] header=lines[0].split(" ",3);
+            int size=Integer.parseInt(header[1]);
+            JSONArray rows=new JSONArray();
+            for(int i=1;i<lines.length-1&&i<=size-offset;i++)rows.put(lines[i]);
+            return new JSONObject().put("pane",header[0]).put("size",size).put("cwd",header[2])
+                .put("offset",offset).put("rows",rows).toString();
+        }finally{op.disconnect();}
+    }
     static void invalidate(Context c,String host){
         SharedPreferences.Editor change=prefs(c).edit();
         for(Map.Entry<String,?> e:prefs(c).getAll().entrySet()){

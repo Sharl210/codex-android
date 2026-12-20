@@ -264,7 +264,7 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
     delete input.recipient;
     if(input.action==="open"&&owner&&input.autoShare){
       input.all=!input.threadId;
-      input.write=input.debug=true;
+      input.write=input.write!==false;input.debug=input.debug!==false;
       input.project=false;
     }
     if(input.action==="share"||input.action==="open"&&owner&&input.autoShare){

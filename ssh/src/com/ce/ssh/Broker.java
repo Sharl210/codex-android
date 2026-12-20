@@ -157,6 +157,10 @@ public final class Broker extends Service {
                 boolean terminal=op.equals("pty")||op.equals("exec");
                 if(!Hosts.allowed(host,req)||!terminal&&ai||!ai&&!req.optString("identity").equals(host.optString("identity")))
                     throw new SecurityException();
+                if(op.equals("forget")){
+                    Sessions.forget(this,host,req.getString("session"));
+                    packet(out,4,"{}");return;
+                }
                 String key=host.getString("identity")+"/"+(ai?req.getString("owner")+"/"+req.getString("thread"):"manual");
                 Group group=acquire(id,key);
                 try {
@@ -217,6 +221,14 @@ public final class Broker extends Service {
                             int cols=size.getInt(),rows=size.getInt();
                             if(channel instanceof ChannelShell)((ChannelShell)channel).setPtySize(cols,rows,0,0);
                             if(channel instanceof ChannelExec)((ChannelExec)channel).setPtySize(cols,rows,0,0);
+                        }else if(type==6&&id!=null&&data.length==4){
+                            int offset=java.nio.ByteBuffer.wrap(data).getInt();
+                            pool.execute(()->{
+                                String result;
+                                try{result=Sessions.history(ssh,id,offset);}
+                                catch(Exception e){result="{\"error\":true}";}
+                                try{packet(out,6,result);}catch(IOException ignored){}
+                            });
                         }else break;
                     }
                 }catch(Exception ignored){}

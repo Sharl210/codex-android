@@ -9,6 +9,7 @@ final class Access {
         final String account,project,thread,key,title,nonce=UUID.randomUUID().toString();
         final long from;
         final boolean everyone;
+        boolean recent;
         long last;
         Grant(JSONObject target,boolean group,long start)throws Exception{
             account=target.getString("owner");thread=target.getString("thread");
@@ -32,7 +33,7 @@ final class Access {
         }
     }
     final Map<String,Grant> grants=new LinkedHashMap<>();
-    private Grant writer;
+    private Grant writer,paused;
     private long revision;
     private long privacyFloor;
     static final class Ticket {
@@ -45,19 +46,28 @@ final class Access {
     }
     synchronized void grant(JSONObject target,boolean group,boolean control,boolean include)throws Exception{
         Grant g=new Grant(target,group,include?Math.max(privacyFloor,log.end()-8192):log.end());
+        g.recent=include;
         Grant prior=grants.put(g.key,g);
+        if(control||paused==prior)paused=null;
         if(prior!=null)log.revoke(prior.nonce+"/");
         if(control)writer=g;
         else if(writer==prior||writer!=null&&writer.account.equals(g.account)&&
             (writer.thread.equals(g.thread)||group&&writer.project.equals(g.project)))writer=null;
         revision++;log.signal();
     }
-    synchronized void take(){if(writer!=null){writer=null;revision++;log.signal();}}
+    synchronized void take(){if(writer!=null){paused=writer;writer=null;revision++;log.signal();}}
+    synchronized boolean paused(){return paused!=null;}
+    synchronized boolean controls(Grant g){return g==writer||g==paused;}
+    synchronized boolean resume(){
+        if(writer!=null||paused==null||grants.get(paused.key)!=paused)return false;
+        writer=paused;paused=null;revision++;log.signal();return true;
+    }
     synchronized void remove(String key){
-        if(key==null){grants.clear();writer=null;log.clear();privacyFloor=log.end();}
+        if(key==null){grants.clear();writer=paused=null;log.clear();privacyFloor=log.end();}
         else {
             Grant prior=grants.remove(key);
             if(prior==writer)writer=null;
+            if(prior==paused)paused=null;
             if(prior!=null)log.revoke(prior.nonce+"/");
         }
         revision++;log.signal();

@@ -85,11 +85,12 @@
       try {
         const items = await build();
         if (index!==ticket) return;
+        trace("open");
         window.__ceCodexMenu.open({key:index,items,
           x:Math.max(4,rect.left),y:Math.max(0,rect.top-6),
           width:Math.max(1,Math.min(innerWidth-8,rect.width)),
           height:Math.min(rect.height+12,innerHeight),
-          closed() { if (ticket===index) active=false; }
+          closed() { if (ticket===index){active=false;trace("closed");} }
         });
       } catch (e) {
         if (index===ticket) { close(); host.fail(e); }
@@ -390,11 +391,13 @@
       });
     }
 
-    let press=null;
+    let press=null,released=null;
+    const trace=stage=>host.traceGesture?.(stage);
     const rows=new WeakMap();
     function cancelPress() {
       const p=press;
       if (!p) return;
+      trace(p.ghost?"drag-end":p.held?"release":"cancel");
       press=null;
       clearTimeout(p.timer);
       cancelAnimationFrame(p.frame);
@@ -464,6 +467,7 @@
       p.held=true;
       p.line.classList.add("ce-held");
       host.haptic?.();
+      trace("hold");
       if (!p.grip) p.menu();
     }
     function movable(line,row,menu) {
@@ -472,6 +476,7 @@
       line.addEventListener("pointerdown",e=>{
         if (!e.isPrimary || e.button!==0 || e.target.closest(".ce-wb-icon:not(.ce-grip)")) return;
         cancelPress();
+        trace("down");released=null;
         const p=press={...row,line,menu,x:e.clientX,y:e.clientY,pointer:e.pointerId,
           grip:!!e.target.closest(".ce-grip"),scroll:line.closest(".ce-wb-scroll")};
         if (e.target.closest(".ce-grip")) hold(p);
@@ -479,6 +484,8 @@
       });
       line.addEventListener("contextmenu",e=>{
         e.preventDefault();
+        e.stopPropagation();
+        if(released===line)return;
         if(press?.line===line){clearTimeout(press.timer);hold(press);return;}
         if(press)return;
         menu({x:e.clientX,y:e.clientY});
@@ -541,11 +548,16 @@
     document.addEventListener("pointerup",e=>{
       const p=press;
       if (!p || p.pointer!==e.pointerId) return;
+      if(p.held){
+        released=p.line;
+        setTimeout(()=>{if(released===p.line)released=null;},650);
+        e.preventDefault();
+      }
       if (p.ghost) {p.cx=e.clientX;p.cy=e.clientY;aim(p);}
       cancelPress();
       if (!p.held || !p.line.isConnected) return;
       const block=ev=>{
-        if (ev.detail && p.line.contains(ev.target)) {ev.preventDefault();ev.stopImmediatePropagation();}
+        if (ev.detail && (p.line.contains(ev.target)||ev.pointerId===p.pointer)) {ev.preventDefault();ev.stopImmediatePropagation();}
       };
       document.addEventListener("click",block,true);
       const release=()=>document.removeEventListener("click",block,true);
@@ -553,7 +565,13 @@
       setTimeout(release,550);
       if (p.ghost && p.to) safely(()=>reorder(p,p.to,p.after))();
     },true);
-    document.addEventListener("pointercancel",cancelPress,true);
+    document.addEventListener("pointercancel",e=>{
+      if(press?.pointer!==e.pointerId)return;
+      if(press.held){
+        released=press.line;setTimeout(()=>{released=null;},650);
+      }
+      cancelPress();
+    },true);
     document.addEventListener("pointerdown",e=>{if (!e.isPrimary) cancelPress();},true);
     window.addEventListener("blur",cancelPress);
     document.addEventListener("visibilitychange",cancelPress);
@@ -590,7 +608,7 @@
       movable(line,{kind:"chat",id:entry.id,key:lane(entry)},point=>show(entry,line,point));
     }
 
-    return {headerMenu,holding:()=>!!press?.held,busyGesture:()=>!!press||active,cancelPress,projectList,byLane,sections,chosen:id=>!!selected?.has(id) && selected.size===1,editing:()=>!!(selected || sorting),cancel(){if(press){cancelPress();return true;}if(!selected && !sorting)return false;select(null);return true;},bind,info,controls,drawGroups,projectMenu,groupOf,projectOf,
+    return {headerMenu,pressing:()=>!!press,holding:()=>!!press?.held,busyGesture:()=>!!press||active,cancelPress,projectList,byLane,sections,chosen:id=>!!selected?.has(id) && selected.size===1,editing:()=>!!(selected || sorting),cancel(){if(press){cancelPress();return true;}if(!selected && !sorting)return false;select(null);return true;},bind,info,controls,drawGroups,projectMenu,groupOf,projectOf,
       newSection:()=>move([],null,null,true),
       read(id) { if (info(id).unread) set(id,{unread:false}); }};
   };

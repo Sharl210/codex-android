@@ -192,6 +192,19 @@ test("press opens before release, reorder makes a full gap, cancel leaves the li
   });
   doc.elementFromPoint=()=>rows[2];
   const row=rows[0];
+  for(let i=0;i<20;i++){
+    pointer(row,"down",70);
+    assert(actions.pressing());
+    pointer(row,"move",75);
+    await wait(24);
+    pointer(row,"up",75);
+    const opened=menu;
+    row.dispatchEvent(new w.MouseEvent("contextmenu",{bubbles:true,cancelable:true}));
+    await wait(1);
+    assert(opened?.items.length);
+    assert.equal(menu,opened);
+    w.__ceCloseThreadActions();
+  }
   pointer(row,"down",70);
   pointer(row,"move",79);
   await wait(34);
@@ -411,4 +424,22 @@ test("project menu toggles, includes anchor bounds, keeps sorting per project",a
   assert.equal(icon.type,"svg");
   assert.equal(icon.props.width,18);
   assert.ok(icon.props.children.props.d);
+});
+
+test("side chat realigns a stale one-turn cache and disposes both snapshots",async t=>{
+  const w=page();t.after(()=>w.close());
+  const script=fragment(read("web/__ce_workbench.js"),"async function snapshotParent","async function saveBase");
+  const snapshot=w.eval('(()=>{const rpc=async()=>({data:[{id:"new"},{id:"old"}]});'+script+'return snapshotParent})()');
+  let closed=0;
+  const result=await snapshot("thread",{history:async(id,refresh)=>({
+    turns:[{id:refresh?"new":"old"}],isComplete:false,[w.Symbol.dispose](){closed++;}
+  })});
+  assert.equal(result.lastTurnId,"new");assert.equal(closed,2);
+});
+test("app windows do not request screenshot blocking",()=>{
+  for(const folder of ["app/src/main/java","ssh/src/com/ce/ssh"]){
+    const root=path.resolve(__dirname,"..",folder);
+    for(const name of fs.readdirSync(root,{recursive:true}).filter(n=>n.endsWith(".java")))
+      assert.doesNotMatch(fs.readFileSync(path.join(root,name),"utf8"),/FLAG_SECURE|setRecentsScreenshotEnabled\(false|setSecure\(true/,name);
+  }
 });
