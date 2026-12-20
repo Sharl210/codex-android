@@ -47,13 +47,30 @@ function account(directory) {
   return null;
 }
 
-function createToolHost({registry,session,accountId,monitor}) {
+function createToolHost({registry,session,accountId,monitor,startTimeoutMs=1500}) {
   const secret=randomBytes(32).toString("hex");
   const authorization=Buffer.from("Bearer "+secret);
   const completed=new Map();
   const calls=new Map();
   const live=new Map();
   const budgets=new Map();
+  // MCP HTTP and the app-server notification stream have no shared ordering.
+  const waiting=new Map();
+  function waitForStart(key,signal) {
+    if(signal?.aborted||waiting.has(key)||waiting.size>=128)return null;
+    return new Promise(resolve=>{
+      const done=active=>{
+        clearTimeout(timer);
+        waiting.delete(key);
+        signal?.removeEventListener("abort",cancel);
+        resolve(active);
+      };
+      const cancel=()=>done(null);
+      const timer=setTimeout(cancel,startTimeoutMs);
+      waiting.set(key,done);
+      signal?.addEventListener("abort",cancel,{once:true});
+    });
+  }
   function observe(message) {
     if (message?.type!=="mcp-notification" || message.hostId && message.hostId!=="local")return;
     const {method,params}=message;
@@ -71,10 +88,17 @@ function createToolHost({registry,session,accountId,monitor}) {
     const item=params?.item;
     if(method==="item/started" && item?.type==="mcpToolCall" && registry.has(item.server)) {
       // A started event is for correlation only. A real authorized tools/call request is required.
-      calls.set(id+":"+item.id,{service:item.server,tool:item.tool,owner:accountId(),time:Date.now()});
+      const key=id+":"+item.id;
+      if(!calls.has(key))calls.set(key,{service:item.server,tool:item.tool,owner:accountId()});
+      waiting.get(key)?.(calls.get(key));
     }
-    if(method==="item/completed") calls.delete(id+":"+item?.id);
+    if(method==="item/completed") {
+      const key=id+":"+item?.id;
+      calls.delete(key);
+      waiting.get(key)?.(null);
+    }
     if(method==="turn/completed"||method==="thread/closed") {
+      for(const [key,finish] of waiting)if(key.startsWith(id+":"))finish(null);
       for(const key of calls.keys())if(key.startsWith(id+":"))calls.delete(key);
       budgets.delete(id);
     }
@@ -83,22 +107,22 @@ function createToolHost({registry,session,accountId,monitor}) {
     const supplied=Buffer.from(req.headers.authorization||"");
     return !req.headers.origin && supplied.length===authorization.length && timingSafeEqual(supplied,authorization);
   }
-  async function run(service,params,entry) {
+  async function run(service,params,entry,signal) {
     const meta=params?._meta||{};
     const {threadId,callId}=meta;
     if(!ID.test(threadId)||typeof callId!=="string"||!callId)throw Error("Codex thread identity is required");
     const key=threadId+":"+callId;
     if(!entry.tools.some(t=>t.name===params.name)) throw Error("Tool not available");
     const owner=accountId();
-    const active=calls.get(key);
-    if(!owner||!active||active.owner!==owner||active.service!==service||active.tool!==params.name)
+    const active=owner && (calls.get(key) || await waitForStart(key,signal));
+    if(!active||active.owner!==owner||active.service!==service||active.tool!==params.name)
       throw Error("No matching active Codex tool request");
     const saved=await session(threadId);
     const current=live.get(threadId);
     if(current&&current.account!==owner)throw Error("Account changed. Reopen the chat.");
     const workspace=saved?.workspace||current?.workspace;
     if(!workspace||!path.isAbsolute(workspace)||workspace.includes("\0"))throw Error("Thread project unavailable");
-    const validate=()=>accountId()===owner && calls.get(key)===active;
+    const validate=()=>!signal?.aborted && registry.get(service)===entry && accountId()===owner && calls.get(key)===active;
     if(!validate())throw Error("Request expired");
     const stamp=createHash("sha256").update(JSON.stringify([service,owner,params.name,params.arguments])).digest("hex");
     if(completed.has(key)){
@@ -116,7 +140,10 @@ function createToolHost({registry,session,accountId,monitor}) {
     const reserve=service==="android_terminal"&&!manual?budget:0;
     ledger.bytes+=reserve;
     let actual=0;
-    const result=Promise.resolve().then(()=>entry.call(params,{threadId,workspace,callId,owner,validate,budget})).then(out=>{
+    const result=Promise.resolve().then(()=>{
+      if(!validate())throw Error("Request expired");
+      return entry.call(params,{threadId,workspace,callId,owner,validate,budget});
+    }).then(out=>{
       if(service==="android_terminal"&&!manual)actual=["text","stdout","stderr","errorPreview"].reduce((n,k)=>n+Buffer.byteLength(out[k]||""),0);
       return out;
     }).finally(()=>{
@@ -127,7 +154,7 @@ function createToolHost({registry,session,accountId,monitor}) {
     completed.set(key,{stamp,result});
     return result;
   }
-  async function rpc(service,msg,header) {
+  async function rpc(service,msg,header,signal) {
     const {id,method,params}=msg||{};
     const entry=registry.get(service);
     const error=(code,message)=>({jsonrpc:"2.0",id:id??null,error:{code,message}});
@@ -147,7 +174,7 @@ function createToolHost({registry,session,accountId,monitor}) {
     if(method==="tools/list")return send({tools:entry.tools});
     if(method!=="tools/call")return error(-32601,"Unknown method");
     try{
-      const out=await run(service,params,entry);
+      const out=await run(service,params,entry,signal);
       if(Array.isArray(out?.content))return send(out);
       return send({content:[{type:"text",text:typeof out==="string"?out:JSON.stringify(out)}],isError:!!out?.error});
     }catch(e){

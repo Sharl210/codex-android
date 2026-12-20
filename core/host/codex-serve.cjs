@@ -1484,9 +1484,19 @@ const server = http.createServer(async (req, res) => {
       if (!toolHost.authorized(req)) return sendJson(res,403,{error:"Forbidden"});
       if (req.method !== "POST") {res.writeHead(405,{Allow:"POST"});return res.end();}
       const service = pathname.slice("/ce-tools/".length);
-      const reply = await toolHost.rpc(service,await readJsonBody(req),req.headers["mcp-protocol-version"]);
-      if (!reply) { res.writeHead(202); return res.end(); }
-      return sendJson(res,200,reply);
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      res.once("close",cancel);
+      try {
+        const body = await readJsonBody(req);
+        if (res.destroyed) return;
+        const reply = await toolHost.rpc(service,body,req.headers["mcp-protocol-version"],controller.signal);
+        if (res.destroyed) return;
+        if (!reply) { res.writeHead(202); return res.end(); }
+        return sendJson(res,200,reply);
+      } finally {
+        res.off("close",cancel);
+      }
     }
 
     // Gate EVERY remaining endpoint behind per-boot secret + Origin validation

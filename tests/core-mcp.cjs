@@ -9,7 +9,14 @@ const {createInterface}=require("node:readline");
 const {once}=require("node:events");
 const {createToolHost,configure}=require("../core/host/tool-host.cjs");
 
-async function main() {
+async function main(deferStart) {
+  let pendingStart,waitingForStart=false;
+  function deliverStart() {
+    if(!waitingForStart||!pendingStart)return;
+    tools.observe(pendingStart);
+    pendingStart=null;
+    waitingForStart=false;
+  }
   const home=fs.mkdtempSync(path.join(require("node:os").tmpdir(),"ce-test-"));
   const requests=[],notifications=[],sent=[],acted=[];
   const registry=new Map([
@@ -27,7 +34,12 @@ async function main() {
       const chunks=[];for await(const chunk of req) chunks.push(chunk);
       const msg=JSON.parse(Buffer.concat(chunks));
       requests.push([msg.method,service]);
-      const data=await tools.rpc(service,msg,req.headers["mcp-protocol-version"]);
+      const result=tools.rpc(service,msg,req.headers["mcp-protocol-version"]);
+      if(deferStart&&msg.method==="tools/call"){
+        waitingForStart=true;
+        deliverStart();
+      }
+      const data=await result;
       if(msg.method==="tools/call")console.log("call",msg.params.name,Object.keys(msg.params._meta||{}),data.result?.isError,data.result?.isError&&data.result.content[0].text);
       if(!data)return send(202);
       return send(200,data);
@@ -77,7 +89,11 @@ async function main() {
     if(msg.method==="item/started"||msg.method==="item/completed"){
       const i=msg.params.item;notifications.push([msg.method,i.type,i.server,i.tool,i.id]);
     }
-    tools.observe({type:"mcp-notification",...msg});
+    const event={type:"mcp-notification",...msg};
+    if(deferStart&&msg.method==="item/started"&&msg.params.item.type==="mcpToolCall"){
+      pendingStart=event;
+      deliverStart();
+    }else tools.observe(event);
     if(msg.method==="turn/completed")finished();
   });
   let timeout;
@@ -97,7 +113,7 @@ async function main() {
   };
   try {
     await Promise.race([run(),new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error("timeout")),30000);})]);
-    console.log("app-server verified");
+    console.log("app-server verified",deferStart?"request first":"normal delivery");
   }finally{
     clearTimeout(timeout);child.kill();server.closeAllConnections();server.close();
     console.log(requests.slice(0,20),notifications.slice(-8));
@@ -105,4 +121,4 @@ async function main() {
     fs.rmSync(home,{recursive:true,force:true});
   }
 }
-main().catch(e=>{console.error(e.message);process.exitCode=1;});
+main(false).then(()=>main(true)).catch(e=>{console.error(e.message);process.exitCode=1;});

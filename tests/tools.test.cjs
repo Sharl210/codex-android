@@ -25,7 +25,7 @@ test("no dispatch for mismatched calls, stale accounts, unverified tools or dupl
   const registry=new Map([[service,require("../core/host/terminal.cjs")({send:async r=>{
     assert.equal(r.thread,threadId);calls++;return {ok:true};
   }})]]);
-  const host=createToolHost({registry,session:async()=>({workspace:"/local"}),accountId:()=>account,monitor:{start:()=>()=>{}}});
+  const host=createToolHost({registry,session:async()=>({workspace:"/local"}),accountId:()=>account,startTimeoutMs:30,monitor:{start:()=>()=>{}}});
   const request={jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:{},_meta:{threadId,callId:"one"}}};
   const call=(r=request)=>host.rpc(service,r).then(x=>x.result);
   assert.equal(host.authorized({headers:{}}),false);
@@ -49,6 +49,55 @@ test("no dispatch for mismatched calls, stale accounts, unverified tools or dupl
   assert.equal(discovery.result.resultType,"complete");
   assert.deepEqual(discovery.result.supportedVersions,[version]);
 });
+
+test("a reordered MCP start correlates exactly once or stops on cancel, expiry and identity changes",async()=>{
+  const threadId=randomUUID(), name="terminal_list", service="android_terminal";
+  let account="a";
+  const actions=[];
+  const registry=new Map([[service,require("../core/host/terminal.cjs")({send:async r=>{
+    actions.push(r.callId);return {tabs:[]};
+  }})]]);
+  const host=createToolHost({registry,session:async()=>({workspace:"/local"}),accountId:()=>account,
+    startTimeoutMs:50,monitor:{start:()=>()=>{}}});
+  const call=(callId,signal)=>host.rpc(service,{jsonrpc:"2.0",id:1,method:"tools/call",
+    params:{name,arguments:{},_meta:{threadId,callId}}},undefined,signal).then(r=>r.result);
+  const event=(id,method="item/started",tool=name)=>host.observe({type:"mcp-notification",
+    method,params:{threadId,item:{id,type:"mcpToolCall",server:service,tool}}});
+  const first=call("ok");
+  assert((await call("ok")).isError);
+  event("unrelated");
+  assert.deepEqual(actions,[]);
+  event("ok");
+  event("ok");
+  assert(!(await first).isError);
+  assert(!(await call("ok")).isError);
+  event("ok","item/completed");
+  const controller=new AbortController();
+  const closed=call("closed",controller.signal);
+  controller.abort();
+  event("closed");
+  assert((await closed).isError);
+  for(const method of ["item/completed","turn/completed","thread/closed"]){
+    const stopped=call(method);
+    event(method,method);
+    event(method);
+    assert((await stopped).isError);
+  }
+  const pending=call("changed");
+  account="b";event("changed");
+  assert((await pending).isError);
+  const wrongTool=call("wrong");
+  event("wrong","item/started","terminal_open");
+  assert((await wrongTool).isError);
+  const removed=call("removed");
+  event("removed");
+  registry.set(service,{...registry.get(service)});
+  assert((await removed).isError);
+  assert((await call("late")).isError);
+  event("late");
+  assert.deepEqual(actions,["ok"]);
+});
+
 test("only successful reloads are deduplicated",async()=>{
   let text="A",runs=0,fail=false;
   const request=reloader({contents:()=>text,delay:2,send:async()=>{runs++;if(fail)throw Error("unavailable");}});
