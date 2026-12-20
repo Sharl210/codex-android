@@ -92,7 +92,12 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
     }
     const input={...body};
     delete input.recipient;
-    if(input.action==="share"){
+    if(input.action==="open"&&owner&&input.autoShare){
+      input.all=!input.threadId;
+      input.write=input.debug=true;
+      input.project=false;
+    }
+    if(input.action==="share"||input.action==="open"&&owner&&input.autoShare){
       const threadId=String(input.threadId||"");
       const row=threadId?await session(threadId):null,workspace=row?.workspace;
       if(!owner||!input.all&&(!workspace||!path.isAbsolute(workspace))||instance!==plugin||owner!==accountId())
@@ -102,9 +107,9 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
     try{
       const data=await instance.ui(input);
       if(instance!==plugin||owner!==accountId())return {state,error:"account"};
-      return {state,persistent:!!owner,...data};
+      return {state,persistent:!!owner,scope:owner?crypto.createHash("sha256").update(owner).digest("hex"):"guest",...data};
     }catch(e){
-      const error=/Private input/.test(e.message)?"private":/Page changed|Tab unavailable/.test(e.message)?"stale":
+      const error=/Page changed|Tab unavailable/.test(e.message)?"stale":
         /Invalid URL|Address unavailable/.test(e.message)?"url":"unavailable";
       return {state,error};
     }

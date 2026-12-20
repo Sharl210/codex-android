@@ -8,18 +8,27 @@ final class Access {
     static final class Grant {
         final String account,project,thread,key,title,nonce=UUID.randomUUID().toString();
         final long from;
+        final boolean everyone;
         long last;
         Grant(JSONObject target,boolean group,long start)throws Exception{
             account=target.getString("owner");thread=target.getString("thread");
             project=target.has("project")?target.getString("project"):target.getString("cwd");
             if(account.isEmpty()||thread.isEmpty()||project.isEmpty())throw new SecurityException();
-            key=account+"@"+(group?"project:"+project:thread);
+            everyone=target.optBoolean("everyone");
+            key=account+"@"+(everyone?"all":group?"project:"+project:thread);
             title=group?project:target.optString("title",thread);
             from=start;
         }
+        boolean family(JSONObject request){
+            if(thread.equals(request.optString("thread")))return true;
+            JSONArray parents=request.optJSONArray("parents");
+            for(int i=0;parents!=null&&i<parents.length();i++)if(thread.equals(parents.optString(i)))return true;
+            return false;
+        }
         boolean match(JSONObject request){
-            return account.equals(request.optString("owner"))&&project.equals(request.optString("cwd"))
-                &&(key.equals(account+"@project:"+project)||thread.equals(request.optString("thread")));
+            if(!account.equals(request.optString("owner")))return false;
+            return everyone||project.equals(request.optString("cwd"))&&
+                (key.equals(account+"@project:"+project)||family(request));
         }
     }
     final Map<String,Grant> grants=new LinkedHashMap<>();
@@ -29,9 +38,9 @@ final class Access {
     static final class Ticket {
         final Grant grant;
         final long rev;
-        final String reader;
+        final String reader,actor;
         Ticket(Grant grant,long rev,String thread){
-            this.grant=grant;this.rev=rev;this.reader=grant.nonce+"/"+thread;
+            this.grant=grant;this.rev=rev;this.actor=thread;this.reader=grant.nonce+"/"+thread;
         }
     }
     synchronized void grant(JSONObject target,boolean group,boolean control,boolean include)throws Exception{
@@ -60,8 +69,9 @@ final class Access {
         String thread=request.optString("thread"),owner=request.optString("owner");
         Grant g=grants.get(owner+"@"+thread);
         if(g==null)g=grants.get(owner+"@project:"+request.optString("cwd"));
+        if(g==null)for(Grant candidate:grants.values())if(candidate.match(request)){g=candidate;break;}
         if(write)g=writer;
-        if(g==null||!g.match(request)||write&&!thread.equals(g.thread))return null;
+        if(g==null||!g.match(request)||write&&!g.everyone&&!g.family(request))return null;
         g.last=System.currentTimeMillis();
         return new Ticket(g,revision,thread);
     }

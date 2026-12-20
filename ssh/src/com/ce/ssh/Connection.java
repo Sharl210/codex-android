@@ -97,7 +97,7 @@ final class Connection implements AutoCloseable {
         ChannelExec c=(ChannelExec)s.openChannel("exec");
         if(command==null){
             c.setPty(true);c.setPtyType("xterm-256color",cols,rows,0,0);
-            c.setCommand(directory(cwd)+"exec \"$SHELL\" -i");
+            c.setCommand(directory(cwd)+"if [ -n \"$SHELL\" ] && [ -x \"$SHELL\" ]; then exec \"$SHELL\" -i; fi; exec /bin/sh -i");
         }else{
             c.setPty(false);c.setCommand(directory(cwd)+command);
         }

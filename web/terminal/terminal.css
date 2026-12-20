@@ -95,3 +95,12 @@ footer {
 }
 footer button { flex: 1 0 auto; min-width: 33px; height: 38px; padding-inline: 7px; font: 12px ui-monospace, monospace; }
 @media (min-width: 680px) { footer button { flex: 0 1 auto; min-width: 48px; } }
+
+#toolbar {display:flex;align-items:center;min-width:0;background:var(--chrome);padding-bottom:env(safe-area-inset-bottom,0px);}
+#keys {min-width:0;flex:1;touch-action:pan-x;padding-bottom:5px;}
+#keys button {touch-action:pan-x;}
+#full {width:41px;height:44px;flex:none;display:grid;place-items:center;background:transparent;}
+#latest,#selection {position:absolute;z-index:5;bottom:10px;right:12px;box-shadow:0 2px 6px #0002;border-radius:12px;background:var(--chrome);}
+#selection {bottom:auto;top:5px;}
+#selection button,#latest {min-width:38px;min-height:38px;padding:6px;}
+#screen #terminal {touch-action:none;}

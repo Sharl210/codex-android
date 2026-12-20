@@ -69,6 +69,7 @@ public final class TerminalPanel {
         if (web.getParent() == null) parent.addView(web, bounds);
         else web.setLayoutParams(bounds);
         web.setVisibility(android.view.View.VISIBLE);
+        send("fullscreen",bounds.width>=parent.getWidth()-Math.round(4*host.getResources().getDisplayMetrics().density));
         if(current!=null&&current.owner!=this)attach(current);
     }
 
@@ -260,7 +261,7 @@ public final class TerminalPanel {
     }
 
     private void receive(String raw) {
-        if (raw == null || raw.length() > INPUT_LIMIT + 128) return;
+        if(raw==null||raw.length()>INPUT_LIMIT+128&&!raw.startsWith("{\"type\":\"copy\""))return;
         try {
             JSONObject packet = new JSONObject(raw);
             switch (packet.optString("type")) {
@@ -273,6 +274,7 @@ public final class TerminalPanel {
                     config.put("workspace", workspace.getAbsolutePath());
                     config.put("status", lastStatus);
                     send("config", config);
+                    send("fullscreen",web.getWidth()>=parent.getWidth()-Math.round(4*host.getResources().getDisplayMetrics().density));
                     break;
                 case "resize":
                     if (!channelReady) return;
@@ -330,6 +332,16 @@ public final class TerminalPanel {
                             if (next == null) finish(); else attach(next);
                         }).show();
                     break;
+                case "fullscreen":
+                    WebView page=((com.ce.ide.ui.MainActivity)host).getWebView();
+                    if(page!=null)page.evaluateJavascript("window.dispatchEvent(new Event('ce:terminal-full'))",null);
+                    break;
+                case "copy":
+                    if(current!=null&&packet.optInt("id")==current.id){
+                        android.content.ClipboardManager cb=(android.content.ClipboardManager)host.getSystemService(Context.CLIPBOARD_SERVICE);
+                        if(cb!=null)cb.setPrimaryClip(android.content.ClipData.newPlainText("Terminal",packet.optString("text")));
+                    }
+                    break;
                 case "share":
                     if(current!=null)permissions(current);
                     break;
@@ -381,6 +393,25 @@ public final class TerminalPanel {
     }
 
     private void attach(Tab tab) {
+        if(!tab.started&&tab.requester==null){
+            final String from=thread;
+            workers.execute(()->{
+                try{
+                    JSONArray rows=Ssh.terminalRecipients(from);
+                    if(rows.length()==0)throw new IOException();
+                    JSONObject selected=rows.getJSONObject(0);
+                    if(from.isEmpty())selected.put("everyone",true).put("title",tr("全部对话","All chats"));
+                    else if(!from.equals(selected.optString("thread")))throw new IOException();
+                    main.post(()->{
+                        if(tab.closed||tab.ended||tab.manual||tab.access.shared())return;
+                        try{
+                            tab.access.grant(selected,false,true,true);
+                            tab.log(tr("已共享给 ","Shared with ")+selected.optString("title",from));
+                        }catch(Exception ignored){tab.log(tr("共享失败","Sharing failed"));}
+                    });
+                }catch(Exception e){main.post(()->{if(!tab.closed)tab.log(tr("未找到共享对话","No matching chat"));});}
+            });
+        }
         if (current != null) current.owner = null;
         current = tab;
         lastViewed.put(tab.workspace,tab);
@@ -402,7 +433,7 @@ public final class TerminalPanel {
         for (Tab tab : tabs) if (workspace.equals(tab.workspace)||current==tab) {
             org.json.JSONArray item = new org.json.JSONArray();
             item.put(tab.id).put(tab.access.shared()).put(tab.ai).put(tab.name)
-                .put(!tab.access.writer().isEmpty()).put(tab.ended).put(tab.privateMode)
+                .put(!tab.access.writer().isEmpty()).put(tab.ended).put(false)
                 .put(tab.events.peekLast()==null?"":tab.events.peekLast().split("\\n",2)[0]);
             list.put(item);
         }
@@ -448,9 +479,8 @@ public final class TerminalPanel {
         private volatile String identity,cwd;
         private final Access access=new Access();
         private final Recording recording;
-        private final PrivatePrompt prompts=new PrivatePrompt();
         private final java.util.ArrayDeque<String> events=new java.util.ArrayDeque<>();
-        private volatile boolean privateMode,ended;
+        private volatile boolean manual,ended;
         private volatile int exit=-1;
         private final String instance=java.util.UUID.randomUUID().toString();
         private final String tmuxId="ce-"+java.util.UUID.randomUUID().toString().replace("-","");
@@ -478,23 +508,19 @@ public final class TerminalPanel {
             new Thread(remote==null?this::runPty:this::runSsh,"CeTerminalOutput").start();
         }
         void log(String note){
-            if(!privateMode&&recording.active())recording.append(("\n["+note+"]\n").getBytes(StandardCharsets.UTF_8));
+            if(recording.active())recording.append(("\n["+note+"]\n").getBytes(StandardCharsets.UTF_8));
             if(events.size()>=150)events.removeFirst();
             events.addLast(java.text.DateFormat.getTimeInstance().format(new java.util.Date())+" · "+note);
             if(owner!=null)owner.renderTabs();
         }
         void take(boolean stop){
+            manual=true;
             if(stop)access.remove(null);else access.take();
             inputs.removeIf(item->item.ticket!=null);
             ai=false;
             if(owner!=null)owner.renderTabs();
         }
-        void privacy(){
-            privateMode=true;recording.stop();take(true);
-            log(tr("私密输入 · 已停止共享","Private input · sharing stopped"));
-        }
         boolean user(byte[] data){
-            if(!access.writer().isEmpty())take(false);
             return inputs.offer(new Input(data,null,null));
         }
         boolean allowed(Input item){
@@ -508,9 +534,9 @@ public final class TerminalPanel {
                     send("inputWritten",true);
                     if(!"user".equals(lastInput)){lastInput="user";log(tr("用户输入","User input"));}
                 }else{
-                    lastInput=item.ticket.grant.thread;
+                    lastInput=item.ticket.actor;
                     log("AI "+lastInput.substring(0,8)+" · "+tr("已发送，结果待确认","Sent, status unconfirmed")+
-                        (item.note==null||privateMode?"":"\n"+item.note));
+                        (item.note==null?"":"\n"+item.note));
                 }
             });
         }
@@ -580,16 +606,8 @@ public final class TerminalPanel {
         }
 
         synchronized void append(byte[] chunk) {
-            if(!privateMode&&prompts.matches(chunk)){
-                privateMode=true;recording.stop();
-                access.remove(null);
-                inputs.removeIf(i->i.ticket!=null);
-                main.post(()->{ai=false;log(tr("敏感输入 · 已停止共享","Private input · sharing stopped"));});
-            }
-            if(!privateMode){
-                access.log.append(chunk);
-                if(recording.active())recording.append(chunk);
-            }
+            access.log.append(chunk);
+            if(recording.active())recording.append(chunk);
             history.add(chunk);
             bytes += chunk.length;
             while (bytes > 512 * 1024) {
@@ -871,7 +889,6 @@ public final class TerminalPanel {
                     }catch(JSONException ignored){}
                 }
             }
-            labels.add(tr("SSH 管理","SSH hosts"));
             labels.add(tr("历史记录","History"));
             main.post(()->{
                 if(closed)return;
@@ -879,8 +896,7 @@ public final class TerminalPanel {
                     if(index==0){
                         if(RootProtection.busy())return;
                         attach(new Tab(this));
-                    }else if(index==choices.size()+2)history();
-                    else if(index>choices.size())((com.ce.ide.ui.MainActivity)host).manageSsh(thread,"");
+                    }else if(index==choices.size()+1)history();
                     else attach(new Tab(host,workspace,choices.get(index-1),null));
                 }).show();
             });
@@ -900,19 +916,14 @@ public final class TerminalPanel {
         if(tab.access.shared()){
             labels.add(tr("停止全部共享","Revoke all"));commands.add(()->tab.take(true));
         }
-        labels.add(tab.privateMode?tr("退出私密输入","End private input"):tr("私密输入 · 停止共享","Private input · stop sharing"));
-        commands.add(()->{
-            if(tab.privateMode){tab.privateMode=false;tab.take(true);tab.log(tr("已退出私密输入","Private input ended"));}
-            else tab.privacy();
-        });
-        if(!tab.privateMode&&!tab.ended){
+        if(!tab.ended){
             labels.add(tab.recording.active()?"停止本机加密记录":"开启本机加密记录");
             commands.add(()->{
                 if(tab.recording.active()){tab.recording.stop();tab.log("已停止记录");return;}
                 dialog("记录此后的命令与输出").setItems(new String[]{"保留 1 天","保留 7 天","保留 30 天"},(d,n)->{
-                    if(!tab.closed&&!tab.privateMode&&!tab.ended){
+                    if(!tab.closed&&!tab.ended){
                         tab.recording.start(tab.name+" · #"+tab.id,new int[]{1,7,30}[n]);
-                        tab.log("已开启加密记录 · 输入敏感信息前请切换私密输入");
+                        tab.log("已开启加密记录");
                     }
                 }).show();
             });
@@ -923,7 +934,6 @@ public final class TerminalPanel {
         dialog(tab.name+" · #"+tab.id).setItems(labels.toArray(new String[0]),(d,i)->commands.get(i).run()).show();
     }
     private void quote(Tab tab){
-        if(tab.privateMode)return;
         byte[] data=tab.access.log.recent(8192);
         String output=new String(data,Math.max(0,data.length-8192),Math.min(8192,data.length),StandardCharsets.UTF_8);
         EditText edit=new EditText(host);edit.setMaxLines(12);
@@ -957,15 +967,14 @@ public final class TerminalPanel {
                     all.setText(tr("允许同一项目其他对话查看","Allow project-wide reading"));
                     control.setText(tr("允许所选对话输入与中断","Allow input and interrupt"));
                     history.setText(tr("附带近期输出","Include recent output"));
-                    history.setEnabled(!tab.privateMode);
+                    control.setChecked(true);
                     layout.addView(all);layout.addView(control);layout.addView(history);
                     dialog(tr("共享终端 · #","Share tab #")+tab.id).setView(layout)
                         .setNegativeButton(android.R.string.cancel,null)
                         .setPositiveButton(tr("共享","Share"),(d,i)->{
                             if(tab.closed||closed)return;
                             try{
-                                if(tab.privateMode)tab.take(true);
-                                tab.privateMode=false;
+                                tab.manual=true;
                                 tab.access.grant(items.getJSONObject(picker.getSelectedItemPosition()),all.isChecked(),control.isChecked(),history.isChecked());
                                 renderTabs();
                             }catch(Exception e){send("status",tr("共享失败","Sharing failed"));}
@@ -981,11 +990,15 @@ public final class TerminalPanel {
     }
     private void details(Tab tab){
         StringBuilder info=new StringBuilder(tab.lastStatus==null?"":tab.lastStatus);
+        info.append("\n").append(tab.cwd);
+        info.append(tab.ended?"\n已结束":tab.active?"\n已连接":"\n正在连接");
+        for(Access.Grant g:tab.access.snapshot())info.append("\n").append(g.title)
+            .append(g.thread.equals(tab.access.writer())?" · 可操作":" · 只读");
         if(tab.recording.active())info.append("\n本机加密记录已开启");
         if(!tab.account.isEmpty())info.append("\n").append(tab.account);
         if(tab.sessionName!=null)info.append("\ntmux · ").append(tab.sessionName);
         if(!tab.creator.isEmpty())info.append("\nAI · ").append(tab.creator);
-        if(!tab.access.writer().isEmpty())info.append("\n操作中 · ").append(tab.access.writer());
+        if(!tab.access.writer().isEmpty())info.append("\n可操作 · ").append(tab.access.writer());
         for(String entry:tab.events)info.append('\n').append(entry);
         android.app.AlertDialog.Builder b=dialog(tab.name+" · #"+tab.id).setMessage(info)
             .setNegativeButton(android.R.string.cancel,null);
@@ -1160,7 +1173,7 @@ public final class TerminalPanel {
         Access.Ticket ticket=t.access.ticket(request,true);
         return onUi(()->{
             check(process,request);
-            if(t.closed||t.privateMode||!t.access.valid(ticket,true))throw new SecurityException();
+            if(t.closed||!t.access.valid(ticket,true))throw new SecurityException();
             if("close".equals(verb)){
                 if(!t.creator.equals(request.getString("thread")))throw new SecurityException();
                 t.take(false);t.stopProcess();t.ended=true;t.send("active",false);t.send("status","已结束");
@@ -1188,7 +1201,7 @@ public final class TerminalPanel {
             byte[] payload=text.getBytes(StandardCharsets.UTF_8);
             if(payload.length==0||payload.length>INPUT_LIMIT||!t.inputs.offer(new Input(payload,ticket,note)))throw new IOException();
             t.ai=true;t.main.removeCallbacks(t.clearIndicator);t.main.postDelayed(t.clearIndicator,4000);
-            t.log("AI "+ticket.grant.thread.substring(0,8)+" · 已排队");
+            t.log("AI "+ticket.actor.substring(0,8)+" · 已排队");
             refreshTabs();
             return describe(t,request).put("state","queued");
         });

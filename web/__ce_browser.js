@@ -23,9 +23,9 @@
       label.setAttribute("aria-pressed",String(checked));
       return {box,label};
     };
-    const tabs=el("div","ce-b-tabs"),address=el("input"),status=el("div","ce-b-status");
-    address.placeholder=t("输入网址","Enter address");
-    address.inputMode="url";
+    const tabs=el("div","ce-b-tabs"),address=el("input");
+    address.enterKeyHint="go";address.inputMode="text";
+    address.placeholder=t("网址或搜索","Address or search");
     address.dir="ltr";
     address.autocomplete="off";
     address.spellcheck=false;
@@ -35,32 +35,45 @@
     const frame=el("div","ce-b-frame");
     frame.append(canvas,marker);
     screen.append(frame,hint);
-    const fullscreen=btn("⛶",()=>panel.classList.toggle("ce-browser-full"),t("切换全屏","Toggle fullscreen"));
-    const input=el("input");
-    input.placeholder=t("输入至网页","Type on page");
-    input.autocomplete="off";
-    input.spellcheck=false;
-    const sendText=async()=>{
-      const text=input.value;
-      if(text && await send("input",{text}) && input.value===text)input.value="";
-    };
-    input.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();void sendText();}};
-    const keyboard=line(input,btn(t("输入","Type"),sendText),btn("⌫",()=>send("key",{key:"Backspace"})),btn("↵",()=>send("key",{key:"Enter"})));
-    keyboard.hidden=true;
+    const fullscreen=btn("",()=>setFull(!panel.classList.contains("ce-browser-full")));
+    function symbol(button,d,fill="none"){
+      const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+      svg.setAttribute("viewBox","0 0 24 24");
+      svg.setAttribute("width",20);svg.setAttribute("height",20);
+      const path=document.createElementNS(svg.namespaceURI,"path");
+      for(const [k,v] of Object.entries({d,fill,stroke:"currentColor","stroke-width":1.8,"stroke-linejoin":"round","stroke-linecap":"round"}))path.setAttribute(k,v);
+      svg.append(path);button.replaceChildren(svg);
+    }
+    function setFull(full){
+      panel.classList.toggle("ce-browser-full",full);
+      fullscreen.setAttribute("aria-label",fullscreen.title=full?t("退出全屏","Exit fullscreen"):t("全屏","Fullscreen"));
+      symbol(fullscreen,full?"M3 9h6V3m6 0v6h6M3 15h6v6m6 0v-6h6":"M9 3H3v6m12-6h6v6M3 15v6h6m6 0h6v-6");
+    }
+    setFull(false);
     const pick=btn(t("选取","Pick"),()=>{picking=!picking;pick.setAttribute("aria-pressed",String(picking));});
     const takeover=btn(t("接手","Take"),async()=>{
       if(await send("take"))notify(t("已接手，AI 仅可查看","You have control"));
     });
     const share=btn(t("共享","Share"),()=>shareSheet());
-    const footer=line(pick,btn(t("键盘","Type"),()=>{
-      keyboard.hidden=!keyboard.hidden;
-      if(!keyboard.hidden){void send("revoke");input.focus();}
-    }),share,takeover,fullscreen);
+    const details=btn("",()=>{},t("详情","Details"));
+    const stateRow=line(share,details,takeover);
+    stateRow.classList.add("ce-b-state");
+    const ua=btn("UA",deviceSheet),bookmark=btn("",()=>editBookmark(),t("书签","Bookmark"));
+    const footer=line(pick,ua,bookmark,fullscreen);
+    footer.classList.add("ce-b-footer");
     const close=btn("×",()=>send("close"),t("关闭标签","Close tab"));
-    const head=line(tabs,btn("+",()=>send("open"),t("新建标签","New tab")),close);
-    const controls=line(btn("‹",()=>send("back"),t("后退","Back")),btn("›",()=>send("forward"),t("前进","Forward")),
-      btn("↻",()=>send("reload"),t("刷新","Reload")),address,btn("→",go,t("访问","Go")));
-    address.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)go();};
+    const head=line(tabs,btn("+",()=>send("open"),t("新建标签","New tab")),close,btn("···",more,t("更多","More")));
+    const controls=el("form","ce-b-row");
+    const visit=btn("→",null,t("访问","Go"));visit.type="submit";
+    controls.append(btn("‹",()=>send("back"),t("后退","Back")),btn("›",()=>send("forward"),t("前进","Forward")),
+      btn("↻",()=>send("reload"),t("刷新","Reload")),address,visit);
+    let draft=false,submitting=false,editing=false,awaiting=null;
+    address.oninput=()=>{draft=true;awaiting=null;};
+    address.oncompositionstart=()=>{editing=true;};
+    address.oncompositionend=()=>{editing=false;};
+    controls.onsubmit=e=>{e.preventDefault();if(!editing)go();};
+    address.onkeydown=e=>{if(e.key==="Enter"&&!editing&&!e.isComposing&&e.keyCode!==229){e.preventDefault();go();}};
+    address.onbeforeinput=e=>{if(!editing&&["insertLineBreak","insertParagraph"].includes(e.inputType)){e.preventDefault();go();}};
     const ime=el("textarea","ce-b-ime");
     ime.autocomplete="off";ime.spellcheck=false;ime.setAttribute("autocorrect","off");ime.setAttribute("autocapitalize","off");
     ime.setAttribute("aria-label",t("网页输入","Page input"));
@@ -90,7 +103,7 @@
       }
     };
     ime.onblur=()=>{focusPage=null;composing=false;ime.value="";};
-    host.append(head,controls,status,screen,keyboard,footer,popup,ime);
+    host.append(head,controls,stateRow,screen,footer,popup,ime);
     let selected="", state="", items=[], epoch=0, visible=false, picking=false, follow=false;
     let timer, inflight=false, lastActivity=0, pending=null, gesture=null, zoom=1, revision=0, showing="";
     const current=()=>items.find(p=>p.tab===selected);
@@ -99,9 +112,139 @@
     const who=id=>sessions().find(s=>s.id===id)?.title||id?.slice(0,8)||"";
     const actions={snapshot:t("读取页面","Read page"),screenshot:t("取图","Screenshot"),debug:t("调试","Inspect"),
       input:t("输入","Type"),click:t("点击","Tap"),scroll:t("滚动","Scroll"),navigate:t("访问","Navigate"),key:t("按键","Key")};
-    function go(){
-      const url=address.value.trim();address.blur();
-      if(url)void send(current()?"navigate":"open",{url});
+    let scope="guest",library=loadLibrary();
+    const visited=new Map();
+    function viewport(){
+      return screen.clientWidth&&screen.clientHeight?{width:Math.max(240,screen.clientWidth),height:Math.max(80,screen.clientHeight)}:{};
+    }
+    function loadLibrary(){
+      try{const data=JSON.parse(localStorage.getItem("ce.browser."+scope));if(data)return data;}catch{}
+      return {books:[],history:[],devices:[],sites:[]};
+    }
+    function persist(changes){
+      const next={...library,...changes};
+      try{if(scope!=="guest")localStorage.setItem("ce.browser."+scope,JSON.stringify(next));}
+      catch{return notify(t("保存失败，请检查可用空间","Insufficient storage"));}
+      library=next;return true;
+    }
+    function recordVisits(){
+      for(const p of items){
+        if(!/^https?:\/\//i.test(p.url))continue;
+        const token=p.version+" "+p.url,old=visited.get(p.tab);
+        if(old?.token===token&&old.title===p.title)continue;
+        const row={title:p.title||p.url,url:p.url,time:Date.now(),version:p.version};
+        const origin=new URL(p.url).origin;
+        const history=library.history.slice();
+        if(old?.token===token){
+          const i=history.findIndex(h=>h.version===p.version);
+          if(i<0)continue;
+          history[i]=row;
+        }else history.unshift(row);
+        persist({history,sites:[origin,...library.sites.filter(s=>s!==origin)]});
+        visited.set(p.tab,{token,title:p.title});
+      }
+      for(const key of visited.keys())if(!items.some(p=>p.tab===key))visited.delete(key);
+    }
+    const field=(label,value="")=>{
+      const input=el("input");input.placeholder=label;input.setAttribute("aria-label",label);input.value=value;
+      return input;
+    };
+    function more(){
+      sheet(t("浏览器","Browser"),btn(t("历史","History"),()=>collection(false)),
+        btn(t("书签","Bookmarks"),()=>collection(true)),btn(t("凭据","Credentials"),credentials));
+    }
+    function editBookmark(row,back=dismiss){
+      const page=row||current();if(!page)return;
+      const old=library.books.find(b=>b.url===page.url);
+      const name=field(t("标题","Title"),old?.title||page.title||page.url);
+      const url=field(t("网址","URL"),page.url);
+      const save=()=>{
+        let address;
+        try{address=new URL(url.value);if(!/^https?:$/.test(address.protocol)||address.username||address.password)throw Error();}
+        catch{return notify(messages.url);}
+        if(persist({books:[{title:name.value.trim()||address.hostname,url:address.href},
+          ...library.books.filter(b=>b!==old&&b.url!==address.href)]})){render();back();}
+      };
+      sheet(old?t("编辑书签","Edit bookmark"):t("添加书签","Add bookmark"),name,url,
+        ...(old?[btn(t("取消收藏","Remove bookmark"),()=>{
+          if(persist({books:library.books.filter(v=>v!==old)})){render();back();}
+        })]:[]),line(btn(t("取消","Cancel"),back),btn(t("保存","Save"),save)));
+    }
+    function collection(books){
+      const filter=field(t("搜索","Search")),rows=el("div","ce-b-options");
+      filter.oninput=()=>{
+        const data=books?library.books:library.history;
+        rows.replaceChildren();
+        for(const item of data){
+          if(!(item.title+" "+item.url).toLowerCase().includes(filter.value.trim().toLowerCase()))continue;
+          const open=btn(item.title,()=>{dismiss();send("open",{url:item.url});});
+          open.className="ce-b-entry";
+          open.append(el("small","",(books?"":new Date(item.time).toLocaleString()+" · ")+item.url));
+          rows.append(line(open,books?btn(t("编辑","Edit"),()=>editBookmark(item,()=>collection(true))):
+            btn("×",()=>{if(persist({history:data.filter(h=>h!==item)}))filter.oninput();},t("删除","Delete"))));
+        }
+        if(!rows.children.length)rows.append(el("small","",t("没有记录","No records")));
+      };
+      filter.oninput();
+      sheet(books?t("书签","Bookmarks"):t("历史","History"),filter,
+        ...(!books&&library.history.length?[btn(t("清除全部历史","Clear history"),()=>
+          sheet(t("清除全部浏览历史？","Clear history?"),line(btn(t("取消","Cancel"),()=>collection(false)),
+            btn(t("清除","Clear"),()=>{if(persist({history:[]}))collection(false);})) ))]:[]),rows);
+    }
+    function deviceSheet(){
+      const p=current();if(!p)return;
+      const apply=async(mode,ua)=>{
+        if(await send("device",{mode,ua,...viewport()},p))dismiss();
+      };
+      const choice=(label,mode,ua)=>{
+        const b=btn(label,()=>apply(mode,ua));
+        b.setAttribute("aria-pressed",String((p.mode||"mobile")===mode&&(!ua||p.ua===ua)));
+        return b;
+      };
+      function edit(old){
+        const name=field(t("名称","Name"),old?.name),value=el("textarea");
+        value.placeholder="User-Agent";value.value=old?.ua||"";
+        sheet(t("自定义 UA","Custom UA"),name,value,line(btn(t("取消","Cancel"),deviceSheet),btn(t("保存","Save"),()=>{
+          const ua=value.value.trim();
+          if(!ua||/[\r\n]/.test(ua)||!name.value.trim())return notify(t("请输入名称和单行 UA","Enter a name and single-line UA"));
+          if(persist({devices:[{name:name.value.trim(),ua},...library.devices.filter(d=>d!==old)]}))deviceSheet();
+        })));
+      }
+      sheet("User-Agent",choice(t("手机","Mobile"),"mobile"),choice(t("电脑","Desktop"),"desktop"),
+        ...library.devices.map(d=>line(choice(d.name,"custom",d.ua),btn(t("编辑","Edit"),()=>edit(d)),
+          btn("×",()=>{if(persist({devices:library.devices.filter(v=>v!==d)}))deviceSheet();},t("删除","Delete")))),
+        btn(t("新建 UA","New UA"),()=>edit()));
+    }
+    function credentials(){
+      sheet(t("凭据","Credentials"),btn(t("保存的密码","Saved passwords"),()=>{
+        if(!window.__cePasswords?.(scope,current()?.url||""))notify(t("请先登录账号","Sign in first"));
+      }),el("small","",t("网站登录和 Cookie","Sign-ins and cookies")),
+        ...library.sites.map(origin=>btn(origin,()=>sheet(origin,el("p","",t("清除此站点的 Cookie 和登录数据？","Clear cookies and sign-in data for this site?")),
+          line(btn(t("取消","Cancel"),credentials),btn(t("清除","Clear"),async()=>{
+            if(await send("forgetSite",{url:origin})&&persist({sites:library.sites.filter(s=>s!==origin)}))credentials();
+          }))))));
+    }
+    function destination(value){
+      const s=value.trim();
+      if(/^https?:\/\//i.test(s))return new URL(s).href;
+      if(!/\s/.test(s)&&/^(?:localhost|\[[\da-f:]+\]|(?:[^/:?#]+\.)+[^/:?#]+|[\w-]+:\d+)(?:[:/?#]|$)/i.test(s)){
+        return new URL((/^(?:localhost|\[|[\d.]+(?:[:/]|$)|[^/]+:\d+)/i.test(s)?"http://":"https://")+s).href;
+      }
+      if(/^[a-z]+:\/\//i.test(s))throw Error();
+      return "https://www.google.com/search?q="+encodeURIComponent(s);
+    }
+    async function go(){
+      const raw=address.value.trim();
+      if(!raw||submitting||editing)return;
+      let url;
+      try{url=destination(raw);}catch{return notify(messages.url);}
+      submitting=true;draft=true;address.blur();
+      const p=current();
+      awaiting={version:p?.version,url:p?.url,raw};
+      try{
+        const ok=await send(p?"navigate":"open",{url});
+        if(!ok){awaiting=null;draft=true;address.value=raw;}
+      }finally{submitting=false;}
     }
     function dismiss(){
       popup.hidden=true;popup.replaceChildren();marker.hidden=true;
@@ -115,7 +258,7 @@
     function choose(tab){
       if(selected===tab)return;
       selected=tab;revision++;gesture=null;zoom=1;showing="";
-      ime.blur();keyboard.hidden=true;input.value="";picking=false;pick.setAttribute("aria-pressed","false");
+      ime.blur();draft=false;awaiting=null;address.blur();picking=false;pick.setAttribute("aria-pressed","false");
       marker.hidden=frame.hidden=true;
       if(!popup.hidden)dismiss();
     }
@@ -182,9 +325,15 @@
         for(const b of tabs.children)b.setAttribute("aria-pressed",String(b.dataset.tab===selected));
         if(changed||keepVisible)revealTab();
       }
-      close.disabled=!p;footer.hidden=!p;
-      if(!p)keyboard.hidden=true;
-      if(document.activeElement!==address)address.value=p&&p.url!=="about:blank"?p.url:"";
+      close.disabled=!p;footer.hidden=!ready&&!panel.classList.contains("ce-browser-full");
+      pick.disabled=ua.disabled=!p;bookmark.disabled=!p||!/^https?:/.test(p.url);
+      if(awaiting&&p&&(p.version!==awaiting.version||p.url!==awaiting.url)){draft=false;awaiting=null;}
+      if(!draft&&document.activeElement!==address)address.value=p&&p.url!=="about:blank"?p.url:"";
+      const saved=!!p&&library.books.some(row=>row.url===p.url);
+      if(bookmark.getAttribute("aria-pressed")!==String(saved)){
+        bookmark.setAttribute("aria-pressed",String(saved));
+        symbol(bookmark,"M6 4Q6 3 7 3H17Q18 3 18 4V21L12 17L6 21Z",saved?"currentColor":"none");
+      }
       hint.hidden=!!p&&p.url!=="about:blank"&&!p.dialog;
       frame.hidden=!hint.hidden||showing!==p?.version;
       if(!hint.hidden && engine!=="ready"){
@@ -206,19 +355,20 @@
         if(p?.dialog)hint.replaceChildren(el("p","",p.dialog.message),line(
           btn(t("取消","Cancel"),()=>send("dialog",{accept:false})),btn(t("确定","OK"),()=>send("dialog",{accept:true}))));
       }
-      status.hidden=!p;
+      stateRow.hidden=!p;
       if(!p)return;
       const a=p.active||p.last;
       const identity=a?.chain?.join(" → ")||who(a?.threadId);
-      const info=p.active?t("操作中 · ","Active · ")+identity:p.grants.length?
-        t("共享给 ","Shared with ")+p.grants.map(labelFor).join("、"):t("仅自己","Private");
-      status.textContent=info+(a?t(" · 详情"," · Details"):"");
-      status.title=info;
-      status.onclick=()=>a?sheet(p.active?t("正在操作","Active"):t("最近操作","Last activity"),
+      const groups=p.grants.map(labelFor);
+      share.textContent=groups.length>1?t("已共享 ","Shared ")+groups.length:groups[0]||t("仅自己","Private");
+      share.title=groups.join("、")||share.textContent;
+      details.textContent=p.active?t("操作中 · 详情","Active · Details"):a?t("最近操作","Last action"):p.writer?t("可操作","Control"):groups.length?t("只读","Read only"):t("空闲","Idle");
+      details.disabled=!a;
+      details.onclick=()=>sheet(p.active?t("正在操作","Active"):t("最近操作","Last activity"),
         el("p","",identity),el("small","",new Date(a.time).toLocaleTimeString()+" · "+(actions[a.op]||a.op)),
-        btn(t("管理共享","Sharing"),shareSheet)):shareSheet();
-      takeover.hidden=!p.writer;
-      takeover.disabled=false;
+        btn(t("管理共享","Sharing"),shareSheet));
+      takeover.disabled=!p.writer;
+      takeover.classList.toggle("ce-b-active",!!p.active&&!!p.writer);
       share.setAttribute("aria-pressed",String(!!p.grants.length));
       if(focusPage&&focusPage.version!==p.version)ime.blur();
       if(p.pending&&p.pending!==pending&&popup.hidden){
@@ -236,15 +386,17 @@
       state=r.state;
       persistent=r.persistent!==false;
       if(!Array.isArray(r.tabs))return;
+      if(r.scope&&scope!==r.scope){scope=r.scope;visited.clear();library=loadLibrary();dismiss();}
       items=r.tabs;
-      if(!current())choose("");
+      recordVisits();
+      if(!current())choose(items[0]?.tab||"");
       if(follow){
         const latest=items.filter(p=>p.last?.time>lastActivity).sort((a,b)=>b.last.time-a.last.time)[0];
         if(latest){lastActivity=latest.last.time;choose(latest.tab);}
       }
       render();
     }
-    const messages={private:t("私密输入已停止共享","Private input stopped sharing"),
+    const messages={
       account:t("账号已切换，请重新打开","Account changed. Reopen the tab."),
       stale:t("页面已变化，请重新选择","Page changed. Select it again."),
       identity:t("打开并登录一个对话后再共享","Open a signed-in chat first"),
@@ -254,7 +406,8 @@
       const original=page?.tab;
       const serial=++revision;
       try{
-        const r=await api("browser",{...target(page),action,...data});
+        const defaults=action==="open"?{autoShare:true,threadId:thread()||"",...viewport()} : {};
+        const r=await api("browser",{...target(page),action,...defaults,...data});
         if(r.error){notify(messages[r.error]);return;}
         if(serial===revision&&active()){
           if(action==="open"){follow=false;choose(r.tab);}
@@ -276,6 +429,14 @@
       const capture=p&&p.url!=="about:blank"&&!p.dialog;
       let delay=capture?130:1100;
       try{
+        const size=viewport();
+        if(p&&!p.dialog&&size.width&&p.width&&p.height){
+          const expected=p.mode==="desktop"||p.mode==="custom"&&p.width===1280?1280:size.width;
+          if(p.width!==expected||Math.abs(p.height-Math.round(size.height*expected/size.width))>1){
+            const resize=await api("browser",{...target(p),action:"resize",...size});
+            if(active()&&epoch===view&&serial===revision&&!resize.error){accept(resize);delay=10;return;}
+          }
+        }
         const r=await api("browser",capture?{action:"frame",...target(p)}:{action:"list"});
         if(!active()||epoch!==view||serial!==revision||!popup.hidden)return;
         if(r.error){
@@ -347,7 +508,7 @@
         (g.debug?t(" · 调试"," · Debug"):"")),btn(t("撤回","Revoke"),async()=>{if(await send("revoke",{key:g.key},p))shareSheet();})));
       const reset=btn(t("清除浏览数据","Clear site data"),()=>{
         sheet(t("关闭全部标签并清除登录状态？","Clear tabs and sign-ins?"),
-          btn(t("取消","Cancel"),shareSheet),btn(t("确认清除","Clear"),async()=>{if(await send("clear"))dismiss();}));
+          btn(t("取消","Cancel"),shareSheet),btn(t("确认清除","Clear"),async()=>{if(await send("clear")){persist({sites:[]});dismiss();}}));
       });
       sheet(p.tab+" · "+t("共享","Sharing"),...activeGrants,
         btn(t("当前账号全部 AI","All AI on this account"),()=>permissions("all","",t("全部 AI","All AI"))),
@@ -410,7 +571,7 @@
       const r=canvas.getBoundingClientRect();
       gesture={p,x:e.clientX,y:e.clientY,r};
       follow=false;
-      if(p.writer)void send("take");
+
     };
     canvas.onpointermove=e=>{
       const g=gesture;
@@ -456,8 +617,8 @@
       if(!active()){
         canvas.onpointercancel();
         frame.hidden=true;showing="";canvas.width=canvas.height=1;
-        panel.classList.remove("ce-browser-full");
-        ime.blur();input.value="";keyboard.hidden=true;
+        if(!visible)setFull(false);
+        ime.blur();
         dismiss();return;
       }
       render();revealTab();schedule(0);
@@ -467,8 +628,8 @@
       back(){
         if(!visible)return false;
         if(!popup.hidden){dismiss();return true;}
-        if(!keyboard.hidden){keyboard.hidden=true;return true;}
-        if(panel.classList.contains("ce-browser-full")){panel.classList.remove("ce-browser-full");return true;}
+        if(document.activeElement===ime){ime.blur();return true;}
+        if(panel.classList.contains("ce-browser-full")){setFull(false);return true;}
         return false;
       }};
   };

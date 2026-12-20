@@ -22,6 +22,9 @@ public final class Ssh {
     public static final int MANAGE=4711;
     private static String pkg(Context ctx){return ctx.getPackageName();}
     static void toast(Activity a,String text){Toast.makeText(a,text,Toast.LENGTH_LONG).show();}
+    public static JSONArray terminalRecipients(String current)throws Exception{
+        return nativeRows(current.isEmpty()?"recipients?home=1":"recipients",current);
+    }
     public static JSONArray recipients(String current)throws Exception{
         return nativeRows("recipients",current);
     }

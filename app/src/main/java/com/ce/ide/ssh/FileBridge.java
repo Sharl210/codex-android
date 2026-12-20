@@ -158,6 +158,7 @@ public final class FileBridge {
         void progress(long increment)throws IOException{
             if(cancelled||host.isDestroyed())throw new InterruptedIOException();
             bytes+=increment;
+            if(!upload&&!folder)done=bytes;
             long now=SystemClock.elapsedRealtime();
             if(now-last<100&&(total==0||done<total))return;
             last=now;
@@ -185,7 +186,7 @@ public final class FileBridge {
                 progress(0);
                 try(OutputStream output=host.getContentResolver().openOutputStream(uri,"wt")){
                     if(output==null)throw new IOException();
-                    if(tmp==null)s.get(path,output);
+                    if(tmp==null)s.get(path,output,n->{total=n;last=0;progress(0);});
                     else try(InputStream input=new FileInputStream(tmp)){
                         byte[] block=new byte[32768];
                         for(int n;(n=input.read(block))!=-1;){

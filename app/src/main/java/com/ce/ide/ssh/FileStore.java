@@ -126,17 +126,20 @@ final class FileStore implements AutoCloseable {
             done=true;
         }finally{if(created&&!done)Files.deleteIfExists(resolve(path));}
     }
-    void get(String path,OutputStream dest)throws Exception{
+    void get(String path,OutputStream dest)throws Exception{get(path,dest,null);}
+    void get(String path,OutputStream dest,Progress length)throws Exception{
         Path p=resolve(path);
         if(p==null){
             send("download",path,false,6);
             long left=Long.parseLong(link.value());
+            if(length!=null)length.update(left);
             while(link.next()==1){
                 progress.update(link.data.length);
                 dest.write(link.data);left-=link.data.length;
             }
             if(link.kind!=4||left!=0)throw new IOException("文件传输不完整");
         }else try(InputStream input=Files.newInputStream(p,LinkOption.NOFOLLOW_LINKS)){
+            if(length!=null)length.update(Files.size(p));
             for(int n;(n=input.read(buffer))!=-1;){
                 progress.update(n);dest.write(buffer,0,n);
             }

@@ -95,6 +95,7 @@ test("single rail, visible range, active tick only and bookmark readback", async
   await wait(45);
   assert.equal(rail.dataset.selected,"25");
   assert.equal(ticks,passive);
+  await wait(180);
   const opacity=i=>Number(rail.querySelector('[data-index="'+i+'"]').style.opacity);
   assert.ok(opacity(24)>opacity(21)&&opacity(21)>opacity(18));
   assert.equal(opacity(21),opacity(29));
@@ -120,6 +121,24 @@ test("single rail, visible range, active tick only and bookmark readback", async
   assert.equal(bookmark.querySelector("path").getAttribute("fill"),"none");
   assert(!items[0].isBookmarked);
   assert(rail.isConnected);
+  w.ri.ceReady=false;
+  let resolveAccount;
+  w.fetch=()=>new Promise(resolve=>{resolveAccount=resolve;});
+  dom.flushSync(()=>root.render(null));
+  render(50);await wait(40);
+  dom.flushSync(()=>w.__ceOpenOutline());
+  document.querySelector(".ce-save").click();
+  await wait(25);
+  resolveAccount({json:async()=>({scope:"my-account"})});
+  await wait(50);
+  assert.equal(JSON.parse(w.localStorage.getItem("ce.marks.my-account.chat")).b0,true);
+  assert.equal(document.querySelector(".ce-save").getAttribute("aria-pressed"),"true");
+  dom.flushSync(()=>root.render(null));
+  w.fetch=async()=>({json:async()=>({scope:"my-account"})});
+  render(50);await wait(40);dom.flushSync(()=>w.__ceOpenOutline());
+  assert.equal(document.querySelector(".ce-save").getAttribute("aria-pressed"),"true");
+  document.querySelector(".ce-save").click();await wait(30);
+  assert.equal(JSON.parse(w.localStorage.getItem("ce.marks.my-account.chat")).b0,false);
 });
 
 test("only read-only messages can quote, never forward to a different composer", async t=>{

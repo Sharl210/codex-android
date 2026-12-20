@@ -7,7 +7,8 @@ CATALOG = "assets/async/442182.c2d21c93a6.js"
 NAVIGATION = "assets/async/759087.1b87c92763.js"
 MENU = "assets/async/391223.eff55bab8c.js"
 MESSAGE = "assets/async/781686.322fd84077.js"
-ASSETS = (MESSAGE, COMPOSER, REQUEST, SETTINGS, CATALOG, NAVIGATION, MENU)
+TURNS = "assets/async/504169.cf353b438f.js"
+ASSETS = (TURNS, MESSAGE, COMPOSER, REQUEST, SETTINGS, CATALOG, NAVIGATION, MENU)
 
 # The dropdown owns its trigger, focus trap and post-close command queue.
 APPEARANCE = br"""
@@ -201,15 +202,61 @@ function CeFold({content,style}) {
 # The pre-hydration textarea is swapped for a scoped editor. Transfer its
 # queue along the same path as the extension's initial image attachments.
 CHANGES = {
+    TURNS: [
+        (b'u=(eE||(null==N?eb:A.turnId===N))&&null!=H',
+         b'u=(window.__CE_WORKBENCH_ENABLED__||eE||(null==N?eb:A.turnId===N))&&null!=H'),
+        (b'onEditMessage:n?nn:void 0', b'onEditMessage:window.__CE_WORKBENCH_ENABLED__&&nn&&t?value=>nn(value,{previous:ri.slice(0,t).map(item=>item.message),original:e.message}):window.__CE_WORKBENCH_ENABLED__||n?nn:void 0'),
+    ],
     MESSAGE: [
+        (b'tb=null!=e2&&null!=ty&&!tw', b'tb=null!=e2&&null!=ty&&(window.__CE_WORKBENCH_ENABLED__||!tw)'),
         (b'tb&&!th&&(0,s.jsx)(l.m,{content:t1',
-         b'tb&&!th&&!window.__ceResend&&(0,s.jsx)(l.m,{content:t1'),
-        (b'let t0=en,t2=e9?',br'''let t0=window.__ceResend&&!tx&&!tA?(0,s.jsxs)("div",{
+         b'tb&&!th&&!window.__CE_WORKBENCH_ENABLED__&&(0,s.jsx)(l.m,{content:t1'),
+        (b'let t0=en,t2=e9?',br'''let t0=window.__CE_WORKBENCH_ENABLED__&&!tx&&!tA&&tb?(0,s.jsxs)("div",{
           className:"flex items-center gap-1",children:[en,(0,s.jsx)("button",{
-            type:"button",className:"ce-edit-resend","aria-label":t1,title:t1,
-            onClick:event=>{event.stopPropagation();window.__ceResend(event.currentTarget,tg,!!(eB||eR?.length))},
+            type:"button",className:"ce-edit-resend","aria-label":t1,title:t1,ref:tS,
+            onClick:event=>{event.stopPropagation();tY()},
             children:(0,s.jsx)(z.A,{className:"icon-xs"})
           })]}):en,t2=e9?'''),
+    ],
+    "assets/async/613960.91c66e2f8f.js": [
+        (b'onEditMessage:em?e7:void 0', b'onEditMessage:window.__CE_WORKBENCH_ENABLED__||em?e7:void 0'),
+    ],
+    "assets/async/885943.e8ad8941e7.js": [
+        (b'let g=[...p.params.input],f=g.findIndex',
+         br'''let g=[...p.params.input];
+         if(s.ceEdit?.previous?.length){
+           const prior=s.ceEdit.previous;
+           if(prior.some(x=>typeof x!=="string"))throw Error("Missing previous input");
+           const text=g.filter(x=>x.type==="text");
+           if(text.length>1)throw Error("Ambiguous turn inputs");
+           const kept=prior.join("\n\n");
+           if(text.length)g[g.indexOf(text[0])]={...text[0],text:kept,text_elements:[]};
+           else g.unshift({type:"text",text:kept,text_elements:[]});
+           s={...s,message:kept+"\n\n"+s.message};
+         }
+         let f=g.findIndex'''),
+        (b'await n({threadId:r,turnTrigger:"edit_user_message"',
+         b'let ceRetry=()=>n({threadId:r,turnTrigger:"edit_user_message"'),
+        (b'additionalContext:s.additionalContext},p,null==P||void 0)}({current:r,manager:this',
+         br'''additionalContext:s.additionalContext},p,null==P||void 0);
+         const ceBefore=window.__CE_WORKBENCH_ENABLED__&&e.getConversation(r)?eq.f(e.getConversation(r).turnHistory).at(-1)?.turnId:null;
+         try{await ceRetry()}catch(err){
+           window.__ceEditFailed?.(r,s.message,async()=>{
+             const state=e.getConversation(r);
+             if(!state||!e.hasLocalHistorySubscription(r)||eq.f(state.turnHistory).at(-1)?.turnId!==ceBefore)
+               throw Error("Conversation changed");
+             await ceRetry();
+           });
+           throw err
+         }}({current:r,manager:this'''),
+    ],
+    "assets/async/360989.507d282ccf.js": [
+        (b'tO=eH.K(async(e,t,r)=>{try{await nn.J(G,f,n,{turnId:e,message:r,',
+         b'tO=eH.K(async(e,t,r,ceEdit)=>{try{await nn.J(G,f,n,{turnId:e,message:r,ceEdit,'),
+        (b'allowEarlierMessages:ed,agentMode:td', b'allowEarlierMessages:!!window.__CE_WORKBENCH_ENABLED__||ed,agentMode:td'),
+        (b'onEditLastTurnMessage:!g&&tB?tO', b'onEditLastTurnMessage:!g&&(tB||window.__CE_WORKBENCH_ENABLED__)?tO'),
+        (b'parentThreadAttachmentSourceConversationId:a}=r?e:{}',
+         b'parentThreadAttachmentSourceConversationId:a}=r?e:window.__CE_WORKBENCH_ENABLED__?{onEditLastTurnMessage:e.onEditLastTurnMessage}:{}'),
     ],
     COMPOSER: [
         (b'st.o("add-context-file",sv.view.dom,e8);',

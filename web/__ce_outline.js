@@ -8,12 +8,34 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
   const [origin,setOrigin]=c.useState(null), operation=c.useRef(null);
   const [active,show]=c.useState(false);
   const panel=c.useRef(null), finger=c.useRef(null), rail=c.useRef(null);
-  const canSave=T.y(ri.ceReady);
+  const official=T.y(ri.ceReady);
+  const [scope,setScope]=c.useState(null),[localMarks,updateMarks]=c.useState({});
+  const [queued,queue]=c.useState(null);
+  const [unavailable,setUnavailable]=c.useState(false);
+  const key=scope&&"ce.marks."+scope+"."+thread;
+  c.useEffect(()=>{
+    let live=true;
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),6000);
+    const load=async()=>{
+      try{
+        const data=await fetch("/api/workbench/mark-scope",{signal:controller.signal}).then(r=>r.json());
+        if(!live)return;
+        if(!data.scope)throw Error();
+        const k="ce.marks."+data.scope+"."+thread;
+        updateMarks(JSON.parse(localStorage.getItem(k)||"{}"));
+        setScope(data.scope);
+      }catch{if(live&&!unavailable)setUnavailable(true);}finally{clearTimeout(timeout);}
+    };
+    if(window.fetch)void load();
+    return ()=>{live=false;clearTimeout(timeout);controller.abort();};
+  },[thread,active,unavailable]);
+  const canSave=!!official||!!key;
   const [saving,setSaving]=c.useState(null);
   const [screen,setScreen]=c.useState(()=>window.visualViewport?.height||innerHeight);
   const idle=c.useRef(0);
   const [fraction,setFraction]=c.useState(0);
-  const snap=c.useRef(0);
+  const snap=c.useRef(0), reading=c.useRef(null);
   function settle(offset){
     cancelAnimationFrame(snap.current);
     if(!offset || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches){setFraction(0);return;}
@@ -55,7 +77,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
     };
   },[]);
   c.useEffect(()=>{
-    if (!saving) return;
+    if (!saving||!official) return;
     const match=items.find(item=>(item.bookmarkId??item.id)===saving.id);
     if (match && !!match.isBookmarked===saving.value) {setSaving(null);return;}
     const timer=setTimeout(()=>{
@@ -123,21 +145,43 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
   };
   const preview=view?.id!=null?items[index.get(view.id)]:null;
   const ready=item=>item.bookmarkId!=null || (!("bookmarkId" in item) && item.isLoaded!==false && !!item.id);
-  const marked=item=>saving && saving.id===(item.bookmarkId??item.id)?saving.value:!!item.isBookmarked;
-  const toggle=item=>{
-    if (!local() || saving) return;
-    if (!canSave || !ready(item)) {
-      setNotice(tr("提问或账号信息尚未就绪，请稍后重试","Waiting for message or account. Try again shortly."));
-      if (!ready(item)) Promise.resolve(onPreviewItem?.(item)).catch(()=>setNotice(tr("载入失败，请重试","Unable to load. Retry.")));
+  const idFor=item=>item.bookmarkId??item.id;
+  const marked=item=>queued?.id===item.id?queued.value:saving?.id===idFor(item)?saving.value:localMarks[idFor(item)]??!!item.isBookmarked;
+  function storeMark(id,value){
+    const next={...localMarks};
+    if(value==null)delete next[id];else next[id]=value;
+    const data=JSON.stringify(next);
+    localStorage.setItem(key,data);
+    if(localStorage.getItem(key)!==data)throw Error();
+    updateMarks(next);
+  }
+  const toggle=(item,value=!marked(item))=>{
+    if(!local()||saving)return;
+    setNotice("");
+    if(!ready(item)||!canSave){
+      queue({id:item.id,turn:item.turnKey,value});
+      if(!ready(item))Promise.resolve(onPreviewItem?.(item)).catch(()=>{queue(null);setNotice(tr("载入失败，请重试","Unable to load. Retry."));});
       return;
     }
-    const value=!item.isBookmarked;
+    const id=idFor(item);
     const failed=()=>{setSaving(null);setNotice(tr("书签未保存，请重试","Bookmark failed. Try again."));};
-    setSaving({id:item.bookmarkId??item.id,value});
-    try {Promise.resolve(onBookmarkChange(item,value)).catch(failed);} catch {failed();}
+    try{
+      if(!official||!onBookmarkChange){storeMark(id,value);return;}
+      if(key&&Object.hasOwn(localMarks,id))storeMark(id,null);
+      setSaving({id,value});
+      Promise.resolve(onBookmarkChange(item,value)).catch(failed);
+    }catch{failed();}
   };
-  const label=item=>item.getLabel()?.trim() || (item.previewState==="unavailable"?
-    tr("无法加载预览","Preview unavailable"):!ready(item)?tr("加载提问…","Loading…"):tr("附件消息","Attachment"));
+  c.useEffect(()=>{
+    if(!queued)return;
+    const timer=setTimeout(()=>{queue(null);setNotice(tr("书签未保存，点按重试","Not saved. Tap to retry."));},6000);
+    return ()=>clearTimeout(timer);
+  },[queued]);
+  c.useEffect(()=>{
+    if(!queued||!canSave||!active)return;
+    const row=items.find(r=>r.id===queued.id)??(items.filter(r=>r.turnKey===queued.turn).length===1?items.find(r=>r.turnKey===queued.turn):null);
+    if(row&&ready(row)){queue(null);toggle(row,queued.value);}
+  },[queued,canSave,active,items]);
   const bookmark=item=>tr(marked(item)?"移除书签":"添加书签",marked(item)?"Remove bookmark":"Bookmark");
   c.useLayoutEffect(()=>{
     const root=document.getElementById("root");
@@ -175,7 +219,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
     let frame, root, disposed=false;
     const scrolled=()=>{
       if(!finger.current){
-        cancelAnimationFrame(snap.current);setFraction(0);
+        if(!root)return;
         setView(value=>value?.id!=null?null:value);
       }
       brighten();schedule();
@@ -190,7 +234,17 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
         first??=id;
         if (el.getBoundingClientRect().top<=top) last=id;
       }
-      if (last || first) highlight(last || first);
+      const next=last||first;
+      if(next&&!finger.current&&reading.current!==next){
+        const prev=index.get(reading.current);
+        reading.current=next;
+        if(prev!=null){
+          const delta=prev-index.get(next);
+          const offset=Math.max(-3,Math.min(3,delta));
+          setFraction(offset);settle(offset);
+        }
+        highlight(next);
+      }
     };
     const schedule=()=>{if (!frame) frame=requestAnimationFrame(update);};
     const observer=new MutationObserver(schedule);
@@ -281,11 +335,11 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
   const row=item=>h("div",{key:item.id,className:"ce-outline-row","aria-current":item.id===current,
     "data-preview":item.id},
     btn(h("span",null,excerpt(item)),()=>jump(item),{className:"ce-jump",disabled:pending}),
-    list && onBookmarkChange && btn(h("svg",{viewBox:"0 0 24 24",width:19,height:19,"aria-hidden":true},
+    list && btn(h("svg",{viewBox:"0 0 24 24",width:19,height:19,"aria-hidden":true},
       h("path",{d:"M6 4Q6 3 7 3H17Q18 3 18 4V21L12 17L6 21Z",fill:marked(item)?"currentColor":"none",stroke:"currentColor",strokeWidth:1.7})),
       ()=>toggle(item),
       {className:"ce-save","aria-label":bookmark(item),"aria-pressed":marked(item),
-        "aria-busy":!canSave||!ready(item)||saving?.id===(item.bookmarkId??item.id),disabled:!!saving}));
+        "aria-busy":!canSave||!ready(item)||saving?.id===(item.bookmarkId??item.id),disabled:!!saving||!!queued}));
   const pitch=18;
   const height=Math.min(screen/3,Math.max(54,(items.length*2-1)*pitch));
   const radius=height/2;
@@ -380,14 +434,14 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
       list && h("input",{type:"search",value:query,className:"ce-outline-search",
         placeholder:tr("搜索本对话中我的提问","Search my messages"),
         "aria-label":tr("搜索我的提问","Search my messages"),onChange:e=>search(e.target.value)}),
-      list && !canSave && h("p",{role:"status"},tr("正在载入书签…","Loading bookmarks…")),
+      list && !canSave && (unavailable?btn(tr("书签载入失败，点此重试","Retry bookmarks"),()=>setUnavailable(false)):h("p",{role:"status"},notice||tr("正在载入书签…","Loading bookmarks…"))),
       list && searching && h("p",{role:"status"},tr("正在搜索历史提问…","Searching history…")),
       list && incomplete && btn(tr("部分历史未加载，点此重试","Some history unavailable. Retry"),()=>{receive(null);reload(i=>i+1);}),
       preview?btn([h("small",{key:"position"},(selected+1)+" / "+items.length),h("span",{key:"label"},excerpt(preview))],
         ()=>jump(preview),{className:"ce-wheel-preview ce-jump","data-preview":preview.id,disabled:pending}):h("div",{className:"ce-outline-rows"},rows.length?rows.map(row):
-        searching || incomplete ? null : h("p",null,term?tr("没有匹配的提问","No matches"):view==="saved"?tr("暂无书签","No bookmarks"):tr("暂无提问","No messages")))),
+        searching || incomplete || !canSave ? null : h("p",null,term?tr("没有匹配的提问","No matches"):view==="saved"?tr("暂无书签","No bookmarks"):tr("暂无提问","No messages")))),
     pending?btn(tr("正在定位 · 取消","Locating · Cancel"),close,{className:"ce-return"}):
-      notice?h("div",{className:"ce-return",role:"status"},notice):
-      !view && origin && btn(tr("回到原位置","Return to previous position"),()=>jump(origin.item,origin),{className:"ce-return"})
+      notice&&canSave?h("div",{className:"ce-return",role:"status"},notice):
+      !view && origin && !document.activeElement?.closest("textarea,input,[contenteditable]") && btn(tr("回到原位置","Return to previous position"),()=>jump(origin.item,origin),{className:"ce-return"})
   ),document.body);
 }

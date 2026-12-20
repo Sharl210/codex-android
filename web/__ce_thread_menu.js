@@ -459,6 +459,8 @@
     }
     function hold(p) {
       if (press!==p || !p.line.isConnected) return;
+      if(p.held)return;
+      p.x=p.cx??p.x;p.y=p.cy??p.y;
       p.held=true;
       p.line.classList.add("ce-held");
       host.haptic?.();
@@ -477,7 +479,8 @@
       });
       line.addEventListener("contextmenu",e=>{
         e.preventDefault();
-        if (e.pointerType==="touch" || press) return;
+        if(press?.line===line){clearTimeout(press.timer);hold(press);return;}
+        if(press)return;
         menu({x:e.clientX,y:e.clientY});
       });
       line.addEventListener("keydown",e=>{
@@ -497,10 +500,14 @@
       if (!p || p.pointer!==e.pointerId) return;
       const dy=e.clientY-p.y;
       if (!p.held) {
+        p.cx=e.clientX;p.cy=e.clientY;
         if (Math.hypot(e.clientX-p.x,dy)>18) cancelPress();
         return;
       }
-      if (!p.ghost && Math.abs(dy)<(p.grip?4:16)) return;
+      if(!p.ghost && !p.grip){
+        if(Math.abs(dy)<24||Math.abs(dy)<Math.abs(e.clientX-p.x)*1.3){p.direction=0;return;}
+        if(p.direction!==Math.sign(dy)&&Math.abs(dy)<38){p.direction=Math.sign(dy);return;}
+      }else if(!p.ghost&&Math.abs(dy)<5)return;
       p.cx=e.clientX;
       p.cy=e.clientY;
       if (!p.ghost) {
@@ -546,7 +553,7 @@
       setTimeout(release,550);
       if (p.ghost && p.to) safely(()=>reorder(p,p.to,p.after))();
     },true);
-    document.addEventListener("pointercancel",()=>{if(press?.held)close();cancelPress();},true);
+    document.addEventListener("pointercancel",cancelPress,true);
     document.addEventListener("pointerdown",e=>{if (!e.isPrimary) cancelPress();},true);
     window.addEventListener("blur",cancelPress);
     document.addEventListener("visibilitychange",cancelPress);

@@ -716,7 +716,7 @@ const processMonitor = require("./process-monitor.cjs").monitor({
 const accountId = () => require("./tool-host.cjs").account(CODEX_DIR);
 const toolRegistry = new Map([
   ["android_automations",require("./automation-mcp.cjs")(workbenchAutomations)],
-  ["android_terminal",require("./terminal.cjs")({auth:configCap})],
+  ["android_terminal",require("./terminal.cjs")({auth:configCap,session:async id=>await workbenchSessions.get(id)||workbenchAgents.lookup(id)})],
 ]);
 const browserHost=require("./browser-host.cjs").createBrowserHost({
   directory:CODEX_DIR,chrome:path.join(RUNTIME_DIR,"bin","chrome"),temporary:path.join(HOME_DIR,"cache","ce-browser"),
@@ -1548,6 +1548,7 @@ const server = http.createServer(async (req, res) => {
       const owner=accountId();
       const rows=owner?(await workbenchSessions.list(true)).sessions:[];
       const items=rows.filter(s=>!s.isSubagent&&s.workspace).map(s=>({thread:s.id,title:s.title,project:s.workspace,owner}));
+      if(owner&&parsed.searchParams.get("home")==="1")items.unshift({owner,thread:"all",project:"*",title:"全部对话"});
       return sendJson(res,200,{items});
     }
     if (pathname === "/api/subpanel/close" && req.method === "POST") {
@@ -1715,6 +1716,10 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 403, { ok: false, error: "Forbidden origin" });
       }
       const route = pathname.slice("/api/workbench/".length);
+      if(route==="mark-scope"&&req.method==="GET"){
+        const key=accountId()||"local";
+        return sendJson(res,200,{scope:require("node:crypto").createHash("sha256").update(key).digest("hex")});
+      }
       if (route==="browser"&&req.method==="POST") {
         return sendJson(res,200,await browserHost.ui(await readJsonBody(req)));
       }

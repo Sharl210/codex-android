@@ -60,3 +60,5 @@ secrets.json
 
 # Scratch / local workspaces
 scratch/
+
+/tests/node_modules/

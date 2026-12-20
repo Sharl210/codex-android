@@ -156,6 +156,12 @@
     const location = button("",lang("本机","Local"), () => selectLocation().catch(report));
     const actions = button("", "•••", () => folderActions(selected ? parentOf(selected) : breadcrumbPath));
     actions.setAttribute("aria-label",lang("目录操作","Folder actions"));
+    function disclosure(control,box){
+      control.classList.add("ce-fx-disclosure");
+      control.setAttribute("aria-expanded",String(!!box));
+      box?.addEventListener("close",()=>control.setAttribute("aria-expanded","false"),{once:true});
+    }
+    disclosure(location);
     bar.append(location,actions);
     actions.hidden=false;
     if(remoteFiles) explorer.append(bar);
@@ -206,6 +212,7 @@
     }
     async function selectLocation(){
       const box=popup(lang("文件位置","Location"));
+      disclosure(location,box);
       option(box,lang("本机","Local"),()=>local());
       const note=element("bdi",null,copy.loading);
       box.append(note);
@@ -224,6 +231,7 @@
     let documents="";
     async function selectProject(){
       const box=popup(lang("本机目录","Local folders"));
+      disclosure(breadcrumb.querySelector("button"),box);
       const {items}=await projects();
       if(menu!==box||!box.open)return;
       for(const item of items){
@@ -284,10 +292,10 @@
       name.focus();name.select();
     }
     function fileOps(box,h,path,folder,context=true){
-      const base=workspace, absolute="/"+path;
+      const at=switching,base=workspace, absolute="/"+path;
       const container=folder?path:parentOf(path);
       const dir="/"+container;
-      const check=()=>{if(host!==h||workspace!==base)throw Error(copy.failed);};
+      const check=()=>{if(at!==switching||host!==h||workspace!==base)throw Error(copy.failed);};
       const add=(zh,en,fn)=>option(box,lang(zh,en),()=>{check();return fn();});
       const apply=async(op,file,extra={})=>{
         check();
@@ -327,7 +335,7 @@
       add("删除","Delete",()=>apply("delete",absolute,{folder})).classList.add("ce-fx-delete");
     }
     function folderActions(path){
-      const box=popup((host?.name||nameOf(workspace))+" · /"+path);
+      const box=popup((host?.name||(documents===workspace?lang("应用存储","App storage"):nameOf(workspace)))+" · /"+path);
       fileOps(box,host,path,true,false);
       if(selected)option(box,lang("当前文件操作","File actions"),()=>fileOps(popup(nameOf(selected)),host,selected,false));
     }
@@ -438,8 +446,9 @@
     function renderBreadcrumb() {
       const root = button("ce-fx-crumb", null, () => host||!projects?jump(""):selectProject().catch(report));
       root.title = host ? "/" : workspace || copy.files;
-      const rootLabel = element("bdi", null, host?"/":(documents&&workspace===documents?lang("应用存储","App storage"):nameOf(workspace || "")||copy.files)+(projects?"  ⌄":""));
+      const rootLabel = element("bdi", null, host?"/":(documents&&workspace===documents?lang("应用存储","App storage"):nameOf(workspace || "")||copy.files));
       root.append(icon("folder"), rootLabel);
+      if(projects&&!host)disclosure(root);
       if (!breadcrumbPath) root.setAttribute("aria-current", "location");
       const nodes = [root];
       const segments = breadcrumbPath ? breadcrumbPath.split("/") : [];
@@ -726,7 +735,8 @@
       if (loadingDirectories.has(path) || (!force && directories.has(path))) return;
       const requestToken = {};
       loadingDirectories.set(path, requestToken);
-      const isCurrent = () => loadingDirectories.get(path) === requestToken;
+      const owner=host,base=workspace;
+      const isCurrent = () => owner===host&&base===workspace&&loadingDirectories.get(path)===requestToken;
       try {
         const result = await request(route("files", path));
         if (!isCurrent()) return;
@@ -905,8 +915,9 @@
     }
     function reset(path,silent=false) {
       actions.hidden=false;
-      location.textContent=(host ? host.name+" · "+host.user+"@"+host.address : lang("本机","Local"))+"  ⌄";
+      location.textContent=(host ? host.name+" · "+host.user+"@"+host.address : lang("本机","Local"));
       location.title=location.textContent;
+      tree.replaceChildren(status(copy.loading));visibleItems.clear();
       loadingDirectories.clear();
       menu?.close();
       workspace = path;

@@ -317,6 +317,7 @@
     }
   }
   window.__ceApplyThemeFromParent = applyResolvedTheme;
+  window.__cePasswords=(scope,url)=>getBridge()?.browserPasswords?.(BRIDGE_TOKEN,scope,/^https?:/.test(url)?new URL(url).origin:"");
   window.__cePageKeyboard=()=>getBridge()?.pageKeyboard?.(BRIDGE_TOKEN);
 
   window.__ceOnSystemThemeChanged = function () {

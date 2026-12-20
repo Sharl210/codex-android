@@ -46,7 +46,7 @@ function exchange(request) {
     });
   });
 }
-module.exports = ({auth,send=exchange})=>({
+module.exports = ({auth,send=exchange,session})=>({
   tools,async call(params,context) {
     const spec=tools.find(t=>t.name===params.name)?.inputSchema;
     const args=params.arguments||{};
@@ -59,7 +59,16 @@ module.exports = ({auth,send=exchange})=>({
     }
     if(args.cwd&&(!args.host||!args.cwd.startsWith("/")))throw Error("Specify a remote host and an absolute directory");
     const {threadId,workspace,owner,callId}=context;
-    const result=await send({auth,verb:params.name.slice(9),thread:threadId,cwd:workspace,owner,callId,args,budget:context.budget});
+    const parents=[];
+    let id=threadId;
+    while(session&&id){
+      const row=await session(id);
+      id=row?.parentThreadId;
+      if(!id||id===threadId||parents.includes(id))break;
+      parents.push(id);
+    }
+    if(!context.validate())throw Error("Request expired");
+    const result=await send({auth,parents,verb:params.name.slice(9),thread:threadId,cwd:workspace,owner,callId,args,budget:context.budget});
     if(!context.validate())throw Error("Request expired");
     return result;
   }

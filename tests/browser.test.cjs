@@ -85,3 +85,43 @@ test("Android host uses verified modules, no Chrome on discovery and no cross-ch
   state(true);browser.refresh();
   assert.equal((await browser.ui({action:"list"})).state,"invalid");
 });
+
+test("browser submits IME, persists bookmarks and UA independently of history and keeps exit after last tab",async t=>{
+  const {window:w}=new JSDOM("<main><section></section></main>",{url:"https://localhost",runScripts:"outside-only",pretendToBeVisual:true});
+  t.after(()=>w.close());
+  const host=w.document.querySelector("section");
+  w.eval(fs.readFileSync(path.join(__dirname,"../web/__ce_browser.js"),"utf8"));
+  let tabs=[],ops=[];
+  const app=w.__ceBrowser({host,panel:host.parentElement,locale:"zh",sessions:()=>[],thread:()=>"abc",notify:assert.fail,
+    api:async(_,q)=>{
+      ops.push(q);
+      if(q.action==="open")tabs=[{tab:"B1",url:q.url,title:"Example",grants:[],version:"A"}];
+      if(q.action==="close")tabs=[];
+      return {scope:"example",state:"ready",tabs,tab:tabs[0]?.tab};
+    }});
+  app.visible(true);await sleep(25);
+  const press=(label,root=host)=>root.querySelector('[aria-label="'+label+'"]').click();
+  const address=host.querySelector("form input");
+  address.value="localhost:8000";
+  address.form.dispatchEvent(new w.Event("submit",{cancelable:true}));
+  await sleep(25);
+  const q=ops.find(r=>r.action==="open");
+  assert.equal(q.url,"http://localhost:8000/");
+  assert.equal(q.threadId,"abc");assert.equal(q.autoShare,true);
+  const stored=()=>JSON.parse(w.localStorage.getItem("ce.browser.example"));
+  const sheet=host.querySelector(".ce-b-sheet");
+  press("书签");sheet.querySelector("input").value="Saved";press("保存",sheet);
+  assert.equal(stored().books[0].title,"Saved");
+  press("UA");press("新建 UA",sheet);
+  sheet.querySelector("input").value="Custom";sheet.querySelector("textarea").value="Mobile/1.0";press("保存",sheet);
+  assert.equal(stored().devices[0].name,"Custom");app.back();
+  press("更多");press("历史",sheet);press("清除全部历史",sheet);press("清除",sheet);
+  assert.equal(stored().history.length,0);
+  assert.equal(stored().books.length,1);app.back();
+  address.value="搜索词";address.dispatchEvent(new w.KeyboardEvent("keydown",{key:"Enter",cancelable:true}));
+  await sleep(25);assert.equal(new URL(ops.find(q=>q.action==="navigate").url).searchParams.get("q"),"搜索词");
+  press("全屏");press("关闭标签");await sleep(25);
+  assert.equal(host.querySelector(".ce-b-footer").hidden,false);
+  press("退出全屏");assert.equal(host.parentElement.classList.contains("ce-browser-full"),false);
+  app.visible(false);
+});

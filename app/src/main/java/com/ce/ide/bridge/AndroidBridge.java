@@ -157,6 +157,18 @@ public final class AndroidBridge {
     }
 
     @JavascriptInterface
+    public boolean browserPasswords(String token,String scope,String site) {
+        if(!isAuthorized(token)||scope==null||!scope.matches("[a-f0-9]{64}"))return false;
+        MainActivity host=MainActivity.activeActivity;
+        if(host==null)return false;
+        mainHandler.post(()->{
+            if(isAuthorized(token)&&host==MainActivity.activeActivity&&host.hasWindowFocus())
+                new BrowserPasswords(host,scope).show(site);
+        });
+        return true;
+    }
+
+    @JavascriptInterface
     public String browserEngineStatus(String token) {
         return isAuthorized(token) ? ChromiumSetup.status(appContext) : "unavailable";
     }

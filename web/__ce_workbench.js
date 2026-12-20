@@ -292,6 +292,7 @@
       const visible = !right.outer.inert && !right.outer.classList.contains("ce-tracking") && rightView === "tools" && tool === "terminal"
         && !workspaceSwitching && !workspaceFailed;
       terminalBody.hidden = !visible;
+      if(!visible)right.outer.classList.remove("ce-terminal-full");
       if (!visible) {
         if (placed) options.positionTerminal("", 0, 0, 0, 0);
         placed = "";
@@ -314,6 +315,13 @@
     new ResizeObserver(layoutTerminal).observe(terminalBody);
     window.addEventListener("resize", layoutTerminal);
     right.outer.addEventListener("transitionend", layoutTerminal);
+    const terminalFull=value=>{
+      right.outer.classList.toggle("ce-terminal-full",value);
+      layoutTerminal();
+    };
+    window.addEventListener("ce:terminal-full",()=>{
+      if(!terminalBody.hidden)terminalFull(!right.outer.classList.contains("ce-terminal-full"));
+    });
     window.addEventListener("ce:terminal-close", () => { if (tool === "terminal") setTool(null); });
     window.addEventListener("pagehide", () => options.positionTerminal("",0,0,0,0));
 
@@ -394,14 +402,20 @@
       return false;
     }
 
-    window.__ceResend=(button,text,attachments)=>{
-      const zh=locale==="zh";
-      if(!window.__ceTextDraft?.(text,"resend",button)){
-        notify(zh?"请先处理已有草稿，或等待输入框就绪":"Finish the draft or wait for the composer");
-        return;
-      }
-      if(attachments||!text)notify(zh?"请重新选择附件后发送":"Reattach files before sending");
-      else notify(zh?"修改后发送，原对话会保留":"Edit and send. History is preserved.");
+    window.__ceEditFailed=(id,text,resend)=>{
+      if(threadId!==id)return;
+      const box=element("dialog","ce-wb ce-retry-edit");
+      const value=element("textarea");value.readOnly=true;value.value=text;
+      const retry=button(locale==="zh"?"重试":"Retry",async()=>{
+        if(threadId!==id)return box.close();
+        retry.disabled=true;
+        try{await resend();box.close();}
+        catch{retry.disabled=false;box.querySelector("strong").textContent=locale==="zh"?"未发送，请检查会话状态":"Check the conversation before retrying";}
+      },null);
+      box.append(element("strong",null,locale==="zh"?"已回退，发送失败":"Could not send after rollback"),value,
+        retry,button(locale==="zh"?"关闭":"Close",()=>box.close(),null));
+      box.onclose=()=>box.remove();
+      document.body.append(box);box.showModal();
     };
     function updatePanels() {
       const leftOpen = wide.matches ? drawer === "left" || drawer === "both" : drawer === "left";
@@ -1455,6 +1469,7 @@
       },
       onBack() {
         if (!backEntry) return false;
+        if(right.outer.classList.contains("ce-terminal-full")){terminalFull(false);options.pushBack();return true;}
         if (browser?.back() || chatActions.cancel()) { options.pushBack(); return true; }
         if (rightView === "tools" && tool === "files" && explorer.back()) {
           options.pushBack();

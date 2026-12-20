@@ -11,6 +11,14 @@ public final class TerminalTest {
     static byte[] bytes(String text){return text.getBytes(UTF_8);}
     public static void main(String[] args)throws Exception{
         JSONObject a=who("A"),b=who("B"),empty=new JSONObject();
+        Access inherited=new Access();
+        inherited.grant(a,false,true,false);
+        ok(inherited.ticket(who("C").put("parents",new JSONArray().put("B").put("A")),true)!=null);
+        ok(inherited.ticket(b,true)==null);
+        inherited.grant(who("all").put("everyone",true),false,true,false);
+        ok(inherited.ticket(who("D").put("cwd","/other"),true)!=null);
+        ok(inherited.ticket(who("D").put("owner","other"),true)==null);
+        inherited.take();ok(inherited.ticket(b,true)==null);
         Access access=new Access();
         access.log.append(bytes("before"));
         access.grant(a,true,true,false);
