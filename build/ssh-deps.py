@@ -3,6 +3,8 @@ import hashlib
 from pathlib import Path
 import sys
 import urllib.request
+import time
+import http.client
 from zipfile import ZipFile
 
 out = Path(sys.argv[1])
@@ -16,7 +18,23 @@ for name, module, digest in [
 ]:
     path = out / (name + ".original")
     if not path.exists():
-        urllib.request.urlretrieve("https://repo.maven.apache.org/maven2/" + module + ".jar", path)
+        sources = ("https://repo.maven.apache.org/maven2/",
+                   "https://maven-central.storage-download.googleapis.com/maven2/",
+                   "https://repo1.maven.org/maven2/")
+        for attempt, base in enumerate(sources):
+            try:
+                with urllib.request.urlopen(base + module + ".jar", timeout=45) as response:
+                    data = response.read()
+            except (OSError, http.client.HTTPException) as error:
+                if attempt == len(sources) - 1:
+                    raise
+                print(f"{name} download failed at {base}: {error}")
+                time.sleep(2 ** attempt)
+                continue
+            if hashlib.sha256(data).hexdigest() != digest:
+                raise ValueError("Invalid dependency " + name)
+            path.write_bytes(data)
+            break
     if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
         raise ValueError("Invalid dependency " + name)
     with ZipFile(path) as source, ZipFile(out / (name + ".jar"), "w") as target:
