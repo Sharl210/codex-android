@@ -41,7 +41,8 @@ jobs:
           export CE_PLUGIN_TEST="$(dirname "$(find "$RUNNER_TEMP/browser" -name browser.cjs -print -quit)")"
           export CHROME="$(command -v google-chrome)"
           test -x "$CHROME" && test -f "$CE_PLUGIN_TEST/plugin.json"
-          node --test tests/*.test.cjs
+          # The browser and layout fixtures each launch an isolated Chrome profile.
+          node --test --test-concurrency=1 tests/*.test.cjs
       - name: Terminal access, wake policy and local SSH fixtures
         run: |
           python3 -m venv "$RUNNER_TEMP/fixture"
