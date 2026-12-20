@@ -12,6 +12,19 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
   const [saving,setSaving]=c.useState(null);
   const [screen,setScreen]=c.useState(()=>window.visualViewport?.height||innerHeight);
   const idle=c.useRef(0);
+  const [fraction,setFraction]=c.useState(0);
+  const snap=c.useRef(0);
+  function settle(offset){
+    cancelAnimationFrame(snap.current);
+    if(!offset || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches){setFraction(0);return;}
+    const start=performance.now();
+    const frame=now=>{
+      const left=Math.max(0,1-(now-start)/135);
+      setFraction(offset*left*left*left);
+      if(left)snap.current=requestAnimationFrame(frame);
+    };
+    snap.current=requestAnimationFrame(frame);
+  }
   const brighten=()=>{
     clearTimeout(idle.current);
     rail.current?.classList.add("ce-reading");
@@ -21,6 +34,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
     const state=finger.current;
     finger.current=null;
     clearTimeout(state?.timer);
+    if(state)settle(cancel?0:state.position-state.i);
     if (state && cancel) setView(null);
     if (state) brighten();
   };
@@ -35,6 +49,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
       window.visualViewport?.removeEventListener("resize",resize);
       document.removeEventListener("visibilitychange",reset);
       clearTimeout(finger.current?.timer);
+      cancelAnimationFrame(snap.current);
       clearTimeout(idle.current);
       finger.current=null;
     };
@@ -56,7 +71,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
   const [query,search]=c.useState(""), [retry,reload]=c.useState(0);
   const [history,receive]=c.useState(null);
   const term=query.trim().toLocaleLowerCase();
-  const sparse=items.some(item=>item.isLoaded===false);
+  const sparse=c.useMemo(()=>items.some(item=>item.isLoaded===false),[items]);
   const scan=active && list && !!term && sparse;
   c.useEffect(()=>{
     if (!scan) {receive(null);return;}
@@ -158,7 +173,13 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
   c.useEffect(()=>{
     if (!active) return;
     let frame, root, disposed=false;
-    const scrolled=()=>{brighten();schedule();};
+    const scrolled=()=>{
+      if(!finger.current){
+        cancelAnimationFrame(snap.current);setFraction(0);
+        setView(value=>value?.id!=null?null:value);
+      }
+      brighten();schedule();
+    };
     const update=()=>{
       frame=0;
       const top=root.getBoundingClientRect().top+64;
@@ -265,82 +286,94 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
       ()=>toggle(item),
       {className:"ce-save","aria-label":bookmark(item),"aria-pressed":marked(item),
         "aria-busy":!canSave||!ready(item)||saving?.id===(item.bookmarkId??item.id),disabled:!!saving}));
-  const count=Math.min(items.length,Math.max(1,Math.floor(screen/54)));
+  const pitch=18;
+  const height=Math.min(screen/3,Math.max(54,(items.length*2-1)*pitch));
+  const radius=height/2;
+  const extent=Math.ceil(radius*Math.PI/(2*pitch));
   const selected=index.get(preview?.id??current)??0;
-  const first=Math.min(Math.max(0,selected-Math.floor(count/2)),items.length-count);
-  function point(d,i) {
-    if (!local() || !items[i]) return;
-    d.i=i;
-    setView({id:items[i].id,y:Math.max(56,Math.min(screen-165,d.lastY-30))});
+  const center=selected+fraction;
+  const ticks=[];
+  for(let i=Math.max(0,selected-extent);i<=Math.min(items.length-1,selected+extent);i++){
+    const angle=(i-center)*pitch/radius;
+    if(Math.abs(angle)>=Math.PI/2)continue;
+    const scale=Math.cos(angle);
+    const item=items[i];
+    ticks.push(h("i",{key:item.id,"data-index":i,"data-saved":marked(item),
+      style:{transform:"translateY("+radius*Math.sin(angle)+"px) scale("+(.45+.55*scale)+","+scale+")",
+        opacity:Math.min(1,Math.abs(i-center)*1.4)*scale*scale*.85}}));
   }
-  function step(d,delta) {
-    const next=Math.max(0,Math.min(items.length-1,d.i+delta));
-    if (next===d.i) return false;
-    point(d,next);
-    const now=performance.now();
-    if (!d.tick || now-d.tick>=32) {
-      d.tick=now;
-      window.__ceOutlineTick?.(d.speed>.6);
+  function point(d,position) {
+    if (!local()||!items.length)return;
+    d.position=Math.min(items.length-1,Math.max(0,position));
+    const next=Math.round(d.position);
+    setFraction(d.position-next);
+    if(d.i===next&&d.previewing)return;
+    if(next!==d.i){
+      const now=performance.now();
+      if(!d.tick||now-d.tick>=32){
+        d.tick=now;
+        window.__ceOutlineTick?.(d.speed>.6);
+      }
     }
-    return true;
+    d.i=next;d.previewing=true;
+    setView({id:items[next].id});
   }
-  function repeat(d) {
+  function repeat(d){
     clearTimeout(d.timer);
-    if (!d.edge) return;
+    if(!d.edge)return;
     d.timer=setTimeout(()=>{
-      if (finger.current===d && local() && step(d,d.edge)) repeat(d);
-    },Math.max(50,Math.round(340/(1+d.speed*3))));
+      if(finger.current!==d||!local()||!d.edge)return;
+      const next=d.i+d.edge;
+      if(!items[next])return;
+      point(d,next);
+      repeat(d);
+    },Math.max(55,Math.round(350/(1+d.speed*2.3))));
   }
-  function move(e) {
+  function move(e){
     const d=finger.current;
-    if (!d || d.id!==e.pointerId) return;
+    if(!d||d.id!==e.pointerId)return;
     const dx=Math.abs(e.clientX-d.x),dy=Math.abs(e.clientY-d.y);
-    if (!d.scrolling) {
-      if (Math.max(dx,dy)<5) return;
-      if (dx>=dy) {stopWheel(true);return;}
+    if(!d.scrolling){
+      if(Math.max(dx,dy)<4)return;
+      if(dx>dy*1.4){stopWheel(true);return;}
       d.scrolling=true;
-      point(d,d.i);
     }
-    const diff=d.lastY-e.clientY;
-    const stamp=performance.now();
-    d.speed=Math.min(3,d.speed*.35+.65*Math.abs(diff)/Math.max(8,stamp-d.time));
-    d.lastY=e.clientY;
-    d.time=stamp;
-    if (diff*d.distance<0) d.distance=0;
-    d.distance+=diff;
-    const pitch=Math.max(6,20-8*d.speed);
-    const delta=Math.trunc(d.distance/pitch);
-    if (delta) {d.distance-=delta*pitch;step(d,delta);}
-    const band=Math.min(28,d.rect.height/4);
-    const edge=d.lastY<d.rect.top+band&&d.i<items.length-1?1:
-      d.lastY>d.rect.bottom-band&&d.i>0?-1:0;
-    if (edge!==d.edge) {d.edge=edge;repeat(d);}
+    const diff=d.lastY-e.clientY,stamp=performance.now();
+    d.speed=Math.min(3,d.speed*.45+.55*Math.abs(diff)/Math.max(8,stamp-d.time));
+    d.lastY=e.clientY;d.time=stamp;
+    point(d,d.position+diff/pitch);
+    const band=Math.min(32,d.rect.height*.18);
+    const edge=d.lastY<d.rect.top+band?1:d.lastY>d.rect.bottom-band?-1:0;
+    if(edge!==d.edge){d.edge=edge;repeat(d);}
   }
-  const rows=items.filter(e=>(view!=="saved" || marked(e)) && (!term || text(e).toLocaleLowerCase().includes(term)));
+  const rows=list?items.filter(e=>(view!=="saved" || marked(e)) && (!term || text(e).toLocaleLowerCase().includes(term))):[];
   return portal(h("div",{className:"ce-outline"},
     items.length>0 && h("button",{ref:rail,type:"button",className:"ce-rail","aria-label":tr("对话目录","Conversation outline"),
-      style:{height:Math.min(screen/3,Math.max(44,count*18))+"px",pointerEvents:list?"none":undefined},
-      "data-top":first>0,"data-bottom":first+count<items.length,tabIndex:list?-1:0,
+      style:{height:height+"px",pointerEvents:list?"none":undefined},
+      "data-selected":selected,tabIndex:list?-1:0,
       onPointerDown:e=>{
-        if (e.isPrimary===false || finger.current) {stopWheel(true);return;}
+        if(e.isPrimary===false||finger.current||pending){stopWheel(true);return;}
+        cancelAnimationFrame(snap.current);
         const rect=e.currentTarget.getBoundingClientRect();
-        const offset=Math.min(count-1,Math.max(0,Math.floor((e.clientY-rect.top)*count/rect.height)));
-        finger.current={id:e.pointerId,x:e.clientX,y:e.clientY,lastY:e.clientY,i:first+offset,
-          rect,speed:0,distance:0,time:performance.now(),edge:0};
+        const d=finger.current={id:e.pointerId,x:e.clientX,y:e.clientY,lastY:e.clientY,i:selected,
+          position:center,rect,speed:0,time:performance.now(),edge:0};
         brighten();
         e.currentTarget.setPointerCapture(e.pointerId);
+        point(d,center);
+        const band=Math.min(32,rect.height*.18);
+        d.edge=e.clientY<rect.top+band?1:e.clientY>rect.bottom-band?-1:0;
+        repeat(d);
       },
       onPointerMove:move,
       onPointerCancel:()=>stopWheel(true),
       onLostPointerCapture:()=>stopWheel(true),
       onPointerUp:e=>{
         const d=finger.current;
-        if (d && d.id===e.pointerId && !d.scrolling) point(d,d.i);
-        stopWheel();
+        if (d && d.id===e.pointerId) stopWheel();
       },
       onClick:e=>{if (!e.detail) setView("all");}
-    },items.slice(first,first+count).map(item=>h("i",{key:item.id,"data-active":item.id===items[selected]?.id,"data-saved":marked(item)}))),
-    (list || preview) && h("section",{ref:panel,className:"ce-outline-pop",style:preview?{top:view.y,left:26}:undefined},
+    },ticks,h("b",{className:"ce-rail-pointer","aria-hidden":true,"data-saved":!!items[selected]&&marked(items[selected])})),
+    (list || preview) && h("section",{ref:panel,className:"ce-outline-pop",style:preview?{top:"50%",left:34,transform:"translateY(-50%)",maxHeight:"36dvh",overflow:"auto"}:undefined},
       list && h("header",null,btn(tr("全部提问","All"),()=>setView("all"),{"aria-pressed":view==="all"}),
         btn(tr("书签","Bookmarks"),()=>setView("saved"),{"aria-pressed":view==="saved"}),
         btn("×",close,{"aria-label":tr("关闭","Close")})),
@@ -350,7 +383,8 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
       list && !canSave && h("p",{role:"status"},tr("正在载入书签…","Loading bookmarks…")),
       list && searching && h("p",{role:"status"},tr("正在搜索历史提问…","Searching history…")),
       list && incomplete && btn(tr("部分历史未加载，点此重试","Some history unavailable. Retry"),()=>{receive(null);reload(i=>i+1);}),
-      preview?row(preview):h("div",{className:"ce-outline-rows"},rows.length?rows.map(row):
+      preview?btn([h("small",{key:"position"},(selected+1)+" / "+items.length),h("span",{key:"label"},excerpt(preview))],
+        ()=>jump(preview),{className:"ce-wheel-preview ce-jump","data-preview":preview.id,disabled:pending}):h("div",{className:"ce-outline-rows"},rows.length?rows.map(row):
         searching || incomplete ? null : h("p",null,term?tr("没有匹配的提问","No matches"):view==="saved"?tr("暂无书签","No bookmarks"):tr("暂无提问","No messages")))),
     pending?btn(tr("正在定位 · 取消","Locating · Cancel"),close,{className:"ce-return"}):
       notice?h("div",{className:"ce-return",role:"status"},notice):

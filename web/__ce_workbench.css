@@ -404,18 +404,21 @@ dialog.ce-edit-page::backdrop { background:#0005; }
 .ce-outline { color:var(--ce-fg-primary); font:var(--vscode-font-size,14px)/1.4 var(--vscode-font-family,sans-serif); }
 .ce-outline button { color:inherit; padding:0; font:inherit; background:transparent; border:0; }
 .ce-outline .ce-rail {
-  position:fixed; left:0; top:46%; transform:translateY(-50%); width:22px; z-index:30; border:0;
-  display:flex; flex-direction:column; align-items:flex-start; justify-content:space-around;
-  padding-left:3px; touch-action:pinch-zoom; user-select:none; -webkit-tap-highlight-color:transparent;
+  position:fixed; left:0; top:50%; transform:translateY(-50%); width:30px; z-index:30;
+  display:block; overflow:hidden; touch-action:pinch-zoom; user-select:none; -webkit-tap-highlight-color:transparent;
   opacity:.6; transition:opacity 240ms ease;
-  mask-image:linear-gradient(transparent,black var(--rail-start,0%),black var(--rail-end,100%),transparent);
+  mask-image:linear-gradient(transparent,#000 23%,#000 77%,transparent);
 }
-.ce-rail[data-top=true] { --rail-start:18%; }
-.ce-rail[data-bottom=true] { --rail-end:82%; }
 .ce-outline .ce-rail.ce-reading { opacity:1; transition:none; }
-.ce-rail i { display:block; width:9px; height:2px; background:currentColor; border-radius:2px; transition:width 90ms; }
-.ce-rail i[data-saved=true] { opacity:1; background:var(--vscode-focusBorder,#4679dc); height:4px; }
-.ce-rail i[data-active=true] { opacity:1; width:15px; }
+.ce-rail i,.ce-rail-pointer {
+  position:absolute; display:block; top:50%; left:4px; width:12px; height:2px; margin-top:-1px;
+  border-radius:4px; background:currentColor; transform-origin:left center; pointer-events:none;
+}
+.ce-rail i[data-saved=true],.ce-rail-pointer[data-saved=true] { background:var(--vscode-focusBorder,#4679dc); }
+.ce-rail-pointer { width:20px; height:3px; margin-top:-1.5px; }
+.ce-outline-pop .ce-wheel-preview {display:block; width:100%; padding:12px 14px; text-align:start;}
+.ce-wheel-preview small {display:block; margin:0 0 5px; color:var(--ce-fg-secondary); font-variant-numeric:tabular-nums;}
+.ce-wheel-preview.ce-jump span {display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere;}
 .ce-outline-pop, .ce-outline .ce-return {
   position:fixed; top:54px; left:12px; width:min(380px,calc(100vw - 42px)); z-index:43; overflow:hidden;
   background:var(--ce-bg-primary); border:1px solid var(--ce-border,#8883); border-radius:18px;

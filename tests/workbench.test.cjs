@@ -43,7 +43,7 @@ test("single rail, visible range, active tick only and bookmark readback", async
   let ticks=0, rejectSave=false;
   w.__ceOutlineTick = () => ticks++;
   function render(count) {
-    dom.flushSync(()=>root.render(React.createElement(Outline,{thread:"chat",items:items.slice(0,count),scroll,
+    dom.flushSync(()=>root.render(React.createElement(Outline,{thread:"chat",items:items.slice(0,count),scroll,hold:()=>{},
       onBookmarkChange:(item,value)=>{
         if (rejectSave) return Promise.reject(Error("offline"));
         item.isBookmarked=value;
@@ -55,7 +55,12 @@ test("single rail, visible range, active tick only and bookmark readback", async
   render(50);
   const rail = document.querySelector(".ce-rail");
   assert.equal(rail.style.height,"216px");
-  assert.equal(rail.querySelectorAll("i").length,12);
+  assert.ok(rail.querySelectorAll("i").length<items.length);
+  const pointerNode=rail.querySelector(".ce-rail-pointer");
+  assert.ok(pointerNode);
+  let jumps=0;
+  w.rg=()=>body;
+  body.scrollIntoView=()=>jumps++;
   rail.getBoundingClientRect = () => ({top:50,height:216,bottom:266});
   body.dispatchEvent(new w.Event("scroll"));
   assert(rail.classList.contains("ce-reading"));
@@ -67,6 +72,36 @@ test("single rail, visible range, active tick only and bookmark readback", async
   pointer(rail,"up",114);
   await wait(25);
   assert(ticks>0);
+  assert.equal(jumps,0);
+  assert.equal(rail.dataset.selected,"3");
+  assert.equal(rail.querySelector(".ce-rail-pointer"),pointerNode);
+  await wait(180);
+  assert.match(document.querySelector(".ce-wheel-preview").textContent,/Question 3$/);
+  pointer(rail,"down",132);pointer(rail,"move",60);pointer(rail,"up",60);
+  await wait(25);
+  assert.equal(rail.dataset.selected,"7");
+  pointer(rail,"down",158);pointer(rail,"move",-990);pointer(rail,"up",-990);
+  await wait(25);
+  assert.equal(rail.dataset.selected,"49");
+  assert.equal(rail.querySelector(".ce-rail-pointer"),pointerNode);
+  assert.equal(jumps,0);
+  document.querySelector(".ce-wheel-preview small").click();
+  await wait(25);
+  assert.equal(jumps,1);
+  assert.equal(document.querySelector(".ce-wheel-preview"),null);
+  const passive=ticks;
+  body.innerHTML='<div data-content-search-unit-key="m25"></div>';
+  body.dispatchEvent(new w.Event("scroll"));
+  await wait(45);
+  assert.equal(rail.dataset.selected,"25");
+  assert.equal(ticks,passive);
+  const opacity=i=>Number(rail.querySelector('[data-index="'+i+'"]').style.opacity);
+  assert.ok(opacity(24)>opacity(21)&&opacity(21)>opacity(18));
+  assert.equal(opacity(21),opacity(29));
+  pointer(rail,"down",58);await wait(420);
+  assert.ok(Number(rail.dataset.selected)>25);
+  pointer(rail,"cancel",58);await wait(25);
+  assert.equal(rail.dataset.selected,"25");
   assert.equal(document.querySelector(".ce-save"),null);
   dom.flushSync(()=>w.__ceOpenOutline());
   const bookmark = document.querySelector(".ce-save");
