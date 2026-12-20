@@ -98,7 +98,9 @@ test("phone tool tabs stay reachable across relayout and background updates", {
       }
       return Response.json({state:"ready",tab:tabs.at(-1)?.tab,tabs,active:[],entries:[],projects:[],sessions:[]});
     };
+    let engineState="missing", confirmations=0;
     const workbench = __ceMountWorkbench({locale:"zh",workspace:"/demo",pushBack(){},popBack(){},
+      engineStatus:()=>engineState,prepareEngine(){confirmations++;engineState="updating";return true;},
       remoteFiles:async()=>({hosts:[]}),positionTerminal:()=>true});
     workbench.sync();
     document.querySelector('[aria-label="工具"]').click();
@@ -111,7 +113,19 @@ test("phone tool tabs stay reachable across relayout and background updates", {
     buttons[3].click();
     true;
   `);
-  await waitFor('!host.hidden && !rail.parentNode.hidden && panel.getBoundingClientRect().right<=innerWidth+1');
+  await waitFor('host.querySelector("[data-engine=missing] button") && panel.getBoundingClientRect().right<=innerWidth+1');
+  assert.equal(await run("confirmations===0 && rail.parentNode.hidden && tabs.length===0"),true);
+  assert.equal(await run('let setup=host.querySelector("[data-engine] button"); setup.offsetHeight>=44 && setup.getBoundingClientRect().right<=innerWidth'), true);
+  await run('press("安装 Chromium")');
+  await waitFor('host.querySelector("[data-engine=updating] progress")');
+  await run('buttons[1].click(); engineState="installing"; buttons[3].click()');
+  await waitFor('host.querySelector("[data-engine=installing] progress")');
+  await run('engineState="install-error"');
+  await waitFor('host.querySelector("[data-engine=install-error] button")');
+  assert.equal(await run('confirmations'),1);
+  await run('press("重试");engineState="ready"');
+  await waitFor('!host.hidden && !rail.parentNode.hidden && !host.querySelector("[data-engine]")');
+  assert.equal(await run('confirmations'),2);
   assert.deepEqual(await run('Array.from(buttons,b=>b.textContent)'),["终端","文件","侧边聊天","浏览器"]);
   for(let i=1; i<=4; ++i) {
     await run('press("新建标签")');

@@ -21,9 +21,9 @@ import java.util.function.Consumer;
 public final class Ssh {
     public static final int MANAGE=4711, INSTALL=4712;
     private static String pkg(Context ctx){return ctx.getPackageName()+".ssh";}
-    // The v1 broker and manager contracts are unchanged between these two builds.
+    // The broker and manager share the same v1 contract in this release range.
     static boolean compatible(long app,long helper) {
-        return helper>=app || (app==265121513L && helper==265121512L);
+        return helper>=app || (app>=265121512L && app<=265121514L && helper>=265121512L);
     }
     public static boolean installed(Context ctx){
         PackageManager pm=ctx.getPackageManager();

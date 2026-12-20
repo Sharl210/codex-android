@@ -2278,6 +2278,8 @@
             delete pendingCallbacks[id];reject(Error("无法访问 SSH 文件"));
           }
         }),
+        engineStatus: ()=>getBridge()?.browserEngineStatus?.(BRIDGE_TOKEN) || "unavailable",
+        prepareEngine: ()=>getBridge()?.requestBrowserEngine?.(BRIDGE_TOKEN,isZh),
         manageSsh: (thread,busy)=>getBridge()?.manageSsh?.(BRIDGE_TOKEN,thread,busy),
         share: (title,text) => getBridge()?.shareChatAuth?.(BRIDGE_TOKEN,title,text),
         locale: currentLocale,

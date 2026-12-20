@@ -467,6 +467,9 @@ body:has([role=menu]:not([data-state=closed]),#ce-dialog-backdrop.open,#ce-subpa
 .ce-b-hint {text-align:center; padding:12px 18px; word-break:break-word; overflow:auto; max-height:100%; }
 .ce-b-hint p { color:var(--ce-fg-secondary); font-size:13px; margin-top:6px; }
 .ce-b-hint button {margin-top:14px; background:var(--ce-bg-active);}
+.ce-b-hint[data-engine] { max-width:320px; padding-inline:24px; line-height:1.55; }
+.ce-b-hint[data-engine] button { margin-top:6px; min-height:44px; padding:8px 16px; background:var(--ce-fg-primary); color:var(--ce-bg-primary); }
+.ce-b-hint progress { max-width:100%; height:5px; accent-color:var(--ce-fg-primary); }
 .ce-b-sheet {position:absolute; inset:auto 4px 5px; max-height:94%; padding:12px; display:flex; flex-direction:column; border-radius:16px; border:1px solid var(--ce-border); background:var(--ce-bg-primary); gap:8px; overflow:auto; overscroll-behavior:contain; box-shadow:0 5px 36px #0002; word-break:break-word;}
 .ce-b-sheet > * { flex:none; }
 .ce-b-sheet strong+button,.ce-b-sheet span+button {flex:none;}

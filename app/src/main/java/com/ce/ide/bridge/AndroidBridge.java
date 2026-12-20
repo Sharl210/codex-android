@@ -144,6 +144,23 @@ public final class AndroidBridge {
     }
 
     @JavascriptInterface
+    public String browserEngineStatus(String token) {
+        return isAuthorized(token) ? ChromiumSetup.status(appContext) : "unavailable";
+    }
+
+    @JavascriptInterface
+    public boolean requestBrowserEngine(String token,boolean zh) {
+        if (!isAuthorized(token)) return false;
+        MainActivity host=MainActivity.activeActivity;
+        if (host==null) return false;
+        mainHandler.post(()->{
+            if (isAuthorized(token) && host==MainActivity.activeActivity && host.hasWindowFocus()
+                    && !host.isFinishing() && !host.isDestroyed()) ChromiumSetup.prompt(host,zh);
+        });
+        return true;
+    }
+
+    @JavascriptInterface
     public boolean manageSsh(String token,String thread,String busy) {
         if(!isAuthorized(token))return false;
         mainHandler.post(()->{

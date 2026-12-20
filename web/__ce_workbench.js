@@ -194,6 +194,7 @@
     const browserBody = element("div","ce-browser");
     const browser = window.__ceBrowser?.({
       host:browserBody, panel:right.outer, locale, notify, api, sessions:()=>sessions, thread:()=>threadId,
+      engineStatus:options.engineStatus, prepareEngine:options.prepareEngine,
       openPlugins(){ closeDrawer("right"); options.openPlugins(); },
       finish(){ if(!wide.matches)closeDrawer("right"); }
     });

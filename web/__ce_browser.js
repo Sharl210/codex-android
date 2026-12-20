@@ -1,6 +1,6 @@
 (() => {
   "use strict";
-  window.__ceBrowser=({host,panel,locale,notify,api,sessions,thread,openPlugins,finish})=>{
+  window.__ceBrowser=({host,panel,locale,notify,api,sessions,thread,openPlugins,finish,engineStatus,prepareEngine})=>{
     const t=(zh,en)=>locale==="zh"?zh:en;
     const el=(tag,cls="",text="")=>Object.assign(document.createElement(tag),{className:cls,textContent:text});
     const btn=(text,action,title=text)=>{
@@ -91,8 +91,37 @@
       else if(target.right>box.right)tabs.scrollLeft+=target.right-box.right;
     }
     if(window.ResizeObserver)new ResizeObserver(revealTab).observe(tabs);
+    function preparation(stage){
+      if(hint.dataset.engine===stage)return;
+      hint.dataset.engine=stage;
+      hint.setAttribute("role","status");
+      const updating=stage==="updating",busy=updating||stage==="installing";
+      const texts={
+        missing:t("首次使用需要安装浏览器引擎。仅在此设备下载一次。","Install the browser engine once on this device."),
+        updating:t("正在更新软件源…","Updating package lists…"),
+        installing:t("正在下载并安装 Chromium 及依赖…","Downloading and installing Chromium and its dependencies…"),
+        "index-error":t("无法更新软件源，请检查网络后重试。","Could not update package lists. Check your connection."),
+        "install-error":t("安装失败，请检查网络、可用空间和 X11 软件源。","Install failed. Check the network, free storage and X11 repository."),
+        incomplete:t("未找到可运行的 Chromium，请检查应用内的软件包。","No executable Chromium found. Check your packages."),
+        unavailable:t("请重新打开应用后再试。","Reopen the app and try again.")
+      };
+      hint.replaceChildren(el("strong","",t("浏览器引擎","Browser engine")),
+        el("p","",texts[stage]||texts.unavailable));
+      if(busy){
+        const progress=el("progress");
+        progress.setAttribute("aria-label",texts[stage]);
+        hint.append(progress,el("p","",t("可以切换工具，安装会继续。","You can switch tools during installation.")));
+      }else if(stage!=="unavailable"){
+        hint.append(btn(stage==="missing"?t("安装 Chromium","Install Chromium"):t("重试","Retry"),()=>{
+          if(!prepareEngine?.())notify(texts.unavailable);
+          schedule(0);
+        }));
+      }
+    }
     function render(){
-      const p=current(),ready=state==="ready";
+      const p=current();
+      const engine=state==="ready"&&!items.length&&engineStatus ? engineStatus() : "ready";
+      const ready=state==="ready"&&engine==="ready";
       const structure=JSON.stringify(items.map(v=>[v.tab,v.title,v.writer,v.grants.length]));
       const changed=tabs.dataset.active!==selected;
       const resized=tabs.dataset.state!==structure;
@@ -121,7 +150,11 @@
       if(document.activeElement!==address)address.value=p&&p.url!=="about:blank"?p.url:"";
       hint.hidden=!!p&&p.url!=="about:blank"&&!p.dialog;
       frame.hidden=!hint.hidden||showing!==p?.version;
-      if(!hint.hidden){
+      if(!hint.hidden && engine!=="ready"){
+        preparation(engine);
+      }else if(!hint.hidden){
+        delete hint.dataset.engine;
+        hint.removeAttribute("role");
         const states={
           missing:t("尚未安装浏览器插件","Browser plugin not installed"),
           disabled:t("浏览器插件已停用","Browser plugin disabled"),
