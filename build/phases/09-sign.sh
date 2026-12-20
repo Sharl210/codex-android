@@ -2,6 +2,7 @@
 #
 # 09-sign.sh - zipalign and sign the APK with v1+v2+v3 signatures.
 
+. "$BUILD_DIR/lib/signing.sh"
 log "[10/11] zipalign + apksigner sign"
 zipalign -f -p 4 "$BUILD_DIR/unaligned.apk" "$BUILD_DIR/aligned.apk"
 
