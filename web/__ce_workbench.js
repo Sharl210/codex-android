@@ -147,8 +147,9 @@
     const sessionBody = element("div", "ce-wb-scroll");
     const agentBody = element("div", "ce-wb-scroll");
     const fileBody = element("div", "ce-wb-file-body");
+    window.__ceCloseFilePanel=()=>closeDrawer("right");
     const explorer = window.__ceCreateFileExplorer({
-      container: fileBody, request: api, workspace, locale,
+      container: fileBody, request: api, workspace, locale, projects:()=>api("file-roots"),
       remoteFiles:options.remoteFiles, manage:()=>options.manageSsh(threadId||"",explorer.busyHosts?.()||""),
       notify,
       attachFile(file) {
@@ -393,6 +394,15 @@
       return false;
     }
 
+    window.__ceResend=(button,text,attachments)=>{
+      const zh=locale==="zh";
+      if(!window.__ceTextDraft?.(text,"resend",button)){
+        notify(zh?"请先处理已有草稿，或等待输入框就绪":"Finish the draft or wait for the composer");
+        return;
+      }
+      if(attachments||!text)notify(zh?"请重新选择附件后发送":"Reattach files before sending");
+      else notify(zh?"修改后发送，原对话会保留":"Edit and send. History is preserved.");
+    };
     function updatePanels() {
       const leftOpen = wide.matches ? drawer === "left" || drawer === "both" : drawer === "left";
       const rightOpen = Boolean(rightView) && (wide.matches || drawer === "right");
@@ -666,7 +676,7 @@
         if (!relative) return notify(locale === "zh" ? "无法定位文件，或文件不在当前工作区" : "File is outside this workspace or unavailable");
         if (rightView !== "tools" || right.outer.inert) activate("tools", false);
         if (tool !== "files") setTool("files", false);
-        explorer.local?.();
+        explorer.local?.(workspace);
         explorer.reveal(relative, Number(location.line ?? location.startLine), workspace);
       }).catch(showError);
       return true;

@@ -145,7 +145,7 @@
     return stage;
   }
 
-  function createFileExplorer({ container, request:localRequest, workspace, locale, chooseViewer, attachFile, notify, remoteFiles, manage }) {
+  function createFileExplorer({ container, request:localRequest, workspace, locale, chooseViewer, attachFile, notify, remoteFiles, manage, projects }) {
     const language = String(locale || "").split(/[-_]/)[0].toLowerCase();
     const copy = COPY[language] || COPY.en;
     const explorer = element("div", "ce-fx");
@@ -157,7 +157,7 @@
     const actions = button("", "•••", () => folderActions(selected ? parentOf(selected) : breadcrumbPath));
     actions.setAttribute("aria-label",lang("目录操作","Folder actions"));
     bar.append(location,actions);
-    actions.hidden=true;
+    actions.hidden=false;
     if(remoteFiles) explorer.append(bar);
     function report(e){notify(e.message||copy.failed);}
     function busyHosts(){
@@ -170,7 +170,11 @@
       positions.set(workspace,{path:breadcrumbPath,selected});
     }
     async function request(endpoint,body) {
-      if(!host)return localRequest(endpoint,body);
+      if(!host){
+        if(body&&body.workspace!==workspace)throw Error(copy.failed);
+        if(projects&&!body)endpoint+=(endpoint.includes("?")?"&":"?")+"workspace="+encodeURIComponent(workspace);
+        return localRequest(endpoint,body);
+      }
       const [op,query]=endpoint.split("?");
       const origin=host;
       const path=body?.path??new URLSearchParams(query).get("path");
@@ -217,7 +221,22 @@
         option(box,lang("SSH 管理","Manage SSH"),manage);
       }
     }
-    function local(){
+    let documents="";
+    async function selectProject(){
+      const box=popup(lang("本机目录","Local folders"));
+      const {items}=await projects();
+      if(menu!==box||!box.open)return;
+      for(const item of items){
+        if(item.internal)documents=item.path;
+        const btn=option(box,(item.path===workspace?"✓  ":"")+(item.internal?lang("应用存储","App storage"):item.name),()=>{
+          if(item.path===workspace)return jump("");
+          setWorkspace(item.path);
+        });
+        if(!item.internal)btn.append(element("small",null,item.path));
+      }
+    }
+    function local(target){
+      if(target&&target!==localRoot)setWorkspace(target);
       ++switching;
       if(!host)return;
       remember();
@@ -264,44 +283,53 @@
       box.append(name,ok);
       name.focus();name.select();
     }
-    function remoteOps(box,h,path,folder){
-      const absolute="/"+path;
-      const add=(zh,en,fn)=>option(box,lang(zh,en),()=>{
-        if(!current(h))throw Error(copy.failed);
-        return fn();
-      });
+    function fileOps(box,h,path,folder,context=true){
+      const base=workspace, absolute="/"+path;
+      const container=folder?path:parentOf(path);
+      const dir="/"+container;
+      const check=()=>{if(host!==h||workspace!==base)throw Error(copy.failed);};
+      const add=(zh,en,fn)=>option(box,lang(zh,en),()=>{check();return fn();});
       const apply=async(op,file,extra={})=>{
-        if(!current(h))throw Error(copy.failed);
-        await remoteFiles({op,path:file,host:h.id,identity:h.identity,...extra});
-        if(!current(h))return;
+        check();
+        if(["rename","delete"].includes(op)){
+          const key=base+absolute;
+          if([...drafts.keys()].some(s=>s===key||s.startsWith(key+"/")))throw Error(lang("请先处理未保存的草稿","Resolve drafts first"));
+        }
+        await remoteFiles({op,path:file,...(h?{host:h.id,identity:h.identity}:{workspace:base}),...extra});
+        if(host!==h||workspace!==base)return;
         notify(lang("操作完成","Done"));
-        if(op!=="download")await refresh();
+        if(op==="download")return;
+        if((op==="delete"||op==="rename")&&selected===path)leavePreview(parentOf(path));
+        await refresh();
       };
-      if(folder){
-        const prefix=path?absolute+"/":"/";
+      add("新建  ›","New  ›",()=>{
+        const next=popup(lang("新建","New")+" · "+(container||nameOf(base)||"/"));
+        for(const [op,title] of [["create",lang("新建文件","New file")],["mkdir",lang("新建文件夹","New folder")]])
+          option(next,title,()=>ask(title,"",name=>{
+            if(!name.trim()||/[\\/]/.test(name)||name==="."||name==="..")throw Error(lang("名称不可用","Invalid name"));
+            return apply(op,dir.replace(/\/$/,"")+"/"+name);
+          }));
+      });
+      add("导入  ›","Import  ›",()=>{
+        const next=popup(lang("导入到","Import to")+" · "+(container||nameOf(base)||"/"));
+        option(next,lang("导入文件","Import file"),()=>apply("upload",dir));
+        option(next,lang("导入文件夹","Import folder"),()=>apply("upload",dir,{folder:true}));
+      });
+      if(h&&folder){
         add("在此处打开终端","Open terminal here",()=>window.__ceRemote("terminal",h.id,h.identity,absolute,h.name));
-        add("新建文件","New file",()=>ask(lang("新建文件","New file"),prefix,p=>apply("create",p)));
-        add("新建文件夹","New folder",()=>ask(lang("新建文件夹","New folder"),prefix,p=>apply("mkdir",p)));
-        add("从本机上传","Upload",()=>apply("upload",absolute));
         add("前往目录","Go to folder",()=>ask(lang("绝对路径","Absolute path"),absolute,p=>remote({...h,cwd:p})));
-      }else{
-        add("下载到本机","Download",()=>apply("download",absolute));
-        add("复制文件","Copy file",()=>ask(lang("复制到","Copy to"),absolute,dest=>apply("copy",absolute,{dest})));
       }
-      if(path)add("重命名","Rename",()=>ask(lang("重命名","Rename"),absolute,dest=>{
-        const key=here(h)+absolute;
-        if([...drafts.keys()].some(s=>s===key||s.startsWith(key+"/")))throw Error(lang("请先处理未保存的草稿","Resolve drafts first"));
-        return apply("rename",absolute,{dest});
-      }));
+      if(!path||!context)return;
+      if(folder)add("导出文件夹为 ZIP","Export folder as ZIP",()=>apply("download",absolute,{folder:true}));
+      else add("导出文件","Export file",()=>apply("download",absolute));
+      if(h&&!folder)add("复制文件","Copy file",()=>ask(lang("复制到","Copy to"),absolute,dest=>apply("copy",absolute,{dest})));
+      if(h)add("重命名","Rename",()=>ask(lang("重命名","Rename"),absolute,dest=>apply("rename",absolute,{dest})));
+      add("删除","Delete",()=>apply("delete",absolute,{folder})).classList.add("ce-fx-delete");
     }
     function folderActions(path){
-      if(!host)return;
-      const box=popup(host.name+" · /"+path);
-      remoteOps(box,host,path,true);
-      if(selected)option(box,lang("当前文件操作","File actions"),()=>fileActionsForPreview());
-    }
-    function fileActionsForPreview(){
-      if(host&&selected)remoteOps(popup(nameOf(selected)),host,selected,false);
+      const box=popup((host?.name||nameOf(workspace))+" · /"+path);
+      fileOps(box,host,path,true,false);
+      if(selected)option(box,lang("当前文件操作","File actions"),()=>fileOps(popup(nameOf(selected)),host,selected,false));
     }
     function conflictDialog(h,path,text){
       const box=popup(lang("远端文件已更改，草稿已保留","Remote file changed. Draft retained."));
@@ -408,9 +436,9 @@
     }
 
     function renderBreadcrumb() {
-      const root = button("ce-fx-crumb", null, () => jump(""));
+      const root = button("ce-fx-crumb", null, () => host||!projects?jump(""):selectProject().catch(report));
       root.title = host ? "/" : workspace || copy.files;
-      const rootLabel = element("bdi", null, host?"/":nameOf(workspace || "") || copy.files);
+      const rootLabel = element("bdi", null, host?"/":(documents&&workspace===documents?lang("应用存储","App storage"):nameOf(workspace || "")||copy.files)+(projects?"  ⌄":""));
       root.append(icon("folder"), rootLabel);
       if (!breadcrumbPath) root.setAttribute("aria-current", "location");
       const nodes = [root];
@@ -545,12 +573,17 @@
       const attach = button("",tr("添加到输入框","Add to composer","إضافة إلى المحادثة"), () => {
         dialog.close();
         if (workspace !== base) return notify(copy.failed);
-        try { attachFile({label:entry.name,path,fsPath:path}); }
+        try {
+          if(host||entry.type==="directory"||(projects&&workspace!==window.__CE_INITIAL_WORKSPACE__)){
+            if(!window.__ceTextDraft?.((host?"SSH ["+host.name+"] ":"")+path,"path"))throw Error();
+            window.__ceCloseFilePanel?.();
+          }else attachFile({label:entry.name,path,fsPath:path});
+        }
         catch { notify(tr("请先打开聊天输入框","Open a chat first","افتح محادثة أولاً")); }
       });
       dialog.append(element("bdi",null,entry.name),copyPath);
-      if(host)remoteOps(dialog,host,entry.path,entry.type==="directory");
-      else dialog.append(attach);
+      dialog.append(attach);
+      if(remoteFiles)fileOps(dialog,host,entry.path,entry.type==="directory");
       dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
       dialog.onclose = () => { if(menu===dialog)menu = null; dialog.remove(); };
       document.body.append(dialog);
@@ -632,7 +665,7 @@
           else openFile(entry.path);
         });
         row.title = entry.name;
-        if (host || !isDirectory) bindFileActions(row,entry);
+        if (remoteFiles || !isDirectory) bindFileActions(row,entry);
         const arrow = isDirectory ? icon("chevron") : element("span", "ce-fx-placeholder");
         arrow.classList.add("ce-fx-chevron");
         const glyph = icon(isDirectory ? (isOpen ? "open" : "folder") : "file");
@@ -828,7 +861,7 @@
       const rtl = getComputedStyle(explorer).direction === "rtl";
       const open = rtl ? "ArrowLeft" : "ArrowRight";
       const close = rtl ? "ArrowRight" : "ArrowLeft";
-      if (target.entry.type === "file" && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))) fileActions(target.entry);
+      if ((remoteFiles || target.entry.type === "file") && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))) fileActions(target.entry);
       else if (event.key === "ArrowDown") focusItem(order[index + 1]);
       else if (event.key === "ArrowUp") focusItem(order[index - 1]);
       else if (event.key === "Home") focusItem(order[0]);
@@ -871,7 +904,7 @@
       return reset(path);
     }
     function reset(path,silent=false) {
-      actions.hidden=!host;
+      actions.hidden=false;
       location.textContent=(host ? host.name+" · "+host.user+"@"+host.address : lang("本机","Local"))+"  ⌄";
       location.title=location.textContent;
       loadingDirectories.clear();

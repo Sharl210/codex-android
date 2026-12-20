@@ -212,7 +212,7 @@ function createWorkbenchAgents({ listHistory } = {}) {
     };
   }
 
-  return { observePanelMessage, observeThread, list };
+  return { observePanelMessage, observeThread, list, lookup:id=>threads.get(id) };
 }
 
 module.exports = { createWorkbenchAgents };

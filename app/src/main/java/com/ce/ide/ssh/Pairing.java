@@ -11,8 +11,7 @@ public final class Pairing extends Service {
         @Override protected boolean onTransact(int code, Parcel data,Parcel reply,int flags)throws RemoteException {
             if(code!=1&&code!=2)return super.onTransact(code,data,reply,flags);
             data.enforceInterface(API);
-            if(!Ssh.installed(Pairing.this)||!getPackageName().concat(".ssh").equals(
-                getPackageManager().getNameForUid(Binder.getCallingUid())))throw new SecurityException();
+            if(Binder.getCallingUid()!=android.os.Process.myUid())throw new SecurityException();
             reply.writeNoException();
             if(code==1)reply.writeInt(android.os.Process.myPid());
             else TerminalPanel.revokeHost(data.readString());

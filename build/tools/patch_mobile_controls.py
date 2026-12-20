@@ -6,7 +6,8 @@ SETTINGS = "assets/async/143703.4c9dfb54f7.js"
 CATALOG = "assets/async/442182.c2d21c93a6.js"
 NAVIGATION = "assets/async/759087.1b87c92763.js"
 MENU = "assets/async/391223.eff55bab8c.js"
-ASSETS = (COMPOSER, REQUEST, SETTINGS, CATALOG, NAVIGATION, MENU)
+MESSAGE = "assets/async/781686.322fd84077.js"
+ASSETS = (MESSAGE, COMPOSER, REQUEST, SETTINGS, CATALOG, NAVIGATION, MENU)
 
 # The dropdown owns its trigger, focus trap and post-close command queue.
 APPEARANCE = br"""
@@ -133,7 +134,7 @@ function CeUsage({children, content, label}) {
       style:{minWidth:28,minHeight:28,touchAction:"manipulation"},
       onClick:e=>{e.stopPropagation();set(v=>!v)}, children}),
     open && n("vuOj").createPortal((0,o.jsx)("div",{id,ref:panel,role:"tooltip",
-      style:{position:"fixed",zIndex:2147483646,background:"#232323",color:"white",
+      style:{position:"fixed",zIndex:2147483646,background:"var(--ce-bg-primary)",color:"var(--ce-fg-primary)",
         fontSize:12,lineHeight:1.45,padding:"9px 12px",borderRadius:12,
         boxShadow:"0 3px 16px #0003"},children:content}),document.body)
   ]});
@@ -200,6 +201,16 @@ function CeFold({content,style}) {
 # The pre-hydration textarea is swapped for a scoped editor. Transfer its
 # queue along the same path as the extension's initial image attachments.
 CHANGES = {
+    MESSAGE: [
+        (b'tb&&!th&&(0,s.jsx)(l.m,{content:t1',
+         b'tb&&!th&&!window.__ceResend&&(0,s.jsx)(l.m,{content:t1'),
+        (b'let t0=en,t2=e9?',br'''let t0=window.__ceResend&&!tx&&!tA?(0,s.jsxs)("div",{
+          className:"flex items-center gap-1",children:[en,(0,s.jsx)("button",{
+            type:"button",className:"ce-edit-resend","aria-label":t1,title:t1,
+            onClick:event=>{event.stopPropagation();window.__ceResend(event.currentTarget,tg,!!(eB||eR?.length))},
+            children:(0,s.jsx)(z.A,{className:"icon-xs"})
+          })]}):en,t2=e9?'''),
+    ],
     COMPOSER: [
         (b'st.o("add-context-file",sv.view.dom,e8);',
          br'''st.o("add-context-file",sv.view.dom,e8);
@@ -207,31 +218,25 @@ CHANGES = {
            const dom=sv.view.dom;
            const quote=ev=>{
              if (!dom.isConnected || !dom.getClientRects().length || !sv.view.editable) return;
-             const tr=sv.view.state.tr;
-             const pos=tr.doc.content.size-1;
-             const text=ev.detail.text.replace(/\r\n?|\n/g,"\n> ");
-             sv.view.dispatch(tr.insertText((tr.doc.textContent?"\n\n":"")+"> "+text+"\n",pos,pos).scrollIntoView());
-             sv.view.focus();
+             const {kind,text}=ev.detail||{};
+             if(typeof text!=="string"||sv.view.composing||ev.defaultPrevented)return;
+             const {state}=sv.view;
+             if(kind==="resend"&&(state.doc.textContent||state.doc.content.size>2))return;
+             const value=(kind==="path"||kind==="resend")?text:"> "+text.replace(/\r\n?|\n/g,"\n> ")+"\n";
+             const pos=state.doc.content.size-1;
+             if(pos<0||!state.doc.resolve(pos).parent.isTextblock)return;
+             const tr=state.tr;
+             if(value)tr.insertText((state.doc.textContent?"\n\n":"")+value,pos,pos);
+             tr.setSelection(state.selection.constructor.atEnd(tr.doc));
+             sv.view.dispatch(tr.scrollIntoView());
              ev.preventDefault();
+             sv.view.focus();
            };
            dom.addEventListener("ce:quote",quote);
            return ()=>dom.removeEventListener("ce:quote",quote);
          },[sv]);'''),
         (b'u=sz.d();return null==s&&null==i&&null==l?',
          br'''u=sz.d();
-         (0,p.useLayoutEffect)(()=>{
-           if (!s || !window.__CE_WORKBENCH_ENABLED__) return;
-           const add=event=>{
-             const {target,range,text,rect}=event.detail;
-             if(event.defaultPrevented || !d?.some(ref=>ref.current?.contains(target))) return;
-             const annotation=sY.e(target,range,text);
-             if(!annotation) return;
-             event.preventDefault();
-             s(annotation,{x:rect.right/u,y:rect.top/u-12.5},()=>{});
-           };
-           document.addEventListener("ce:annotation",add);
-           return ()=>document.removeEventListener("ce:annotation",add);
-         },[s,d,u]);
          if(window.__CE_WORKBENCH_ENABLED__) return null;
          return null==s&&null==i&&null==l?'''),
         (b'function rh(e){let t,n,r,s,i,l,d,c,u,m,p,g=(0,a.c)(29)',

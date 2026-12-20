@@ -6,7 +6,7 @@ const path = require("node:path");
 const {JSDOM} = require("jsdom");
 const tick=()=>new Promise(r=>setImmediate(r));
 const hosts=["one","two"].map(id=>({id,name:"Builder",user:id,address:"test",identity:"key-"+id}));
-function view(t,extra) {
+function view(t,extra,projects) {
   const {window:w}=new JSDOM('<main class="ce-wb"></main>', {runScripts:"outside-only", pretendToBeVisual:true});
   t.after(()=>w.close());
   w.HTMLElement.prototype.scrollIntoView=()=>{};
@@ -17,7 +17,7 @@ function view(t,extra) {
   const fake=async r=>{
     calls.push(r);
     if(r.op==="hosts")return {hosts};
-    assert.equal(r.identity,"key-"+r.host);
+    if(r.host)assert.equal(r.identity,"key-"+r.host);
     if(extra){const v=extra(r);if(v)return v;}
     if(r.op==="home")return {path:"/srv"};
     if(r.op==="files")return {entries:[{name:"app.js",type:"file",path:"srv/app.js"}]};
@@ -31,7 +31,7 @@ function view(t,extra) {
         [{name:"app.js",path:"srv/app.js",type:"file"}]:[{name:"srv",path:"srv",type:"directory"}]};
     if(url.startsWith("file?"))return {text:"local",revision:"local",workspace:"/local"};
     throw Error("unwanted local write");
-  },workspace:"/local",locale:"zh",remoteFiles:fake,notify:m=>traces.push(m)});
+  },workspace:"/local",projects,locale:"zh",remoteFiles:fake,notify:m=>traces.push(m)});
   const edit=()=>ui.querySelector("textarea");
   const type=text=>{edit().value=text;edit().dispatchEvent(new w.Event("input"));};
   return {api,ui,edit,type,calls,traces};
@@ -74,4 +74,33 @@ test("an obsolete remote response cannot replace another host's preview, conflic
   assert.match(dialog.textContent,/另存为/);dialog.querySelector("button").click();await tick();
   assert.equal(edit().value,"draft");
   assert.deepEqual([...ui.querySelectorAll(".ce-fx-comparison")].map(x=>x.textContent),["two\nremote","draft"]);
+});
+
+test("local and SSH menus use the selected directory or the file parent, without switching the conversation",async t=>{
+  const {api,ui,traces,calls}=view(t,r=>{
+    if(r.op==="upload")return {};
+    if(r.op==="files")return {entries:[{name:"notes",type:"directory",path:"srv/notes"},{name:"draft",type:"file",path:"srv/draft"}]};
+  },async()=>({items:[{path:"/local",name:"local"},{path:"/Documents",internal:true}]}));
+  const press=async label=>{
+    const b=[...ui.querySelectorAll("dialog button")].find(b=>b.textContent.startsWith(label));
+    assert.ok(b,label);b.click();await tick();
+  };
+  await api.refresh();
+  ui.querySelector(".ce-fx-crumb").click();await tick();
+  await press("应用存储");
+  assert.ok(traces.some(([url])=>url.includes("workspace=%2FDocuments")));
+  async function start(index,folder){
+    ui.querySelectorAll(".ce-fx-row")[index].dispatchEvent(new ui.defaultView.MouseEvent("contextmenu",{bubbles:true}));
+    const dialog=ui.querySelector("dialog");
+    for(const label of ["复制绝对路径","添加到输入框","新建","导入","删除",folder?"导出文件夹为 ZIP":"导出文件"])
+      assert.ok(dialog.textContent.includes(label),label);
+    await press("导入");await press("导入文件夹");
+    return calls.filter(r=>r.op==="upload").at(-1);
+  }
+  const local=await start(0,true);
+  assert.equal(local.workspace,"/Documents");assert.equal(local.path,"/srv");assert.equal(local.folder,true);
+  await api.remote(hosts[0]);
+  const dir=await start(0,true);
+  assert.equal(dir.path,"/srv/notes");assert.equal(dir.identity,hosts[0].identity);
+  assert.equal((await start(1,false)).path,"/srv");
 });

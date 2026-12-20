@@ -50,7 +50,7 @@ public final class Broker extends Service {
     };
     @Override public void onCreate(){
         super.onCreate();
-        String host=getPackageName().substring(0,getPackageName().length()-4);
+        String host=getPackageName();
         try{
             uid=getPackageManager().getPackageUid(host,0);
             if(getPackageManager().checkSignatures(host,getPackageName())!=0)throw new SecurityException();

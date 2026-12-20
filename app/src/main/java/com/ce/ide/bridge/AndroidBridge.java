@@ -133,6 +133,19 @@ public final class AndroidBridge {
     }
 
     @JavascriptInterface
+    public void pageKeyboard(String token) {
+        if(!isAuthorized(token))return;
+        mainHandler.post(()->{
+            MainActivity host=MainActivity.activeActivity;
+            WebView web=host==null?null:host.getWebView();
+            if(web!=null&&web.hasWindowFocus()&&web.hasFocus()&&isAuthorized(token)){
+                android.view.inputmethod.InputMethodManager ime=host.getSystemService(android.view.inputmethod.InputMethodManager.class);
+                if(ime!=null)ime.showSoftInput(web,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            }
+        });
+    }
+
+    @JavascriptInterface
     public boolean remoteFilesAuth(String token,String callback,String request) {
         if(!isAuthorized(token)||callback==null||!callback.matches("sftp_[a-zA-Z0-9_-]+")||request==null)return false;
         MainActivity host=MainActivity.activeActivity;

@@ -42,6 +42,17 @@ final class RemoteFiles {
         if(revision.isEmpty()||attr==null||!attr.isReg()||attr.getSize()>PREVIEW||!hash(content(c,path)).equals(revision))
             throw new IOException("文件版本冲突");
     }
+    static void validate(ChannelSftp c,String file)throws Exception{
+        if(file.equals("/"))return;
+        if(file.endsWith("/"))throw new IOException("文件路径不可用");
+        String prefix="";
+        for(String part:absolute(file).substring(1).split("/")){
+            prefix+="/"+part;
+            SftpATTRS a=attrs(c,prefix);
+            if(a==null&&prefix.equals(file))return;
+            if(a==null||a.isLink()||(!a.isDir()&&(!prefix.equals(file)||!a.isReg())))throw new IOException("不支持链接或特殊文件");
+        }
+    }
     static JSONObject call(ChannelSftp c,JSONObject p,JSONObject req,DataInputStream in,DataOutputStream out)throws Exception {
         String op=req.getString("op"),file=absolute(req.optString("path","/"));
         JSONObject result=new JSONObject();
@@ -51,6 +62,8 @@ final class RemoteFiles {
             if(!c.stat(target).isDir())throw new IOException("无法打开默认目录");
             return result.put("path",absolute(target));
         }
+        validate(c,file);
+        if(req.has("dest"))validate(c,req.getString("dest"));
         if(op.equals("files")){
             String base=file.equals("/")?"":file.substring(1)+"/";
             JSONArray entries=new JSONArray();
@@ -65,7 +78,7 @@ final class RemoteFiles {
             for(ChannelSftp.LsEntry entry:rows){
                 String name=entry.getFilename();
                 entries.put(new JSONObject().put("name",name).put("path",base+name)
-                    .put("type",entry.getAttrs().isDir()?"directory":"file").put("size",entry.getAttrs().getSize()));
+                    .put("special",!entry.getAttrs().isDir()&&!entry.getAttrs().isReg()).put("type",entry.getAttrs().isDir()?"directory":"file").put("size",entry.getAttrs().getSize()));
             }
             return result.put("entries",entries);
         }
@@ -80,7 +93,13 @@ final class RemoteFiles {
             if(text.indexOf(0)>=0)return result.put("binary",true);
             return result.put("revision",hash(data)).put("text",text).put("path",file.substring(1));
         }
-        if(op.equals("mkdir")){check(c,file,"");c.mkdir(file);return result;}
+        if(op.equals("mkdir")){check(c,file,"");c.mkdir(file);
+            try{c.chmod(0700,file);}catch(Exception e){c.rmdir(file);throw e;}
+            return result;}
+        if(op.equals("remove")){
+            if(req.getBoolean("folder"))c.rmdir(file);else c.rm(file);
+            return result;
+        }
         if(op.equals("rename")){
             String dest=absolute(req.getString("dest"));
             check(c,dest,"");c.rename(file,dest);
@@ -140,7 +159,19 @@ final class RemoteFiles {
         ChannelSftp c=(ChannelSftp)ssh.openChannel("sftp");
         try{
             try{c.connect(12000);}catch(Exception e){throw new IOException("此主机的 SFTP 不可用，可单独尝试终端");}
-            Broker.packet(out,4,call(c,p,req,in,out).toString());
+            if(!"tree".equals(req.optString("op"))){
+                Broker.packet(out,4,call(c,p,req,in,out).toString());
+                return;
+            }
+            Broker.packet(out,4,"{}");
+            for(;;){
+                int length=in.readInt();
+                if(length==0)return;
+                if(length<0||length>1024*1024)throw new IOException();
+                byte[] block=new byte[length];in.readFully(block);
+                JSONObject next=new JSONObject(new String(block,StandardCharsets.UTF_8));
+                Broker.packet(out,4,call(c,p,next,in,out).toString());
+            }
         }finally{c.disconnect();}
     }
 }

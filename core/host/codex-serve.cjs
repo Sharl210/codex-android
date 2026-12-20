@@ -721,7 +721,7 @@ const toolRegistry = new Map([
 const browserHost=require("./browser-host.cjs").createBrowserHost({
   directory:CODEX_DIR,chrome:path.join(RUNTIME_DIR,"bin","chrome"),temporary:path.join(HOME_DIR,"cache","ce-browser"),
   registry:toolRegistry,observe:(child,name)=>processMonitor.own(child,name),release:browserRelease,
-  session:id=>workbenchSessions.get(id),accountId
+  session:async id=>await workbenchSessions.get(id)||workbenchAgents.lookup(id),accountId
 });
 const toolHost = require("./tool-host.cjs").createToolHost({
   registry:toolRegistry, session:id=>workbenchSessions.get(id),accountId,monitor:processMonitor
@@ -730,6 +730,32 @@ const workbenchTools = createWorkbenchTools({
   getWorkspace: () => shim.getWorkspaceDirectory(),
   isAllowedWorkspace: isAllowedWorkspacePath,
 });
+const documentsDir=path.join(HOME_DIR,"Documents");
+const fileRoots=new Map();
+async function fileProjects(){
+  const roots=new Set([...wsRegistry.workspaces,shim.getWorkspaceDirectory(),...await discoverSessionWorkspaceDirs()].map(canonicalizeAndroidPath));
+  await fs.promises.mkdir(documentsDir,{recursive:true,mode:0o700});
+  roots.add(documentsDir);
+  const items=[];
+  for(const dir of roots){
+    if(!isAllowedWorkspacePath(dir)||dir.split("/").some(s=>/^\.(?:codex|ssh|gnupg|git|ce-browser)/i.test(s)))continue;
+    try{
+      if(await fs.promises.realpath(dir)!==dir || !(await fs.promises.stat(dir)).isDirectory())continue;
+      items.push({path:dir,name:path.basename(dir),internal:dir===documentsDir});
+    }catch(e){if(e.code!=="ENOENT"&&e.code!=="EACCES")throw e;}
+  }
+  for(const dir of fileRoots.keys())if(!items.some(x=>x.path===dir))fileRoots.delete(dir);
+  for(const {path:dir} of items)if(!fileRoots.has(dir))fileRoots.set(dir,createWorkbenchTools({
+    getWorkspace:()=>fileRoots.has(dir)?dir:null,isAllowedWorkspace:real=>dir===real&&isAllowedWorkspacePath(real)
+  }));
+  return items;
+}
+async function filesFor(dir){
+  if(!dir||dir===shim.getWorkspaceDirectory())return workbenchTools;
+  if(!fileRoots.has(dir))await fileProjects();
+  if(!fileRoots.has(dir))throw Object.assign(Error("Unknown project"),{statusCode:403});
+  return fileRoots.get(dir);
+}
 function announcePanel(payload) {
   broadcastHostEvent("open_preview", payload);
 }
@@ -1513,6 +1539,10 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    if(pathname==="/api/native/file-roots" && req.method==="GET"){
+      if(!configCap||req.headers["x-ce-config"]!==configCap||req.headers.origin)return sendJson(res,403,{ok:false});
+      return sendJson(res,200,{items:await fileProjects()});
+    }
     if(pathname==="/api/native/recipients" && req.method==="GET"){
       if(!configCap||req.headers["x-ce-config"]!==configCap||req.headers.origin)return sendJson(res,403,{ok:false});
       const owner=accountId();
@@ -1751,13 +1781,15 @@ const server = http.createServer(async (req, res) => {
           if (!WORKBENCH_THREAD_ID.test(id)) return sendJson(res, 400, { error: "Invalid thread ID" });
           return sendJson(res, 200, await workbenchAgents.list(id));
         }
+        if(route==="file-roots")return sendJson(res,200,{items:await fileProjects()});
         const relative = parsed.searchParams.get("path") || "";
-        if (route === "files") return sendJson(res, 200, await workbenchTools.listFiles(relative));
+        const browserFiles=await filesFor(parsed.searchParams.get("workspace"));
+        if (route === "files") return sendJson(res, 200, await browserFiles.listFiles(relative));
         if (route === "image") {
-          await workbenchTools.streamImage(relative, parsed.searchParams.get("workspace"), res);
+          await browserFiles.streamImage(relative, parsed.searchParams.get("workspace"), res);
           return;
         }
-        if (route === "file") return sendJson(res, 200, await workbenchTools.readFile(relative));
+        if (route === "file") return sendJson(res, 200, await browserFiles.readFile(relative));
       }
       if (req.method === "POST" && ["pin", "open", "new", "save", "window", "refresh"].includes(route)) {
         const body = await readJsonBody(req);
@@ -1765,10 +1797,10 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 400, { error: "Invalid request" });
         }
         if (route === "save") {
-          if (typeof body.path !== "string" || isProtectedWritePath(path.resolve(shim.getWorkspaceDirectory(), body.path))) {
+          if (typeof body.path !== "string" || isProtectedWritePath(path.resolve(body.workspace||shim.getWorkspaceDirectory(), body.path))) {
             return sendJson(res, 403, { error: "Forbidden path" });
           }
-          return sendJson(res, 200, await workbenchTools.saveFile(body));
+          return sendJson(res, 200, await (await filesFor(body.workspace)).saveFile(body));
         }
         if (route === "pin") return sendJson(res, 200, await workbenchSessions.setPinned(body.id, body.pinned));
         if (route === "refresh") {

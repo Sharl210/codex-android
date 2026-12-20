@@ -43,7 +43,7 @@ workbench_sources = {
     },
 }
 required = [
-    "assets/codex-ssh.apk",
+    "assets/ssh-licenses.txt",
     "AndroidManifest.xml",
     "classes.dex",
     "resources.arsc",
@@ -80,12 +80,11 @@ with zipfile.ZipFile(apk, "r") as z:
     if missing:
         sys.exit("[verify] FAIL missing required APK entries: %r" % missing)
 
-    embedded = z.read("assets/codex-ssh.apk")
-    if embedded != (project / "build/apk/assets/codex-ssh.apk").read_bytes():
-        sys.exit("[verify] FAIL SSH package mismatch")
-    with zipfile.ZipFile(io.BytesIO(embedded)) as helper:
-        if not helper.read("assets/licenses.txt").strip() or not helper.read("classes.dex"):
-            sys.exit("[verify] FAIL missing SSH classes or licenses")
+    if "assets/codex-ssh.apk" in names or not z.read("assets/ssh-licenses.txt").strip():
+        sys.exit("[verify] FAIL unexpected SSH packaging")
+    for cls in (b"Lcom/ce/ssh/Manager;", b"Lcom/ce/ssh/Broker;", b"Lcom/jcraft/jsch/JSch;"):
+        if not any(cls in z.read(f) for f in names if f.startswith("classes") and f.endswith(".dex")):
+            sys.exit("[verify] FAIL missing SSH class " + str(cls))
     for source, entry in workbench_sources.items():
         expected = (project / source).read_bytes().replace(b"\r\n", b"\n")
         if z.read(entry) != expected:

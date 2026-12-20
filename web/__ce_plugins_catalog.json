@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "tag": "plugins-v2.1.0",
+  "tag": "plugins-v2.2.0",
   "plugins": [
     {
       "id": "craft-anything",
@@ -103,7 +103,7 @@
       "license": "MIT",
       "source": "upstream-package",
       "minAppVersion": "26.51215.12",
-      "archiveUrl": "https://github.com/Sharl210/antigravity-android-plugins/releases/download/plugins-v2.1.0/github-2.1.1-android.zip",
+      "archiveUrl": "https://github.com/Sharl210/antigravity-android-plugins/releases/download/plugins-v2.2.0/github-2.1.1-android.zip",
       "sha256": "676df6f984b067ffc11744c6c63d3992c9f55e92ae317106a9e59d2d5bb75e83",
       "modules": {}
     },
@@ -291,25 +291,25 @@
       "id": "chrome-devtools-plugin",
       "name": "chrome-devtools-plugin",
       "title": "Chrome DevTools · Live Browser",
-      "version": "2.1.0-android",
+      "version": "2.2.0-android",
       "icon": "globe",
       "shortEs": "Automatización Chromium headless ARM64, inspección DOM/red y capturas",
       "shortEn": "Browse, inspect and share individual Chromium tabs with chats.",
       "shortAr": "أتمتة متصفح Chromium بدون واجهة على ARM64 وفحص DOM والشبكة واللقطات",
       "descriptionEs": "Automatización nativa de Chromium headless en Android ARM64, inspección de DOM y red, capturas de pantalla y auditoría Web Vitals mediante Chrome DevTools Protocol.",
-      "description": "Temporary browsing with private tabs, shared page controls and diagnostics. Requires Chromium in the app environment.",
+      "description": "Account browsing profiles, element references, tab sharing and diagnostics.",
       "descriptionAr": "أتمتة متصفح Chromium الأصلي على أندرويد ARM64 وفحص عناصر الصفحة وطلبات الشبكة والتقاط الشاشة وتدقيق الأداء عبر بروتوكول CDP.",
       "license": "Apache-2.0",
       "source": "source",
-      "minAppVersion": "26.51215.12",
-      "archiveUrl": "https://github.com/Sharl210/antigravity-android-plugins/releases/download/plugins-v2.1.0/chrome-devtools-plugin-2.1.0-android.zip",
-      "sha256": "15661b79e29bab3a0af7976ff0b3cdeed5c2d164d997c0ffe8a03c75ea88417b",
+      "minAppVersion": "26.51215.16",
+      "archiveUrl": "https://github.com/Sharl210/antigravity-android-plugins/releases/download/plugins-v2.2.0/chrome-devtools-plugin-2.2.0-android.zip",
+      "sha256": "82a4c2abd2bd90ee1a7eed9ed8370d9cfeb649628219f64ba90b8017e7d45431",
       "modules": {
-        "browser.cjs": "5493c0ca1ba2fa35a37934401eec14fbef593a4c4766b81988b3ff87cfbb1bf2",
-        "pipe.cjs": "95e32ab2cb95c4d83ceec8ad4128627cab9cdab84b8da8c2a67d4629ace0fc77"
+        "browser.cjs": "9f3757cd46d1566eb7fdf63edf5e57a44b06adb12410e736151b8f1afc282fd9",
+        "pipe.cjs": "fb4cd123ac98c5c4ea8e596c8a04b393aef73cfa213199f28405f9b3e2fd79ef"
       },
       "shortZh": "在右栏打开 Chromium 标签，选取元素或共享给对话",
-      "descriptionZh": "支持临时浏览、页面操作、元素引用和独立调试授权。使用应用环境中的 Chromium，关闭浏览器后清除登录资料。升级将合并本插件登记的 Chrome DevTools 和 Live Browser 服务。"
+      "descriptionZh": "支持按账号保留网站登录状态、引用网页元素，按对话、项目或当前账号共享标签。私密输入会停止共享。"
     },
     {
       "id": "android-cli-plugin",
@@ -326,7 +326,7 @@
       "license": "Apache-2.0",
       "source": "upstream-package",
       "minAppVersion": "26.51215.12",
-      "archiveUrl": "https://github.com/Sharl210/antigravity-android-plugins/releases/download/plugins-v2.1.0/android-cli-plugin-1.0.16625373-android.zip",
+      "archiveUrl": "https://github.com/Sharl210/antigravity-android-plugins/releases/download/plugins-v2.2.0/android-cli-plugin-1.0.16625373-android.zip",
       "sha256": "a5723fe56ebf94befc524a3c1aba4db40cb2db584f3ad1e1fb54ff0dd0a03bd2",
       "modules": {}
     },

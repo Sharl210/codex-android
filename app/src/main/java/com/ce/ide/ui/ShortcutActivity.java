@@ -143,7 +143,7 @@ public final class ShortcutActivity extends Activity {
     private void external() {
         String address = web.getUrl();
         if (!allowed(address)) return;
-        new AlertDialog.Builder(this)
+        com.ce.ide.theme.AppDialogs.builder(this)
                 .setTitle(zh ? "在浏览器中打开？" : "Open in browser?")
                 .setMessage(address)
                 .setNegativeButton(android.R.string.cancel, null)

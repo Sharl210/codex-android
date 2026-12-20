@@ -345,3 +345,6 @@ dialog.ce-fx-menu { padding:8px; border-radius:18px; width:min(300px,calc(100vw 
   border:1px solid var(--ce-bg-active); border-radius:10px; font:14px/1.5 var(--vscode-editor-font-family,monospace);
 }
 .ce-fx-menu .ce-fx-comparison { margin:0; max-height:26dvh; white-space:pre-wrap; overflow:auto; }
+
+dialog.ce-fx-menu { max-height: min(78dvh,640px); overflow:auto; overscroll-behavior:contain; }
+.ce-fx-menu button.ce-fx-delete { color:var(--vscode-errorForeground,#d33); }

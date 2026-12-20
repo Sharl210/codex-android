@@ -9,8 +9,6 @@
          Codex core and Linux userspace live in files/runtime/bin and files/usr/bin. -->
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="28" />
 
-    <permission android:name="com.ce.ide.ssh.ACCESS" android:protectionLevel="signature" />
-    <uses-permission android:name="com.ce.ide.ssh.ACCESS" />
     <queries>
         <package android:name="com.ce.ide.ssh" />
         <intent>
@@ -156,8 +154,9 @@
 
         <activity android:name="com.ce.ide.ssh.Navigation" android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-        <service android:name="com.ce.ide.ssh.Pairing" android:exported="true"
-            android:permission="com.ce.ide.ssh.ACCESS" />
+        <service android:name="com.ce.ide.ssh.Pairing" android:exported="false" />
+        <activity android:name="com.ce.ssh.Manager" android:exported="false" android:process=":ssh" android:windowSoftInputMode="adjustResize" />
+        <service android:name="com.ce.ssh.Broker" android:exported="false" android:process=":ssh" />
         <service
             android:name="com.ce.ide.core.CoreServerService"
             android:exported="false"

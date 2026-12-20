@@ -34,7 +34,7 @@ jobs:
       - name: Workbench and shared browser
         run: |
           npm ci --prefix tests --ignore-scripts --no-audit --no-fund
-          curl -fLsS --retry 3 'https://github.com/Sharl210/antigravity-android-plugins/releases/download/plugins-v2.1.0/chrome-devtools-plugin-2.1.0-android.zip' -o "$RUNNER_TEMP/browser.zip"
+          curl -fLsS --retry 3 'https://github.com/Sharl210/antigravity-android-plugins/releases/download/plugins-v2.2.0/chrome-devtools-plugin-2.2.0-android.zip' -o "$RUNNER_TEMP/browser.zip"
           expected="$(node -p "require('./web/__ce_plugins_catalog.json').plugins.find(x=>x.id==='chrome-devtools-plugin').sha256")"
           echo "$expected  $RUNNER_TEMP/browser.zip" | sha256sum -c -
           unzip -q "$RUNNER_TEMP/browser.zip" -d "$RUNNER_TEMP/browser"

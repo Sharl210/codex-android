@@ -11,8 +11,6 @@ if [ "$FORK_SIGNED" -eq 1 ]; then
     signer_details="$(run_apksigner verify --print-certs "$OUT_APK" 2>&1)"
     log "  APK signer details: $signer_details"
     signer="$(printf '%s\n' "$signer_details" | awk '/certificate SHA-256 digest:/ { print $NF; exit }')"
-    embedded="$(run_apksigner verify --print-certs "$STAGE_ASSETS/codex-ssh.apk" | awk '/certificate SHA-256 digest:/ { print $NF }')"
-    [ -n "$embedded" ] && [ "$embedded" = "$signer" ] || die "SSH package certificate mismatch"
     expected_signer="$(tr -d '\r\n' < "$CONFIG_DIR/fork-signing.sha256")"
     log "  APK signer SHA-256: ${signer:-missing}"
     log "  Expected signer SHA-256: $expected_signer"

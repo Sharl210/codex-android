@@ -45,6 +45,10 @@ public class ConnectionTest {
             op(c,"copy","/example/demo","dest","/example/second");
             op(c,"rename","/example/second","dest","/example/moved");
             ok(op(c,"files","/example").getJSONArray("entries").length()==2);
+            ok((c.lstat("/example").getPermissions()&0777)==0700);
+            for(ChannelSftp.LsEntry entry:c.ls("/example"))if(!entry.getFilename().startsWith("."))
+                RemoteFiles.call(c,new JSONObject(),new JSONObject().put("op","remove").put("path","/example/"+entry.getFilename()).put("folder",false),null,null);
+            RemoteFiles.call(c,new JSONObject(),new JSONObject().put("op","remove").put("path","/example").put("folder",true),null,null);
             op(c,"save","/same.txt","text","changed","revision",file.getString("revision"));
             try{op(c,"save","/same.txt","text","bad","revision",file.getString("revision"));throw new AssertionError();}
             catch(IOException expected){ok(expected.getMessage().equals("文件版本冲突"));}

@@ -6,10 +6,10 @@ log "[8/11] d8 (min-api $MIN_API)"
 mapfile -d '' CLASS_FILES < <(find "$OBJ_DIR" -name '*.class' -print0 | sort -z)
 [ "${#CLASS_FILES[@]}" -gt 0 ] || die "no compiled .class files under $OBJ_DIR"
 
-java -cp "$R8_JAR" com.android.tools.r8.D8 \
+java -Xmx4g -cp "$R8_JAR" com.android.tools.r8.D8 \
     --output "$DEX_DIR" \
     --lib "$ANDROID_JAR" \
     --min-api "$MIN_API" \
-    "${CLASS_FILES[@]}"
+    "${CLASS_FILES[@]}" "$SSH_DEPS/jsch.jar" "$SSH_DEPS/bc.jar"
 
 [ -f "$DEX_DIR/classes.dex" ] || die "d8 produced no classes.dex"

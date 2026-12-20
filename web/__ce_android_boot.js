@@ -300,6 +300,7 @@
   function applyResolvedTheme(mode) {
     currentTheme = mode === "light" ? "light" : "dark";
     window.__CE_RESOLVED_THEME__ = currentTheme;
+    document.documentElement.style.colorScheme=currentTheme;
     document.documentElement.setAttribute("data-ce-theme", currentTheme);
     document.documentElement.setAttribute("data-vscode-theme-kind", currentTheme === "light" ? "vscode-light" : "vscode-dark");
     document.body.classList.remove("vscode-dark", "vscode-light");
@@ -316,6 +317,7 @@
     }
   }
   window.__ceApplyThemeFromParent = applyResolvedTheme;
+  window.__cePageKeyboard=()=>getBridge()?.pageKeyboard?.(BRIDGE_TOKEN);
 
   window.__ceOnSystemThemeChanged = function () {
     if (window.__CE_RESOLVED_THEME__) {

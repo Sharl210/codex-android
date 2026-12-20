@@ -28,6 +28,14 @@ function load(dir,release){
 function createBrowserHost({directory,chrome,temporary,observe,registry,session,accountId,release}) {
   const dir=path.join(directory,"plugins-hub",id);
   let state="missing", plugin, hash, activeOwner;
+  const profiles=path.join(directory,"browser-profiles");
+  const profile=()=>activeOwner?path.join(profiles,crypto.createHash("sha256").update(activeOwner).digest("hex")):undefined;
+  async function clear(){
+    const target=profile();
+    if(!target||!fs.existsSync(target))return;
+    if(fs.realpathSync(target)!==path.resolve(target))throw Error("Invalid profile directory");
+    await fs.promises.rm(target,{force:true,recursive:true,maxRetries:6});
+  }
   const json=file=>JSON.parse(fs.readFileSync(file,"utf8"));
   function refresh(updated) {
     if(updated)release=updated;
@@ -53,17 +61,27 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
       if(manifest.apiVersion!==1||manifest.name!==id||manifest.version!==current.version||
          release.id!==id||!release.sha256)throw Error();
       const api=load(dir,release);
-      const instance=api.create({chrome,temporary,observe});
+      const instance=api.create({chrome,temporary,observe,profile,clear});
       plugin=instance;
       hash=release.sha256;
       activeOwner=accountId();
-      registry.set(service,{tools:instance.tools,version:instance.version,call:(p,c)=>{
+      registry.set(service,{tools:instance.tools,version:instance.version,call:async(p,c)=>{
         if(instance!==plugin||activeOwner!==c.owner)throw Error("Reopen the browser after switching accounts");
-        return instance.call(p,{...c,validate:()=>instance===plugin&&c.validate()});
+        const seen=new Set(),chain=[],parents=[];
+        let id=c.threadId;
+        while(id&&!seen.has(id)){
+          seen.add(id);
+          const item=await session(id);
+          if(!item)break;
+          if(id!==c.threadId)parents.push(id);
+          chain.unshift(item.agentNickname||item.title||item.agentRole||id);
+          id=item.parentThreadId;
+        }
+        return instance.call(p,{...c,parents,chain,validate:()=>instance===plugin&&activeOwner===c.owner&&accountId()===c.owner&&c.validate()});
       }});
     }catch{state="invalid";}
   }
-  async function ui(body) {
+  async function handle(body) {
     if(!plugin)return {state,tabs:[]};
     const instance=plugin;
     const owner=accountId();
@@ -76,20 +94,27 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
     delete input.recipient;
     if(input.action==="share"){
       const threadId=String(input.threadId||"");
-      const workspace=(await session(threadId))?.workspace;
-      if(!owner||!workspace||!path.isAbsolute(workspace)||instance!==plugin||owner!==accountId())
+      const row=threadId?await session(threadId):null,workspace=row?.workspace;
+      if(!owner||!input.all&&(!workspace||!path.isAbsolute(workspace))||instance!==plugin||owner!==accountId())
         return {state,error:"identity"};
-      input.recipient={threadId,workspace,owner};
+      input.recipient={threadId,workspace,owner,label:input.all?"":input.project?workspace:row.title||threadId};
     }
     try{
       const data=await instance.ui(input);
       if(instance!==plugin||owner!==accountId())return {state,error:"account"};
-      return {state,...data};
+      return {state,persistent:!!owner,...data};
     }catch(e){
       const error=/Private input/.test(e.message)?"private":/Page changed|Tab unavailable/.test(e.message)?"stale":
         /Invalid URL|Address unavailable/.test(e.message)?"url":"unavailable";
       return {state,error};
     }
+  }
+  let queue=Promise.resolve();
+  function ui(body){
+    const owner=accountId();
+    const run=queue.then(()=>owner===accountId()?handle(body):{state,error:"account"});
+    queue=run.catch(()=>{});
+    return run;
   }
   refresh();
   return {ui,refresh};

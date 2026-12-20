@@ -33,22 +33,23 @@
     button.textContent = label;
     setTimeout(() => { button.textContent = old; button.disabled = false; }, 1600);
   }
+  function draft(text,kind="quote",source=null){
+    const side=source?.closest(".ce-side-native")||null;
+    const views=[...(side||document).querySelectorAll('.ProseMirror[contenteditable="true"]')]
+      .filter(el=>el.closest(".ce-side-native")===side&&!el.closest("[inert]")&&el.getClientRects().length);
+    if(views.length!==1||typeof text!=="string")return false;
+    return !views[0].dispatchEvent(new CustomEvent("ce:quote",{detail:{text,kind},cancelable:true}));
+  }
+  if(workbench)window.__ceTextDraft=draft;
   const add = control(zh ? "添加到对话" : "Add to chat", () => {
     const detail = current();
     if (!detail?.message) return schedule();
-    const event = name => new CustomEvent(name, {detail, cancelable:true});
-    if (!detail.target.closest("[data-user-message-bubble]") && !document.dispatchEvent(event("ce:annotation"))) {
-      getSelection().removeAllRanges();
-      return;
-    }
-    const side = detail.target.closest(".ce-side-native");
-    const views = [...(side || document).querySelectorAll('.ProseMirror[contenteditable="true"]')]
-      .filter(el => el.closest(".ce-side-native") === side && !el.closest("[inert]") && el.getClientRects().length);
-    if (views.length !== 1 || views[0].dispatchEvent(event("ce:quote"))) {
+    if(!draft(detail.text,"quote",detail.target)){
       failure(add, zh ? "输入框尚未就绪" : "Composer unavailable");
       return;
     }
-    getSelection().removeAllRanges();
+    if(!editable(document.activeElement))getSelection().removeAllRanges();
+    schedule();
   });
   const copy = control(zh ? "复制" : "Copy", async () => {
     const detail = current();

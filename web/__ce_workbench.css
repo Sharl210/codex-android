@@ -486,3 +486,16 @@ body:has([role=menu]:not([data-state=closed]),#ce-dialog-backdrop.open,#ce-subpa
   background:var(--ce-bg-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
 .ce-tab-jump:active { background:var(--ce-bg-active); }
+
+.ce-browser .ce-b-ime {position:absolute;bottom:48px;left:12px;width:2px;height:2px;opacity:.01;pointer-events:none;overflow:hidden;resize:none;}
+.ce-browser .ce-b-status {cursor:pointer;line-height:25px;min-height:25px;}
+.ce-browser .ce-b-sheet {max-height: min(72%, 460px);gap:6px;color:var(--ce-fg-primary);padding:10px;}
+.ce-browser .ce-b-sheet button {min-height:40px;white-space:normal;overflow-wrap:anywhere;}
+.ce-browser .ce-b-sheet button.ce-b-toggle {display:flex;align-items:center;gap:8px;text-align:start;background:transparent;}
+.ce-b-toggle::before {content:"";display:grid;place-items:center;border:1px solid currentColor;border-radius:5px;width:17px;height:17px;}
+.ce-b-toggle[aria-pressed=true]::before {content:"✓";background:var(--ce-fg-primary);color:var(--ce-bg-primary);}
+.ce-b-options {display:grid;gap:3px;min-width:0;}
+.ce-browser .ce-b-options button {text-align:start;overflow-wrap:anywhere;}
+.ce-browser .ce-b-sheet small {color:var(--ce-fg-secondary);}
+.ce-edit-resend {display:inline-flex;align-items:center;justify-content:center;min-width:32px;min-height:32px;color:var(--ce-fg-secondary);border-radius:10px;}
+.ce-edit-resend:active {background:var(--ce-bg-active);}

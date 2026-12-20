@@ -19,60 +19,28 @@ import java.util.concurrent.*;
 import java.util.function.Consumer;
 
 public final class Ssh {
-    public static final int MANAGE=4711, INSTALL=4712;
-    private static String pkg(Context ctx){return ctx.getPackageName()+".ssh";}
-    // The broker and manager share the same v1 contract in this release range.
-    static boolean compatible(long app,long helper) {
-        return helper>=app || (app>=265121512L && app<=265121515L && helper>=265121512L);
-    }
-    public static boolean installed(Context ctx){
-        PackageManager pm=ctx.getPackageManager();
-        try{
-            String id=pkg(ctx);
-            return pm.checkSignatures(ctx.getPackageName(),id)==PackageManager.SIGNATURE_MATCH&&
-                compatible(pm.getPackageInfo(ctx.getPackageName(),0).getLongVersionCode(),pm.getPackageInfo(id,0).getLongVersionCode());
-        }catch(PackageManager.NameNotFoundException e){return false;}
-    }
-    public static void install(Activity host){
-        AppDialogs.builder(host).setTitle("安装 Codex SSH")
-            .setMessage("登录资料由独立组件保管。安装包已随 Codex 提供，Android 将提示确认安装或更新。")
-            .setOnCancelListener(d->host.finish()).setNegativeButton(android.R.string.cancel,(d,w)->host.finish())
-            .setPositiveButton("继续",(d,w)->new Thread(()->{
-                try{
-                    File file=File.createTempFile("codex-ssh-", ".apk",host.getCacheDir());
-                    try(InputStream input=host.getAssets().open("codex-ssh.apk");FileOutputStream output=new FileOutputStream(file)){
-                        byte[] data=new byte[32768];
-                        for(int n;(n=input.read(data))>0;)output.write(data,0,n);
-                    }
-                    Uri uri=UpdateApkProvider.preview(host,file);
-                    file.delete();
-                    host.runOnUiThread(()->{
-                        try{
-                            host.startActivityForResult(new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
-                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).putExtra(Intent.EXTRA_RETURN_RESULT,true),INSTALL);
-                        }catch(Exception e){toast(host,"无法打开安装程序");host.finish();}
-                    });
-                }catch(Exception e){host.runOnUiThread(()->{toast(host,"无法读取随附的安装包");host.finish();});}
-            },"SshInstall").start()).show();
-    }
+    public static final int MANAGE=4711;
+    private static String pkg(Context ctx){return ctx.getPackageName();}
     static void toast(Activity a,String text){Toast.makeText(a,text,Toast.LENGTH_LONG).show();}
     public static JSONArray recipients(String current)throws Exception{
+        return nativeRows("recipients",current);
+    }
+    static JSONArray nativeRows(String endpoint,String current)throws Exception{
         if(CoreRuntimeState.configToken==null)return new JSONArray();
-        HttpURLConnection http=(HttpURLConnection)new URL("http://127.0.0.1:"+CoreRuntimeState.httpsPort+"/api/native/recipients").openConnection();
+        HttpURLConnection http=(HttpURLConnection)new URL("http://127.0.0.1:"+CoreRuntimeState.httpsPort+"/api/native/"+endpoint).openConnection();
         http.setInstanceFollowRedirects(false);
         http.setConnectTimeout(2000);http.setReadTimeout(10000);
         http.setRequestProperty("X-CE-Config",CoreRuntimeState.configToken);
         http.setRequestProperty("X-CE-Token",CoreRuntimeState.csrfToken);
         try(InputStream stream=http.getInputStream()){
             JSONArray rows=new JSONObject(IoUtil.readAll(stream,"UTF-8")).getJSONArray("items");
-            for(int i=1;i<rows.length();i++)if(rows.getJSONObject(i).getString("thread").equals(current)){
+            if(current!=null)for(int i=1;i<rows.length();i++)if(rows.getJSONObject(i).getString("thread").equals(current)){
                 JSONObject first=rows.getJSONObject(0);rows.put(0,rows.get(i));rows.put(i,first);break;
             }
             return rows;
         }finally{http.disconnect();}
     }
     public static void manage(Activity host,boolean dark,String current,String busy){
-        if(!installed(host)){install(host);return;}
         new Thread(()->{
             JSONArray rows=new JSONArray();
             try{rows=recipients(current);}catch(Exception ignored){}
@@ -80,7 +48,6 @@ public final class Ssh {
         },"SSHRecipients").start();
     }
     public static void startManager(Activity host,boolean dark,JSONArray rows,String busy){
-        if(!installed(host)){host.runOnUiThread(()->install(host));return;}
         // Avoid sending the entire conversation list in an activity transaction.
         try {
             Intent intent=new Intent().setClassName(pkg(host),"com.ce.ssh.Manager")
@@ -103,7 +70,7 @@ public final class Ssh {
             host.runOnUiThread(()->{
                 if(host.isFinishing()||host.isDestroyed())return;
                 try{host.startActivityForResult(intent,MANAGE);}
-                catch(Exception e){toast(host,"无法启动 SSH 管理，请检查组件是否已安装");host.finish();}
+                catch(Exception e){toast(host,"无法启动 SSH 管理");host.finish();}
             });
         }catch(Exception e){host.runOnUiThread(()->toast(host,"无法启动 SSH 管理"));}
     }
@@ -130,7 +97,6 @@ public final class Ssh {
             catch(Exception e){stream.close();throw e;}
         }
         private void start(JSONObject request)throws Exception{
-            if(!installed(ctx))throw new IOException("请先打开 SSH 管理安装连接组件");
             if(!"hosts".equals(request.getString("op"))){WakeProtection.remote(1);held=true;}
             bound=ctx.bindService(new Intent().setClassName(pkg(ctx),"com.ce.ssh.Broker"),link,Context.BIND_AUTO_CREATE);
             if(!bound||!ready.await(8,TimeUnit.SECONDS)||remote==null)throw new IOException("无法启动连接服务");
@@ -184,7 +150,6 @@ public final class Ssh {
         }
     }
     public static JSONArray hosts(Context ctx,JSONObject id)throws Exception{
-        if(!installed(ctx))return new JSONArray();
         JSONObject req=new JSONObject().put("op","hosts");
         if(id!=null)asAgent(req,id);else req.put("recovery",true);
         return call(ctx,req).getJSONArray("hosts");

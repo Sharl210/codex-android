@@ -107,7 +107,7 @@ public final class Manager extends Activity {
         getWindow().setNavigationBarColor(dark?0xff111111:0xffffffff);
         if(!dark)getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         try{
-            String caller=getPackageName().substring(0,getPackageName().length()-4);
+            String caller=getPackageName();
             if(!caller.equals(getCallingPackage())||getPackageManager().checkSignatures(caller,getPackageName())!=0){finish();return;}
             recipients=new JSONArray();
             store=new Hosts(this);
@@ -141,6 +141,10 @@ public final class Manager extends Activity {
         original=null;tested=null;imported=null;
         password=pass=key=null;
         view("SSH 管理",button("＋",()->edit(new JSONObject())));
+        try{
+            getPackageManager().getPackageInfo(getPackageName()+".ssh",0);
+            if(store.list(new JSONObject()).length()==0)note("旧版 SSH 主机仍保存在独立应用中。请在这里重新添加主机并核对指纹。");
+        }catch(Exception ignored){}
         try {
             JSONArray hosts=store.list(null);
             if(hosts.length()==0){
@@ -344,7 +348,7 @@ public final class Manager extends Activity {
         if(getIntent().getStringExtra("busy")!=null&&getIntent().getStringExtra("busy").contains(id)){
             toast("请先处理此主机的终端和未保存草稿");return;
         }
-        new AlertDialog.Builder(this).setTitle("从设备移除 "+original.optString("name")+"？")
+        new AlertDialog.Builder(Manager.this,dark?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert).setTitle("从设备移除 "+original.optString("name")+"？")
             .setMessage("会移除保存的登录资料和授权。服务器上的文件和账号不受影响。")
             .setNegativeButton("取消",null).setPositiveButton("删除",(d,w)->{
                 try{
@@ -374,7 +378,7 @@ public final class Manager extends Activity {
                 boolean[] proceed={false};
                 runOnUiThread(()->{
                     if(isFinishing()||testing!=conn){wait.countDown();return;}
-                    trust=new AlertDialog.Builder(Manager.this).setTitle("核对服务器指纹")
+                    trust=new AlertDialog.Builder(Manager.this,dark?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert).setTitle("核对服务器指纹")
                         .setMessage(desc(p)+"\n\n"+fingerprint+"\n\n请与管理员或可信来源核对后再继续。")
                         .setNegativeButton("取消",null).setPositiveButton("已核对，继续",(d,w)->proceed[0]=true).create();
                     trust.setOnDismissListener(d->wait.countDown());trust.show();

@@ -16,16 +16,11 @@ public final class Navigation extends Activity {
     }
     private void launch(){
         Intent i=getIntent();
-        if(!Ssh.installed(this)){
-            Ssh.install(this);
-            return;
-        }
         Ssh.manage(this,i.getBooleanExtra("dark",false),i.getStringExtra("thread"),
             i.getStringExtra("busy")+" "+TerminalPanel.busyHosts());
     }
     @Override protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
-        if(code==Ssh.INSTALL&&Ssh.installed(this)){launch();return;}
         if(code==Ssh.MANAGE&&result==RESULT_OK&&data!=null)setResult(result,data);
         finish();
     }
