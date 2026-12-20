@@ -111,21 +111,79 @@
     const active=()=>visible&&!document.hidden;
     const who=id=>sessions().find(s=>s.id===id)?.title||id?.slice(0,8)||"";
     const actions={snapshot:t("读取页面","Read page"),screenshot:t("取图","Screenshot"),debug:t("调试","Inspect"),
-      input:t("输入","Type"),click:t("点击","Tap"),scroll:t("滚动","Scroll"),navigate:t("访问","Navigate"),key:t("按键","Key")};
-    let scope="guest",library=loadLibrary();
+      input:t("输入","Type"),click:t("点击","Tap"),scroll:t("滚动","Scroll"),navigate:t("访问","Navigate"),key:t("按键","Key"),
+      bookmark_add:t("添加书签","Add bookmark"),bookmark_edit:t("编辑书签","Edit bookmark"),
+      bookmark_delete:t("删除书签","Remove bookmark"),bookmark_open:t("打开书签","Open bookmark"),
+      tab_open:t("新建标签","Open tab"),tab_action:t("操作标签","Tab action")};
+    let scope="guest",library=loadLibrary(scope),bookRevision=null,bookTimer,bookFailure=false;
+    let migration=null;
     const visited=new Map();
     function viewport(){
       return screen.clientWidth&&screen.clientHeight?{width:Math.max(240,screen.clientWidth),height:Math.max(80,screen.clientHeight)}:{};
     }
-    function loadLibrary(){
-      try{const data=JSON.parse(localStorage.getItem("ce.browser."+scope));if(data)return data;}catch{}
-      return {books:[],history:[],devices:[],sites:[]};
+    function loadLibrary(key){
+      const data=key==="guest"?null:JSON.parse(localStorage.getItem("ce.browser."+key));
+      return {books:[],history:[],devices:[],sites:[],...data};
     }
     function persist(changes){
       const next={...library,...changes};
-      try{if(scope!=="guest")localStorage.setItem("ce.browser."+scope,JSON.stringify(next));}
-      catch{return notify(t("保存失败，请检查可用空间","Insufficient storage"));}
+      try{
+        if(scope!=="guest")localStorage.setItem("ce.browser."+scope,JSON.stringify(
+          bookRevision===null?next:{...next,books:undefined}));
+      }catch{return notify(t("保存失败，请检查可用空间","Insufficient storage"));}
       library=next;return true;
+    }
+    function bookWarning(){
+      if(!bookFailure)notify(messages.bookError);
+      bookFailure=true;
+    }
+    async function request(data){
+      const r=await api("browser",{scope,bookRevision,...data});
+      if(r.error==="account"){
+        scope="guest";library=loadLibrary(scope);bookRevision=null;bookFailure=false;
+        visited.clear();items=[];choose("");dismiss();render();
+      }
+      if(!r.scope||r.migrated!==false||r.error)return r;
+      // v18 stored bookmarks alongside local history. Only migrate the two bookmark fields.
+      if(migration?.scope!==r.scope){
+        const job={scope:r.scope};
+        migration=job;
+        job.promise=Promise.resolve().then(()=>{
+          const books=loadLibrary(r.scope).books.map(({title,url})=>({title,url}));
+          return api("browser",{action:"books",method:"migrate",scope:r.scope,books});
+        }).finally(()=>{if(migration===job)migration=null;});
+      }
+      try{
+        const out=await migration.promise;
+        if(out.error==="account"){dismiss();return out;}
+        if(out.migrated&&out.scope===r.scope)return {...r,...out};
+      }catch{}
+      return {...r,bookError:true};
+    }
+    function acceptBooks(r){
+      if(r.scope!==scope)return false;
+      if(r.bookError){bookWarning();return false;}
+      if(!Array.isArray(r.books)||!r.migrated||bookRevision!==null&&r.bookRevision<=bookRevision)return false;
+      const first=bookRevision===null;
+      bookRevision=r.bookRevision;
+      bookFailure=false;
+      library.books=r.books;
+      if(first)persist({});
+      return true;
+    }
+    async function booksRequest(method,data={}){
+      const key=scope;
+      try{
+        const r=await request({action:"books",method,...data});
+        if(key!==scope)return;
+        if(r.error){
+          notify(messages[r.error]||messages.bookError);
+          return;
+        }
+        if(r.scope!==scope||r.bookError||!r.migrated){bookWarning();return;}
+        if(acceptBooks(r)&&active())render();
+        return true;
+      }catch{bookWarning();}
     }
     function recordVisits(){
       for(const p of items){
@@ -155,23 +213,42 @@
     }
     function editBookmark(row,back=dismiss){
       const page=row||current();if(!page)return;
-      const old=library.books.find(b=>b.url===page.url);
+      if(bookRevision===null){notify(messages.bookError);return;}
+      const old=row||library.books.find(b=>b.url===page.url);
       const name=field(t("标题","Title"),old?.title||page.title||page.url);
       const url=field(t("网址","URL"),page.url);
+      let busy=false;
+      async function apply(method,data){
+        if(busy)return;
+        busy=true;
+        try{
+          const ok=await booksRequest(method,{...data,id:old?.id,previous:old||null});
+          if(ok&&popup.contains(name))back();
+        }finally{busy=false;}
+      }
       const save=()=>{
         let address;
         try{address=new URL(url.value);if(!/^https?:$/.test(address.protocol)||address.username||address.password)throw Error();}
         catch{return notify(messages.url);}
-        if(persist({books:[{title:name.value.trim()||address.hostname,url:address.href},
-          ...library.books.filter(b=>b!==old&&b.url!==address.href)]})){render();back();}
+        return apply(old?"edit":"add",{title:name.value.trim()||address.hostname,url:address.href});
       };
       sheet(old?t("编辑书签","Edit bookmark"):t("添加书签","Add bookmark"),name,url,
-        ...(old?[btn(t("取消收藏","Remove bookmark"),()=>{
-          if(persist({books:library.books.filter(v=>v!==old)})){render();back();}
-        })]:[]),line(btn(t("取消","Cancel"),back),btn(t("保存","Save"),save)));
+        ...(old?[btn(t("取消收藏","Remove bookmark"),()=>apply("delete"))]:[]),
+        line(btn(t("取消","Cancel"),back),btn(t("保存","Save"),save)));
     }
     function collection(books){
       const filter=field(t("搜索","Search")),rows=el("div","ce-b-options");
+      async function sync(){
+        const last=bookRevision;
+        await booksRequest("list");
+        if(!active()||!popup.contains(rows))return;
+        if(last!==bookRevision){
+          const position=rows.scrollTop;
+          filter.oninput();
+          rows.scrollTop=position;
+        }
+        bookTimer=setTimeout(sync,1100);
+      }
       filter.oninput=()=>{
         const data=books?library.books:library.history;
         rows.replaceChildren();
@@ -190,6 +267,7 @@
         ...(!books&&library.history.length?[btn(t("清除全部历史","Clear history"),()=>
           sheet(t("清除全部浏览历史？","Clear history?"),line(btn(t("取消","Cancel"),()=>collection(false)),
             btn(t("清除","Clear"),()=>{if(persist({history:[]}))collection(false);})) ))]:[]),rows);
+      if(books)void sync();
     }
     function deviceSheet(){
       const p=current();if(!p)return;
@@ -247,10 +325,12 @@
       }finally{submitting=false;}
     }
     function dismiss(){
+      clearTimeout(bookTimer);
       popup.hidden=true;popup.replaceChildren();marker.hidden=true;
       schedule(0);
     }
     function sheet(title,...children){
+      clearTimeout(bookTimer);
       const h=el("strong","",title);
       popup.replaceChildren(line(h,btn("×",dismiss,t("关闭","Close"))),...children);
       popup.hidden=false;popup.scrollTop=0;
@@ -386,7 +466,12 @@
       state=r.state;
       persistent=r.persistent!==false;
       if(!Array.isArray(r.tabs))return;
-      if(r.scope&&scope!==r.scope){scope=r.scope;visited.clear();library=loadLibrary();dismiss();}
+      if(r.scope&&scope!==r.scope){
+        scope=r.scope;visited.clear();bookRevision=null;bookFailure=false;
+        try{library=loadLibrary(scope);}catch{library=loadLibrary("guest");bookWarning();}
+        dismiss();
+      }
+      acceptBooks(r);
       items=r.tabs;
       recordVisits();
       if(!current())choose(items[0]?.tab||"");
@@ -397,6 +482,9 @@
       render();
     }
     const messages={
+      bookError:t("书签暂时不可用，请重试","Bookmarks unavailable. Try again."),
+      bookChanged:t("书签已变化，请重新打开","Bookmark changed. Reopen it."),
+      duplicate:t("此网址已收藏","Address already bookmarked"),
       account:t("账号已切换，请重新打开","Account changed. Reopen the tab."),
       stale:t("页面已变化，请重新选择","Page changed. Select it again."),
       identity:t("打开并登录一个对话后再共享","Open a signed-in chat first"),
@@ -407,7 +495,7 @@
       const serial=++revision;
       try{
         const defaults=action==="open"?{autoShare:true,threadId:thread()||"",...viewport()} : {};
-        const r=await api("browser",{...target(page),action,...defaults,...data});
+        const r=await request({...target(page),action,...defaults,...data});
         if(r.error){notify(messages[r.error]);return;}
         if(serial===revision&&active()){
           if(action==="open"){follow=false;choose(r.tab);}
@@ -433,15 +521,15 @@
         if(p&&!p.dialog&&size.width&&p.width&&p.height){
           const expected=p.mode==="desktop"||p.mode==="custom"&&p.width===1280?1280:size.width;
           if(p.width!==expected||Math.abs(p.height-Math.round(size.height*expected/size.width))>1){
-            const resize=await api("browser",{...target(p),action:"resize",...size});
+            const resize=await request({...target(p),action:"resize",...size});
             if(active()&&epoch===view&&serial===revision&&!resize.error){accept(resize);delay=10;return;}
           }
         }
-        const r=await api("browser",capture?{action:"frame",...target(p)}:{action:"list"});
+        const r=await request(capture?{action:"frame",...target(p)}:{action:"list"});
         if(!active()||epoch!==view||serial!==revision||!popup.hidden)return;
         if(r.error){
           if(r.error!=="stale")delay=1200;
-          const list=await api("browser",{action:"list"});
+          const list=await request({action:"list"});
           if(active()&&epoch===view&&serial===revision)accept(list);
           return;
         }
@@ -465,7 +553,7 @@
       track.box.onchange=()=>{follow=track.box.checked;};
       function permissions(scope,id,name){
         const existing=p.grants.find(g=>scope==="all"?g.all:scope==="project"?g.project&&g.threadId===id:g.key===id);
-        const write=check(t("允许操作","Control"),!!existing?.write);
+        const write=check(t("允许操作","Control"),existing?.write??true);
         const debug=check(t("调试信息","Diagnostics"),!!existing?.debug);
         const every=check(t("全部现有标签","All open tabs"));
         const confirm=btn(t("确认共享","Share"),async()=>{
@@ -479,7 +567,7 @@
           if(ok)notify(t("已共享 ","Shared ")+ok+"/"+slots.length+" · "+name);
           if(!popup.hidden)shareSheet();
         });
-        sheet(name,el("small","",scope==="thread"?t("可查看此页，包含全部子代理","View access includes child agents"):t("可查看此页","View access")),
+        sheet(name,el("small","",scope==="thread"?t("对话及子代理可查看此页和书签","Chat and child agents can view this tab and bookmarks"):t("可查看此页和书签","View this tab and bookmarks")),
           write.label,debug.label,...(items.length>1?[every.label]:[]),confirm,btn(t("返回","Back"),shareSheet));
       }
       async function chooseScope(project){

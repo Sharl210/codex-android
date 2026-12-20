@@ -199,7 +199,13 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   await waitFor('selected().dataset.tab==="B4" && rail.scrollLeft>0');
   await run('press("共享")');
   assert.equal(await run('let sheet=host.querySelector(".ce-b-sheet");!sheet.hidden && sheet.scrollWidth<=sheet.clientWidth'),true);
-  await run('press("当前账号全部 AI");press("允许操作");press("调试信息")');
+  await run('press("当前账号全部 AI")');
+  const permission=()=>run('sheet.querySelector(\'[aria-label="允许操作"]\').getAttribute("aria-pressed")');
+  assert.equal(await permission(),"true");
+  await run('press("允许操作")');
+  assert.equal(await permission(),"false");
+  await run('press("允许操作");press("调试信息")');
+  assert.equal(await permission(),"true");
   assert.equal(await run('sheet.querySelectorAll(".ce-b-toggle[aria-pressed=true]").length'),2);
   assert.equal(await run('sheet.scrollWidth<=sheet.clientWidth && !sheet.querySelector("select")'),true);
   await run('workbench.onBack();buttons[1].click()');

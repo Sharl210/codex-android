@@ -25,11 +25,173 @@ function load(dir,release){
   return exportsByFile.get("browser.cjs");
 }
 
+const field={type:"string",minLength:1};
+const urlField={...field,description:"Full HTTP(S) URL"};
+const idField={...field,description:"Stable bookmark ID from browser_bookmarks"};
+const tabField={...field,description:"Shared tab from browser_tabs"};
+function tool(name,description,properties,required=[],readOnlyHint=false){
+  return {name:"browser_"+name,description,annotations:{readOnlyHint,destructiveHint:["bookmark_delete","tab_close"].includes(name)},
+    inputSchema:{type:"object",properties,required,additionalProperties:false}};
+}
+const extraTools=[
+  tool("bookmarks","Search web bookmarks by title or URL when any tab is shared. Omit query for all. Returns IDs, titles and full URLs, never browsing history.",
+    {query:{type:"string"},offset:{type:"integer",minimum:0},limit:{type:"integer",minimum:1,default:25}},[],true),
+  tool("bookmark_add","Save a URL or specify tab to save its full URL and title. Requires a writable shared tab. Existing bookmarks keep their title.",
+    {tab:tabField,title:field,url:urlField}),
+  tool("bookmark_edit","Change the title or URL of a web bookmark.",{id:idField,title:field,url:urlField},["id"]),
+  tool("bookmark_delete","Remove one web bookmark by ID.",{id:idField},["id"]),
+  tool("bookmark_open","Open a bookmark in a new visible tab, or specify an existing shared tab to navigate it.",
+    {id:idField,tab:tabField},["id"]),
+  tool("tab_open","Open a new shared tab for this chat. Requires an existing writable tab.",{url:urlField},["url"]),
+  tool("tab_close","Close a writable shared browser tab.",{tab:tabField},["tab"]),
+  tool("tab_action","Go back, forward, reload, zoom, switch device or answer a page dialog in a shared tab.",
+    {tab:tabField,action:{type:"string",enum:["back","forward","reload","zoom","mobile","desktop","custom","accept","dismiss"]},
+     scale:{type:"number"},ua:field},["tab","action"])
+];
+function bookmarkURL(value){
+  const u=new URL(value);
+  if(!["http:","https:"].includes(u.protocol)||u.username||u.password)throw Error("Use a web address without inline credentials");
+  return u.href;
+}
 function createBrowserHost({directory,chrome,temporary,observe,registry,session,accountId,release}) {
   const dir=path.join(directory,"plugins-hub",id);
   let state="missing", plugin, hash, activeOwner;
   const profiles=path.join(directory,"browser-profiles");
   const profile=()=>activeOwner?path.join(profiles,crypto.createHash("sha256").update(activeOwner).digest("hex")):undefined;
+  const scopeOf=owner=>owner?crypto.createHash("sha256").update(owner).digest("hex"):"guest";
+  let cache=null;
+  function library(owner){
+    const scope=scopeOf(owner);
+    if(cache?.scope===scope)return cache;
+    const file=path.join(directory,"browser-bookmarks",scope+".json");
+    let saved={rows:[],revision:0};
+    if(owner&&fs.existsSync(file)){
+      try{
+        saved=JSON.parse(fs.readFileSync(file,"utf8"));
+        if(!Number.isSafeInteger(saved.revision)||!Array.isArray(saved.rows)||
+          !saved.rows.every(r=>r.id&&typeof r.title==="string"&&bookmarkURL(r.url)===r.url))throw Error();
+      }catch{throw Error("Cannot read the bookmark library");}
+    }
+    cache={scope,file,rows:saved.rows,revision:saved.revision,migrated:saved.migrated===true};
+    return cache;
+  }
+  function updateBooks(owner,method,args){
+    const lib=library(owner),rows=lib.rows.slice();
+    function makeRow(item,url){
+      return {id:crypto.randomUUID(),url,title:String(item.title||"").trim()||new URL(url).hostname};
+    }
+    let result;
+    if(method==="migrate"){
+      if(lib.migrated)return;
+      if(!Array.isArray(args.books))throw Error("Invalid bookmark list");
+      const existing=new Set(rows.map(row=>row.url));
+      const imported=[];
+      for(const item of args.books){
+        const url=bookmarkURL(item.url);
+        if(existing.has(url))continue;
+        imported.push(makeRow(item,url));
+        existing.add(url);
+      }
+      for(const row of imported)rows.push(row);
+    }else if(method==="add"){
+      const url=bookmarkURL(args.url);
+      const old=rows.find(r=>r.url===url);
+      if(old){
+        if(args.previous===null)throw Error("Address already bookmarked");
+        return old;
+      }
+      result=makeRow(args,url);
+      rows.unshift(result);
+    }else{
+      const i=rows.findIndex(row=>row.id===args.id);
+      if(i<0||args.previous&&(args.previous.title!==rows[i].title||args.previous.url!==rows[i].url))
+        throw Error("Bookmark changed. Refresh browser_bookmarks.");
+      if(method==="delete")result=rows.splice(i,1)[0];
+      else if(method==="edit"){
+        const url=bookmarkURL(args.url??rows[i].url);
+        if(rows.some((r,j)=>j!==i&&r.url===url))throw Error("Address already bookmarked");
+        result=rows[i]={...rows[i],url,title:String(args.title??rows[i].title).trim()||new URL(url).hostname};
+      }else throw Error("Unknown bookmark action");
+    }
+    const next={rows,revision:lib.revision+1,migrated:lib.migrated||method==="migrate"};
+    if(owner){
+      fs.mkdirSync(path.dirname(lib.file),{recursive:true,mode:0o700});
+      const tmp=lib.file+"."+crypto.randomUUID()+".tmp";
+      try{
+        fs.writeFileSync(tmp,JSON.stringify(next),{mode:0o600,flag:"wx",flush:true});
+        fs.renameSync(tmp,lib.file);
+      }finally{fs.rmSync(tmp,{force:true});}
+    }
+    Object.assign(lib,next);
+    return result;
+  }
+  const recent=new Map();
+  function bookData(owner,input){
+    const lib=library(owner);
+    return {scope:lib.scope,bookRevision:lib.revision,migrated:lib.migrated,
+      ...(input.bookRevision===lib.revision&&input.scope===lib.scope?{}:{books:lib.rows})};
+  }
+  async function collaborate(instance,p,ctx){
+    const action=p.name.slice(8),args=p.arguments||{};
+    const {tabs}=await instance.call({name:"browser_tabs"},ctx);
+    if(!ctx.validate()||!tabs.length)throw Error("Share a tab with this chat first.");
+    const live=(await instance.ui({action:"list"})).tabs;
+    if(!ctx.validate())throw Error("Browser request expired");
+    const allowed=tabs.filter(t=>live.some(v=>v.tab===t.tab&&v.version===t.version));
+    if(!allowed.length)throw Error("Page changed. Refresh browser_tabs.");
+    if(action==="bookmarks"){
+      const lib=library(ctx.owner);
+      const q=String(args.query||"").toLowerCase();
+      const rows=lib.rows.filter(r=>(r.title+" "+r.url).toLowerCase().includes(q));
+      const start=args.offset??0,limit=args.limit??25;
+      if(!Number.isSafeInteger(start)||start<0||!Number.isSafeInteger(limit)||limit<1)throw Error("Invalid bookmark range");
+      const bookmarks=rows.slice(start,start+limit);
+      return {bookmarks,total:rows.length,nextOffset:start+bookmarks.length<rows.length?start+bookmarks.length:null};
+    }
+    if((action==="tab_close"||action==="tab_action"||args.tab!==undefined)&&!args.tab)
+      throw Error("Specify a tab from browser_tabs.");
+    const grant=allowed.find(t=>t.write&&(!args.tab||t.tab===args.tab));
+    if(!grant)throw Error("Select a writable shared tab");
+    const page=live.find(t=>t.tab===grant.tab);
+    const record=tab=>recent.set(tab,{op:action,threadId:ctx.threadId,chain:ctx.chain,time:Date.now()});
+    if(action==="bookmark_add"||action==="bookmark_edit"||action==="bookmark_delete"){
+      if(action==="bookmark_add"&&!args.url&&!args.tab&&allowed.filter(t=>t.write).length>1)
+        throw Error("Specify which shared tab to bookmark.");
+      const body=action==="bookmark_add"?{url:args.url||page.url,title:args.title||(args.url?null:page.title)}:args;
+      const bookmark=updateBooks(ctx.owner,action.slice(9),body);
+      record(page.tab);
+      return {bookmark};
+    }
+    const target={tab:page.tab,version:page.version};
+    if(action==="bookmark_open"||action==="tab_open"){
+      const url=action==="bookmark_open"?library(ctx.owner).rows.find(x=>x.id===args.id)?.url:args.url;
+      if(!url)throw Error("Check the bookmark ID or address");
+      if(args.tab&&action==="bookmark_open")return instance.call({name:"browser_navigate",arguments:{...target,url}},ctx);
+      const inherited=page.grants.find(g=>g.write&&!g.all&&!g.project&&ctx.parents.includes(g.threadId));
+      const threadId=inherited?.threadId||ctx.threadId;
+      const label=inherited?.label||ctx.chain.at(-1)||threadId;
+      const result=await instance.ui({action:"open",url:bookmarkURL(url),write:true,debug:grant.debug,
+        recipient:{owner:ctx.owner,workspace:ctx.workspace,threadId,label}});
+      if(!ctx.validate())throw Error("Browser request expired");
+      record(result.tab);
+      return {tab:result.tab,opened:true};
+    }
+    let input;
+    if(action==="tab_close")input={action:"close"};
+    else if(action==="tab_action"){
+      if(["back","forward","reload"].includes(args.action))input={action:args.action};
+      if(args.action==="zoom"&&Number.isFinite(args.scale))input={action:"zoom",scale:args.scale};
+      if(["accept","dismiss"].includes(args.action))input={action:"dialog",accept:args.action==="accept"};
+      if(["mobile","desktop","custom"].includes(args.action))input={action:"device",mode:args.action,ua:args.ua};
+    }
+    if(!input)throw Error("Choose an available tab action");
+    if(page.active)throw Error("Tab is busy");
+    await instance.ui({...target,...input});
+    if(!ctx.validate())throw Error("Browser request expired");
+    if(action==="tab_close")recent.delete(page.tab);
+    else record(page.tab);
+    return {tab:page.tab,submitted:true};
+  }
   async function clear(){
     const target=profile();
     if(!target||!fs.existsSync(target))return;
@@ -52,6 +214,7 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
       const old=plugin;
       registry.delete(service);
       plugin=null;
+      recent.clear();cache=null;
       void old.stop().catch(()=>{});
     }
     state=next;
@@ -65,7 +228,7 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
       plugin=instance;
       hash=release.sha256;
       activeOwner=accountId();
-      registry.set(service,{tools:instance.tools,version:instance.version,call:async(p,c)=>{
+      registry.set(service,{tools:[...instance.tools,...extraTools],version:instance.version,call:async(p,c)=>{
         if(instance!==plugin||activeOwner!==c.owner)throw Error("Reopen the browser after switching accounts");
         const seen=new Set(),chain=[],parents=[];
         let id=c.threadId;
@@ -77,7 +240,13 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
           chain.unshift(item.agentNickname||item.title||item.agentRole||id);
           id=item.parentThreadId;
         }
-        return instance.call(p,{...c,parents,chain,validate:()=>instance===plugin&&activeOwner===c.owner&&accountId()===c.owner&&c.validate()});
+        const ctx={...c,parents,chain,validate:()=>instance===plugin&&activeOwner===c.owner&&accountId()===c.owner&&c.validate()};
+        if(extraTools.some(t=>t.name===p.name)){
+          const run=queue.then(()=>collaborate(instance,p,ctx));
+          queue=run.catch(()=>{});
+          return run;
+        }
+        return instance.call(p,ctx);
       }});
     }catch{state="invalid";}
   }
@@ -87,6 +256,7 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
     const owner=accountId();
     if(activeOwner!==owner) {
       activeOwner=owner;
+      recent.clear();cache=null;
       await instance.stop();
       return {state,tabs:[],error:"account"};
     }
@@ -105,12 +275,29 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
       input.recipient={threadId,workspace,owner,label:input.all?"":input.project?workspace:row.title||threadId};
     }
     try{
+      if(input.action==="books"){
+        if(input.scope!==scopeOf(owner))return {state,error:"account"};
+        if(input.method!=="list")updateBooks(owner,input.method,input);
+        return {state,...bookData(owner,input.method==="list"?input:{})};
+      }
       const data=await instance.ui(input);
       if(instance!==plugin||owner!==accountId())return {state,error:"account"};
-      return {state,persistent:!!owner,scope:owner?crypto.createHash("sha256").update(owner).digest("hex"):"guest",...data};
+      if(data.tabs&&recent.size){
+        for(const tab of recent.keys())if(!data.tabs.some(t=>t.tab===tab&&t.grants.length))recent.delete(tab);
+        for(const page of data.tabs){
+          const last=recent.get(page.tab);
+          if(last&&last.time>(page.last?.time||0))page.last=last;
+        }
+      }
+      let books;
+      try{books=bookData(owner,input);}
+      catch{books={scope:scopeOf(owner),bookError:true};}
+      return {state,persistent:!!owner,...books,...data};
     }catch(e){
-      const error=/Page changed|Tab unavailable/.test(e.message)?"stale":
-        /Invalid URL|Address unavailable/.test(e.message)?"url":"unavailable";
+      const error=/Bookmark changed/.test(e.message)?"bookChanged":
+        /Address already bookmarked/.test(e.message)?"duplicate":
+        /Page changed|Tab unavailable/.test(e.message)?"stale":
+        /Invalid URL|Address unavailable|web address/.test(e.message)?"url":input.action==="books"?"bookError":"unavailable";
       return {state,error};
     }
   }

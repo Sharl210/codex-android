@@ -52,7 +52,7 @@ test("Android host uses verified modules, no Chrome on discovery and no cross-ch
   server.listen(0,"127.0.0.1");
   await once(server,"listening");
   const cfg={directory,registry,chrome:process.env.CHROME,temporary:path.join(directory,"temp"),release,accountId:()=>"owner",
-    observe:()=>starts++,session:async id=>id==="A"?{workspace:directory}:null};
+    observe:()=>starts++,session:async id=>id==="A"?{workspace:directory,title:"Parent"}:id==="child"?{workspace:directory,parentThreadId:"A",agentNickname:"Reader"}:null};
   const browser=createBrowserHost(cfg);
   t.after(async()=>{await browser.ui({action:"clear"});server.close();fs.rmSync(directory,{recursive:true,force:true,maxRetries:8});});
   assert.equal((await browser.ui({action:"list"})).state,"ready");
@@ -64,7 +64,17 @@ test("Android host uses verified modules, no Chrome on discovery and no cross-ch
   assert.equal(a.tab,"B1");assert.equal(b.tab,"B2");assert.equal(starts,1);
   await sleep(250);
   const p=(await browser.ui({action:"list"})).tabs[0];
-  const invoke=threadId=>entry.call({name:"browser_tabs"},{threadId,owner:"owner",workspace:directory,validate:()=>true});
+  const invoke=(threadId,name="tabs",args={})=>entry.call({name:"browser_"+name,arguments:args},
+    {threadId,owner:"owner",workspace:directory,validate:()=>true});
+  assert.ok(entry.tools.some(t=>t.name==="browser_bookmarks"));
+  assert.ok(!entry.tools.some(t=>t.name.includes("history")));
+  await assert.rejects(invoke("A","bookmarks"),/Share a tab/);
+  const scope=a.scope;
+  const legacy=[{url:url+"/old?q=one#two",title:"Guide"}];
+  const saved=await browser.ui({action:"books",method:"migrate",books:legacy,scope});
+  assert.equal(saved.books.length,1);
+  assert.equal((await browser.ui({action:"books",method:"list",scope:"other"})).error,"account");
+  assert.equal((await browser.ui({action:"list",scope,bookRevision:saved.bookRevision})).books,undefined);
   assert.equal((await invoke("A")).tabs.length,0);
   const info={tab:p.tab,version:p.version};
   const bad=await browser.ui({...info,action:"share",threadId:"B",recipient:{threadId:"A",workspace:directory,owner:"owner"}});
@@ -74,11 +84,79 @@ test("Android host uses verified modules, no Chrome on discovery and no cross-ch
   assert.deepEqual((await invoke("A")).tabs.map(x=>x.tab),["B1"]);
   assert.equal((await invoke("B")).tabs.length,0);
   assert.ok((await browser.ui({...info,action:"frame"})).image);
+  await assert.rejects(invoke("B","bookmarks"),/Share a tab/);
+  await assert.rejects(invoke("A","tab_close"),/Specify a tab/);
+  await assert.rejects(invoke("A","tab_close",{tab:b.tab}),/writable/);
+  await assert.rejects(invoke("A","bookmark_add",{tab:b.tab}),/writable/);
+  await assert.rejects(invoke("A","bookmark_add",{url:"file:///test"}),/web address/);
+  const id=saved.books[0].id;
+  assert.equal((await invoke("child","bookmarks",{query:"GUIDE"})).bookmarks[0].id,id);
+  const data=await browser.ui({action:"books",method:"add",scope,url:url+"/mobile",title:"Mobile"});
+  const books=await invoke("A","bookmarks",{limit:1});
+  assert.equal(books.nextOffset,1);
+  assert.equal(books.total,2);
+  assert.equal(books.bookmarks[0].id,data.books[0].id);
+  assert.equal((await invoke("A","bookmarks",{offset:1})).bookmarks[0].id,id);
+  assert.deepEqual(Object.keys(books).sort(),["bookmarks","nextOffset","total"]);
+  const edited=(await invoke("child","bookmark_edit",{id,title:"Revised"})).bookmark;
+  assert.equal(edited.url,legacy[0].url);
+  const sync=await browser.ui({action:"list",scope,bookRevision:data.bookRevision});
+  assert.equal(sync.books[1].title,"Revised");
+  assert.deepEqual(sync.tabs[0].last.chain,["Parent","Reader"]);
+  assert.equal((await browser.ui({action:"books",method:"edit",scope,id,title:"Conflict",previous:saved.books[0]})).error,"bookChanged");
+  const current=await invoke("A","bookmark_add",{tab:a.tab});
+  assert.equal(current.bookmark.url,url+"/");
+  assert.equal((await invoke("A","bookmark_add",{url})).bookmark.id,current.bookmark.id);
+  const opened=await invoke("child","bookmark_open",{id});
+  assert.deepEqual(Object.keys(opened).sort(),["opened","tab"]);
+  assert.deepEqual((await invoke("A")).tabs.map(t=>t.tab),[a.tab,opened.tab]);
+  assert.equal((await invoke("B")).tabs.length,0);
+  for(let n=0;n<50;n++){
+    if((await browser.ui({action:"list"})).tabs.find(t=>t.tab===opened.tab)?.url===edited.url)break;
+    await sleep(50);
+  }
+  const openedTab=(await browser.ui({action:"list"})).tabs.find(t=>t.tab===opened.tab);
+  assert.equal(openedTab.url,edited.url);
+  assert.equal(openedTab.last.op,"bookmark_open");
+  await invoke("A","tab_action",{tab:opened.tab,action:"zoom",scale:1.1});
+  assert.equal((await invoke("A","bookmark_open",{id:data.books[0].id,tab:opened.tab})).submitted,true);
+  await sleep(100);
+  await invoke("A","tab_close",{tab:opened.tab});
+  const extra=await invoke("A","tab_open",{url:url+"/another"});
+  await sleep(100);
+  await invoke("A","tab_close",{tab:extra.tab});
+  await invoke("A","bookmark_delete",{id});
+  const again=await browser.ui({action:"books",method:"migrate",books:legacy,scope});
+  assert.ok(!again.books.some(x=>x.url===legacy[0].url));
   await browser.ui({...info,action:"take"});
   assert.equal((await invoke("A")).tabs[0].write,false);
+  assert.equal((await invoke("child","bookmarks")).total,2);
+  await assert.rejects(invoke("A","bookmark_delete",{id:current.bookmark.id}),/writable/);
+  await assert.rejects(invoke("A","bookmark_open",{id:current.bookmark.id}),/writable/);
   await browser.ui({...info,action:"revoke"});
+  await assert.rejects(invoke("child","bookmarks"),/Share a tab/);
   assert.equal((await invoke("A")).tabs.length,0);
+  const threadId=require("node:crypto").randomUUID();
+  const service="android_browser",name="browser_bookmarks";
+  const tools=require("../core/host/tool-host.cjs").createToolHost({...cfg,
+    session:async()=>({workspace:directory}),monitor:{start:()=>()=>{}}});
+  const rpc=(method,params)=>tools.rpc(service,{jsonrpc:"2.0",id:1,method,params}).then(m=>m.result);
+  const list=await rpc("tools/list",{});
+  assert.ok(list.tools.some(t=>t.name==="browser_bookmark_open"));
+  const event={type:"mcp-notification",method:"item/started",params:{threadId,item:{id:"find",type:"mcpToolCall",tool:name,server:service}}};
+  tools.observe(event);
+  const homepage=await browser.ui({action:"open",url,autoShare:true});
+  assert.ok(homepage.tabs.find(t=>t.tab===homepage.tab).grants[0].all);
+  const found=await rpc("tools/call",{name,arguments:{query:"Mobile"},_meta:{threadId,callId:"find"}});
+  assert.equal(found.isError,false);
+  assert.deepEqual(JSON.parse(found.content[0].text).bookmarks,[data.books[0]]);
+  tools.observe({...event,method:"item/completed"});
   await browser.ui({action:"clear"});
+  await assert.rejects(invoke(threadId,"bookmarks"),/Share a tab/);
+  const restart=createBrowserHost({...cfg,registry:new Map()});
+  assert.deepEqual((await restart.ui({action:"list"})).books,again.books);
+  const other=createBrowserHost({...cfg,registry:new Map(),accountId:()=>"other"});
+  assert.deepEqual((await other.ui({action:"list"})).books,[]);
   state(false);browser.refresh();
   assert.equal(registry.size,0);
   fs.appendFileSync(path.join(dir,"pipe.cjs"),"\n");
@@ -91,13 +169,20 @@ test("browser submits IME, persists bookmarks and UA independently of history an
   t.after(()=>w.close());
   const host=w.document.querySelector("section");
   w.eval(fs.readFileSync(path.join(__dirname,"../web/__ce_browser.js"),"utf8"));
-  let tabs=[],ops=[];
+  let tabs=[],ops=[],books=[],bookRevision=0;
+  const legacy={url:"https://example.org/",title:"Previous"};
+  w.localStorage.setItem("ce.browser.example",JSON.stringify({books:[legacy],history:[{title:"Not shared",url:"https://local.invalid/"}]}));
   const app=w.__ceBrowser({host,panel:host.parentElement,locale:"zh",sessions:()=>[],thread:()=>"abc",notify:assert.fail,
     api:async(_,q)=>{
       ops.push(q);
       if(q.action==="open")tabs=[{tab:"B1",url:q.url,title:"Example",grants:[],version:"A"}];
       if(q.action==="close")tabs=[];
-      return {scope:"example",state:"ready",tabs,tab:tabs[0]?.tab};
+      if(q.method==="migrate"){books=q.books.map(row=>({...row,id:"old"}));bookRevision++;}
+      if(q.method==="add"){books.unshift({title:q.title,url:q.url,id:"new"});bookRevision++;}
+      if(q.method==="edit"){books=books.map(b=>b.id===q.id?{...b,title:q.title,url:q.url}:b);bookRevision++;}
+      if(q.method==="delete"){books=books.filter(b=>b.id!==q.id);bookRevision++;}
+      return {scope:"example",state:"ready",...(q.action==="books"?{}:{tabs,tab:tabs[0]?.tab}),
+        migrated:bookRevision>0,bookRevision,...(q.bookRevision===bookRevision?{}:{books:structuredClone(books)})};
     }});
   app.visible(true);await sleep(25);
   const press=(label,root=host)=>root.querySelector('[aria-label="'+label+'"]').click();
@@ -111,13 +196,36 @@ test("browser submits IME, persists bookmarks and UA independently of history an
   const stored=()=>JSON.parse(w.localStorage.getItem("ce.browser.example"));
   const sheet=host.querySelector(".ce-b-sheet");
   press("书签");sheet.querySelector("input").value="Saved";press("保存",sheet);
-  assert.equal(stored().books[0].title,"Saved");
+  await sleep(30);
+  assert.equal(books[0].title,"Saved");
+  assert.equal(books[1].title,"Previous");
+  assert.equal(stored().books,undefined);
+  assert.equal(ops.filter(q=>q.method==="migrate").length,1);
+  assert.ok(!JSON.stringify(ops).includes("Not shared"));
+  assert.equal(host.querySelector('[aria-label="书签"]').getAttribute("aria-pressed"),"true");
+  press("共享");press("当前账号全部 AI",sheet);
+  assert.equal(sheet.querySelector('[aria-label="允许操作"]').getAttribute("aria-pressed"),"true");
+  app.back();
   press("UA");press("新建 UA",sheet);
   sheet.querySelector("input").value="Custom";sheet.querySelector("textarea").value="Mobile/1.0";press("保存",sheet);
   assert.equal(stored().devices[0].name,"Custom");app.back();
   press("更多");press("历史",sheet);press("清除全部历史",sheet);press("清除",sheet);
   assert.equal(stored().history.length,0);
-  assert.equal(stored().books.length,1);app.back();
+  assert.equal(books.length,2);app.back();
+  press("更多");press("书签",sheet);await sleep(25);
+  const search=sheet.querySelector("input");
+  search.value="Revised";search.dispatchEvent(new w.Event("input"));
+  books[0].title="Revised by AI";bookRevision++;
+  await sleep(1200);
+  assert.equal(search.value,"Revised");
+  assert.match(sheet.textContent,/Revised by AI/);
+  press("编辑",sheet);sheet.querySelector("input").value="Revised on mobile";press("保存",sheet);
+  await sleep(25);
+  assert.equal(books[0].title,"Revised on mobile");
+  app.back();press("书签");press("取消收藏",sheet);
+  await sleep(25);
+  assert.deepEqual(Array.from(books,b=>b.title),["Previous"]);
+  assert.equal(host.querySelector('[aria-label="书签"]').getAttribute("aria-pressed"),"false");
   address.value="搜索词";address.dispatchEvent(new w.KeyboardEvent("keydown",{key:"Enter",cancelable:true}));
   await sleep(25);assert.equal(new URL(ops.find(q=>q.action==="navigate").url).searchParams.get("q"),"搜索词");
   press("全屏");press("关闭标签");await sleep(25);
