@@ -453,7 +453,9 @@ body:has([role=menu]:not([data-state=closed]),#ce-dialog-backdrop.open,#ce-subpa
 .ce-b-tabs { overflow:auto hidden; scrollbar-width:none; }
 .ce-browser button { display:inline-flex; flex:1 0 auto; align-items:center; justify-content:center; min-width:36px; min-height:39px; font-size:13px; padding:4px 7px; }
 .ce-browser .ce-b-row:has(input) button,.ce-browser .ce-b-row:has(.ce-b-tabs) button {flex:none;font-size:16px;}
-.ce-browser .ce-b-tabs button { display:block; flex:none; text-overflow:ellipsis; white-space:nowrap; overflow:hidden; max-width:132px; font-size:12px; }
+.ce-browser .ce-b-row .ce-b-tabs button[data-tab] { display:block; flex:none; text-overflow:ellipsis; white-space:nowrap; overflow:hidden; max-width:min(100%,132px); font-size:13px; }
+.ce-browser .ce-b-tabs button[aria-pressed=true] { font-weight:600; box-shadow:inset 0 -2px currentColor; }
+.ce-b-sheet hr { align-self:stretch; border:0; border-top:1px solid var(--ce-border); margin:2px 0; }
 .ce-browser button[aria-pressed=true],.ce-b-sheet > button { background:var(--ce-bg-active); }
 .ce-b-tabs button.shared::before {content:"";display:inline-block;height:6px;width:6px;border-radius:50%;background:#1d9c73;margin-inline-end:4px;}
 .ce-browser :is(input:not([type=checkbox]),textarea,select) { padding:8px; min-width:0; max-width:100%; border:1px solid var(--ce-border); background:var(--ce-bg-primary); color:inherit; font:inherit; border-radius:10px; }

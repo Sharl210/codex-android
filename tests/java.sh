@@ -9,7 +9,7 @@ export CE_TEST_CP="$out:$out/json.jar:tools/android.jar:$out/deps/*"
 cat > "$out/BuildConfig.java" <<'EOF'
 package com.ce.ide;
 public final class BuildConfig {
- public static final String OAUTH_SCHEME="codex", CORE_VERSION="26.51215.12";
+ public static final String OAUTH_SCHEME="codex", CORE_VERSION="26.51215.22330";
  public static final boolean DEBUG=false;
  public static final int PORT=443, MIN_API=28;
 }
@@ -20,5 +20,6 @@ javac -encoding UTF-8 -cp "$CE_TEST_CP" -d "$out" "$out/BuildConfig.java" "$out/
   "${sources[@]}" tests/terminal/*.java tests/ssh/*.java
 java -cp "$CE_TEST_CP" com.ce.ide.ui.terminal.TerminalTest
 java -cp "$CE_TEST_CP" com.ce.ide.core.WakePolicyTest
+java -cp "$CE_TEST_CP" com.ce.ide.ssh.CompatibilityTest
 "$python" tests/ssh/fixture.py
 java -cp "$CE_TEST_CP" com.ce.ssh.SessionTest

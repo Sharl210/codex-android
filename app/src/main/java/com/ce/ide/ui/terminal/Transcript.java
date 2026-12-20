@@ -34,7 +34,9 @@ final class Transcript {
     synchronized long end(){return end;}
     synchronized void clear(){
         readers.clear();generation++;count=0;
-        Arrays.fill(ring,(byte)0);notifyAll();
+        Arrays.fill(ring,(byte)0);
+        if(ring.length>1024)ring=new byte[1024];
+        notifyAll();
     }
     synchronized void append(byte[] data){
         grow(count+data.length);

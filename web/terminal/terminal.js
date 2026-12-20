@@ -40,6 +40,15 @@
   });
   const fit = new FitAddon.FitAddon();
   let tabId;
+  const tabs = document.getElementById("tabs");
+  function revealTab() {
+    const active = tabs.querySelector("[aria-pressed=true]");
+    if (!active) return;
+    const box = tabs.getBoundingClientRect(), target = active.getBoundingClientRect();
+    if (target.left < box.left) tabs.scrollLeft += target.left-box.left;
+    else if (target.right > box.right) tabs.scrollLeft += target.right-box.right;
+  }
+  new ResizeObserver(revealTab).observe(tabs);
   for (const name of ["new", "end", "share", "details", "take"]) {
     document.getElementById(name).onclick = () => send(name);
   }
@@ -171,17 +180,19 @@
         term.reset();
         break;
       case "tabs": {
-        const container = document.getElementById("tabs");
+        const offset = tabs.scrollLeft;
+        const switched = tabs.dataset.active !== String(tabId);
+        tabs.dataset.active = String(tabId);
         const zh = document.documentElement.lang.startsWith("zh");
-        container.replaceChildren();
+        const buttons = [];
         for (const [id, shared, busy, label, writer, ended, privacy, activity] of packet.data.sort((a,b) => a[0]-b[0])) {
           const btn = document.createElement("button");
-          btn.textContent = label + " · #" + id + (ended ? (zh?" · 已结束":" · Ended") : writer ? " · AI" : "");
+          btn.textContent = "#" + id + (ended ? (zh?" · 已结束":" · Ended") : writer ? " · AI" : "") + " · " + label;
           btn.title = btn.textContent;
           btn.classList.toggle("busy", busy);
           btn.setAttribute("aria-pressed", String(tabId === id));
           btn.onclick = () => send("select", {id});
-          container.append(btn);
+          buttons.push(btn);
           if (id === tabId) {
             document.getElementById("share").setAttribute("aria-pressed", String(shared));
             document.getElementById("share").textContent = privacy ? (zh?"私密":"Private") : shared ? (zh?"已共享":"Shared") : (zh?"共享":"Share");
@@ -195,7 +206,9 @@
         document.getElementById("details").textContent = zh ? "详情" : "Details";
         document.getElementById("new").setAttribute("aria-label",zh ? "新建终端" : "New terminal");
         document.getElementById("end").textContent = zh ? "结束" : "End";
-        container.querySelector("[aria-pressed=true]")?.scrollIntoView({block:"nearest",inline:"nearest"});
+        tabs.replaceChildren(...buttons);
+        tabs.scrollLeft = offset;
+        if (switched) revealTab();
         break;
       }
       case "output": {

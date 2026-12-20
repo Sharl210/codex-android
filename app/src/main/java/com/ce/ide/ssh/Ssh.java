@@ -21,12 +21,16 @@ import java.util.function.Consumer;
 public final class Ssh {
     public static final int MANAGE=4711, INSTALL=4712;
     private static String pkg(Context ctx){return ctx.getPackageName()+".ssh";}
+    // The v1 broker and manager contracts are unchanged between these two builds.
+    static boolean compatible(long app,long helper) {
+        return helper>=app || (app==265121513L && helper==265121512L);
+    }
     public static boolean installed(Context ctx){
         PackageManager pm=ctx.getPackageManager();
         try{
             String id=pkg(ctx);
             return pm.checkSignatures(ctx.getPackageName(),id)==PackageManager.SIGNATURE_MATCH&&
-                pm.getPackageInfo(id,0).getLongVersionCode()>=pm.getPackageInfo(ctx.getPackageName(),0).getLongVersionCode();
+                compatible(pm.getPackageInfo(ctx.getPackageName(),0).getLongVersionCode(),pm.getPackageInfo(id,0).getLongVersionCode());
         }catch(PackageManager.NameNotFoundException e){return false;}
     }
     public static void install(Activity host){

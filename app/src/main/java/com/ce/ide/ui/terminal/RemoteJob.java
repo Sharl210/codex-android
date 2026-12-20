@@ -20,19 +20,36 @@ final class RemoteJob {
         thread=source.getString("thread");
         project=source.getString("cwd");
     }
+    static RemoteJob register(JSONObject source,JSONObject args)throws Exception{
+        RemoteJob j=new RemoteJob(source,args);
+        jobs.put(j.job,j);
+        return j;
+    }
+    String id(){return job;}
     public static void revoke(String host){
-        for(RemoteJob j:jobs.values())if(host==null||j.host.equals(host)){
-            j.revoked=true;j.stdout.clear();j.stderr.clear();j.signal();
-        }
+        for(RemoteJob j:jobs.values())if(host==null||j.host.equals(host))j.discard();
+    }
+    private synchronized void discard(){
+        revoked=true;
+        jobs.remove(job,this);
+        stdout.clear();
+        stderr.clear();
+        signal();
+    }
+    synchronized void output(int event,byte[] data){
+        if(revoked)return;
+        if(event==1)stdout.append(data);
+        if(event==2)stderr.append(data);
+        signal();
     }
     synchronized void signal(){revision++;notifyAll();}
     private void run(Context context,JSONObject request){
+        if(revoked)return;
         try(Ssh.Stream s=Ssh.Stream.open(context,request)){
             for(;;){
                 int event=s.next();
                 if(event==4)state="running";
-                if(event==1&&!revoked)stdout.append(s.data);
-                if(event==2&&!revoked)stderr.append(s.data);
+                if(event==1||event==2){output(event,s.data);continue;}
                 if(event==3){
                     exit=Integer.parseInt(s.value());
                     state=exit<0?"unknown":"exited";break;
@@ -42,18 +59,24 @@ final class RemoteJob {
         }catch(Exception e){state="unknown";}
         finally{
             signal();
-            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(()->jobs.remove(job,this),3600000);
+            if(!revoked)expireLater(job);
         }
+    }
+    // Retain only a job ID in the Android message queue, never output buffers.
+    private static void expireLater(String id){
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(()->{
+            RemoteJob j=jobs.get(id);
+            if(j!=null)j.discard();
+        },3600000);
     }
     static JSONObject invoke(Context ctx,JSONObject req,JSONObject args)throws Exception{
         if("exec".equals(req.getString("verb"))){
-            RemoteJob j=new RemoteJob(req,args);
             String command=args.getString("command");
             if(command.isEmpty()||command.indexOf('\0')>=0)throw new IllegalArgumentException();
             JSONObject request=Ssh.asAgent(new JSONObject().put("op","exec").put("command",command)
-                .put("host",j.host).put("cwd",args.optString("cwd")),req);
-            jobs.put(j.job,j);
-            new Thread(()->{if(!j.revoked)j.run(ctx,request);},"CeRemoteExec").start();
+                .put("host",args.getString("host")).put("cwd",args.optString("cwd")),req);
+            RemoteJob j=register(req,args);
+            new Thread(()->j.run(ctx,request),"CeRemoteExec").start();
             return new JSONObject().put("job",j.job).put("state","submitted").put("host",j.host);
         }
         RemoteJob j=jobs.get(args.getString("job"));
@@ -75,12 +98,14 @@ final class RemoteJob {
         JSONObject one,two;
         long until=System.nanoTime()+Math.min(25,args.optInt("seconds"))*1000000000L;
         synchronized(this){
+            if(revoked)throw new SecurityException();
             long before=revision;
             one=stdout.read("o",0,a,budget,0);
             two=stderr.read("e",0,b,budget,0);
             if(!revoked&&one.optString("text").isEmpty()&&two.optString("text").isEmpty()&&
                 ("running".equals(state)||"connecting".equals(state))&&until>System.nanoTime()){
                 while(revision==before&&until>System.nanoTime())wait(Math.max(1,(until-System.nanoTime())/1000000));
+                if(revoked)throw new SecurityException();
                 one=stdout.read("o",0,a,budget,0);two=stderr.read("e",0,b,budget,0);
             }
         }
@@ -89,6 +114,8 @@ final class RemoteJob {
             .put("stdout",one.remove("text")).put("stderr",two.remove("text"))
             .put("outRange",one).put("errRange",two);
         if(exit>=0)result.put("exitCode",exit);
+        if("unknown".equals(state))result.put("message",
+            "无法确认一次性命令的结果。请检查连接和主机的命令服务，或在持久终端核对状态。不要自动重试。");
         return result;
     }
 }

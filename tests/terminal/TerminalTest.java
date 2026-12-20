@@ -40,6 +40,35 @@ public final class TerminalTest {
         catch(SecurityException expected){}
         access.take();ok(access.ticket(a,true)==null&&access.ticket(a,false)!=null);
         access.remove(null);ok(!access.shared()&&access.log.recent(8192).length==0);
+        JSONObject resultQuery=who("A").put("verb","result");
+        RemoteJob firstHost=RemoteJob.register(a,new JSONObject().put("host","alpha"));
+        RemoteJob secondHost=RemoteJob.register(a,new JSONObject().put("host","beta"));
+        JSONObject alpha=new JSONObject().put("job",firstHost.id()).put("seconds",10);
+        JSONObject beta=new JSONObject().put("job",secondHost.id());
+        firstHost.output(1,bytes("start"));
+        secondHost.output(2,bytes("notice"));
+        ok(RemoteJob.invoke(null,resultQuery,alpha).getString("stdout").equals("start"));
+        try{RemoteJob.invoke(null,who("B").put("verb","result"),alpha);throw new AssertionError();}
+        catch(SecurityException expected){}
+        FutureTask<Boolean> pending=new FutureTask<>(()->{
+            try{RemoteJob.invoke(null,resultQuery,alpha);return false;}
+            catch(SecurityException expected){return true;}
+        });
+        Thread reader=new Thread(pending);
+        reader.start();
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+        while(reader.getState()!=Thread.State.TIMED_WAITING&&System.nanoTime()<deadline)Thread.sleep(5);
+        ok(reader.getState()==Thread.State.TIMED_WAITING);
+        RemoteJob.revoke("alpha");
+        ok(pending.get(2,TimeUnit.SECONDS));
+        firstHost.output(1,bytes("late"));
+        try{RemoteJob.invoke(null,resultQuery,alpha);throw new AssertionError();}
+        catch(SecurityException expected){}
+        ok(RemoteJob.invoke(null,resultQuery,beta).getString("stderr").equals("notice"));
+        RemoteJob.revoke(null);
+        try{RemoteJob.invoke(null,resultQuery,beta);throw new AssertionError();}
+        catch(SecurityException expected){}
+        System.out.println("PASS one-shot result isolation and revoke during wait");
         Transcript longLog=new Transcript();
         for(int i=0;i<100000;i++)longLog.append(bytes(i==50000?"error: build\n":"ok\n"));
         JSONObject first=longLog.read("A",0,empty,2048,0);
@@ -49,6 +78,10 @@ public final class TerminalTest {
         ok(longLog.read("A",0,new JSONObject().put("keyword","build"),1024,0).getBoolean("found"));
         longLog.append(new byte[600000]);
         ok(longLog.read("A",0,empty,1024,0).getInt("expiredBytes")>0);
+        longLog.clear();
+        ok(longLog.recent(8192).length==0);
+        longLog.append(bytes("after"));
+        ok(longLog.read("A",0,empty,32,0).getString("text").equals("after"));
         Transcript utf=new Transcript(11);
         byte[] code=bytes("🙂测");
         utf.append(Arrays.copyOfRange(code,0,3));

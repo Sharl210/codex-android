@@ -82,10 +82,25 @@
       marker.hidden=frame.hidden=true;
       if(!popup.hidden)dismiss();
     }
+    function revealTab(){
+      if(!active())return;
+      const button=tabs.querySelector('[aria-pressed=true]');
+      if(!button)return;
+      const box=tabs.getBoundingClientRect(),target=button.getBoundingClientRect();
+      if(target.left<box.left)tabs.scrollLeft+=target.left-box.left;
+      else if(target.right>box.right)tabs.scrollLeft+=target.right-box.right;
+    }
+    if(window.ResizeObserver)new ResizeObserver(revealTab).observe(tabs);
     function render(){
       const p=current(),ready=state==="ready";
       const structure=JSON.stringify(items.map(v=>[v.tab,v.title,v.writer,v.grants.length]));
-      if(tabs.dataset.state!==structure){
+      const changed=tabs.dataset.active!==selected;
+      const resized=tabs.dataset.state!==structure;
+      const oldButton=resized&&tabs.querySelector('[aria-pressed=true]');
+      const bounds=oldButton&&tabs.getBoundingClientRect(),previous=oldButton&&oldButton.getBoundingClientRect();
+      const keepVisible=previous&&previous.left>=bounds.left-1&&previous.right<=bounds.right+1;
+      if(resized){
+        const offset=tabs.scrollLeft;
         tabs.dataset.state=structure;
         tabs.replaceChildren(...items.map(v=>{
           const b=btn(v.tab+" "+(v.title||t("新标签","New tab")),()=>{follow=false;choose(v.tab);render();schedule(0);});
@@ -93,9 +108,14 @@
           b.classList.toggle("shared",!!v.grants.length);
           return b;
         }));
+        tabs.scrollLeft=offset;
       }
-      for(const b of tabs.children)b.setAttribute("aria-pressed",String(b.dataset.tab===selected));
       head.hidden=controls.hidden=!ready;
+      if(changed||resized){
+        tabs.dataset.active=selected;
+        for(const b of tabs.children)b.setAttribute("aria-pressed",String(b.dataset.tab===selected));
+        if(changed||keepVisible)revealTab();
+      }
       close.disabled=!p;footer.hidden=!p;
       if(!p)keyboard.hidden=true;
       if(document.activeElement!==address)address.value=p&&p.url!=="about:blank"?p.url:"";
@@ -158,7 +178,7 @@
         const r=await api("browser",{...target(page),action,...data});
         if(r.error){notify(messages[r.error]);return;}
         if(serial===revision&&active()){
-          if(action==="open")choose(r.tab);
+          if(action==="open"){follow=false;choose(r.tab);}
           if(action==="pick"&&selected===original)preview(page,r.element);
           accept(r);
         }
@@ -331,7 +351,7 @@
         input.value="";keyboard.hidden=true;
         dismiss();return;
       }
-      render();schedule(0);
+      render();revealTab();schedule(0);
     }
     document.addEventListener("visibilitychange",update);
     return {visible(value){if(visible!==value){visible=value;update();}},
