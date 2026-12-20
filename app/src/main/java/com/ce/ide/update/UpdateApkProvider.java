@@ -60,6 +60,7 @@ public final class UpdateApkProvider extends ContentProvider {
     @Override
     public String getType(Uri uri) {
         if (previews.containsKey(uri)) {
+            if(uri.getLastPathSegment()!=null&&uri.getLastPathSegment().endsWith(".apk"))return MIME_APK;
             String type = java.net.URLConnection.guessContentTypeFromName(uri.getLastPathSegment());
             return type == null ? "*/*" : type;
         }

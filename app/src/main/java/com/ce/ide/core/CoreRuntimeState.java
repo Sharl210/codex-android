@@ -11,6 +11,7 @@ public final class CoreRuntimeState {
     /** Published once the Codex HTTP server answers on its loopback port and mints a session cookie. */
     public static volatile String serverUrl = null;
     public static volatile int httpsPort = RuntimeConfig.DEFAULT_HTTPS_PORT;
+    public static volatile String configToken;
     public static volatile String csrfToken = null;
     /** 30-day session cookie token minted via /api/pair -> /auth/connect/:code for zero-prompt WebView auth. */
     public static volatile String sessionToken = null;

@@ -54,6 +54,11 @@ const args = parseCliArgs(process.argv);
 const HOST_AUTH_TOKEN =
   String(process.env.CE_AUTH_TOKEN || "").trim() || crypto.randomBytes(32).toString("hex");
 delete process.env.CE_AUTH_TOKEN;
+const configCap=process.env.CE_CONFIG_CAP;
+if(configCap)process.stdout.write("[ce-host-pid] "+process.pid+"\n");
+const browserRelease=JSON.parse(process.env.CE_BROWSER_RELEASE||"{}");
+delete process.env.CE_CONFIG_CAP;
+delete process.env.CE_BROWSER_RELEASE;
 const HOST_AUTH_BUF = Buffer.from(HOST_AUTH_TOKEN, "utf8");
 
 const EXTENSION_DIR = __dirname;
@@ -282,18 +287,10 @@ function ensureAndroidCodexConfig() {
     toml = toml.replace(/^(\s*\[features\]\s*\r?\n)/m, "$1code_mode_host = true\n");
     changed = true;
   }
-  if (!/^\s*\[mcp_servers\.android_terminal\]/m.test(toml)) {
-    toml = toml.trimEnd() + "\n\n[mcp_servers.android_terminal]\n" +
-      "command = " + JSON.stringify(path.join(RUNTIME_DIR, "bin", "node")) + "\n" +
-      "args = [" + JSON.stringify(path.join(EXTENSION_DIR, "terminal.cjs")) + ', "--mcp"]\n';
-    changed = true;
-  }
-  if (!/^\s*\[mcp_servers\.android_automations\]/m.test(toml)) {
-    toml = toml.trimEnd() + "\n\n[mcp_servers.android_automations]\n" +
-      "command = " + JSON.stringify(path.join(RUNTIME_DIR, "bin", "node")) + "\n" +
-      "args = [" + JSON.stringify(path.join(EXTENSION_DIR, "automation-mcp.cjs")) + "]\n";
-    changed = true;
-  }
+  const hosted = require("./tool-host.cjs").configure(toml, {
+    port: args.port, extensionDir: EXTENSION_DIR, node: path.join(RUNTIME_DIR,"bin","node")
+  });
+  if (toml !== hosted) { toml = hosted; changed = true; }
   if (changed) {
     try {
       const tmp = configTomlPath + ".tmp";
@@ -703,6 +700,32 @@ const workbenchAutomations = require("./workbench-automations.cjs")({
   allSessions: () => workbenchSessions.list(true),
   workspace: () => shim.getWorkspaceDirectory(), allowed: isAllowedWorkspacePath,
 });
+const processMonitor = require("./process-monitor.cjs").monitor({
+  installed() {
+    const packages = new Map();
+    try {
+      const state = JSON.parse(fs.readFileSync(path.join(CODEX_DIR,"android-plugins.json"),"utf8"));
+      for (const item of readMcpCatalog().plugins) {
+        const version = state.plugins?.[item.name]?.version;
+        if (typeof version==="string" && /^[0-9][.0-9a-z-]*$/i.test(version)) packages.set(item.name,version);
+      }
+    } catch {}
+    return packages;
+  }
+});
+const accountId = () => require("./tool-host.cjs").account(CODEX_DIR);
+const toolRegistry = new Map([
+  ["android_automations",require("./automation-mcp.cjs")(workbenchAutomations)],
+  ["android_terminal",require("./terminal.cjs")({auth:configCap})],
+]);
+const browserHost=require("./browser-host.cjs").createBrowserHost({
+  directory:CODEX_DIR,chrome:path.join(RUNTIME_DIR,"bin","chrome"),temporary:path.join(HOME_DIR,"cache","ce-browser"),
+  registry:toolRegistry,observe:(child,name)=>processMonitor.own(child,name),release:browserRelease,
+  session:id=>workbenchSessions.get(id),accountId
+});
+const toolHost = require("./tool-host.cjs").createToolHost({
+  registry:toolRegistry, session:id=>workbenchSessions.get(id),accountId,monitor:processMonitor
+});
 const workbenchTools = createWorkbenchTools({
   getWorkspace: () => shim.getWorkspaceDirectory(),
   isAllowedWorkspace: isAllowedWorkspacePath,
@@ -734,7 +757,13 @@ const shim = createVSCodeShim({
     broadcastHostEvent("panel_disposed", { panelId });
   },
   onPanelMessage(panelId, message) {
+    if (panelId === "sidebar" && message?.type === "mcp-response" &&
+        hostRequests.has(message.message?.id)) {
+      hostRequests.get(message.message.id)(message.message);
+      return;
+    }
     if (panelId === "sidebar" || shim.getPanels().get(panelId)?.viewType === "chatgpt.conversationEditor") {
+      toolHost.observe(message);
       workbenchAgents.observePanelMessage(message);
       workbenchAutomations.observePanelMessage(message);
     }
@@ -784,7 +813,19 @@ const shim = createVSCodeShim({
 });
 
 const origLoad = Module._load;
-Module._load = function patchedLoad(request) {
+Module._load = function patchedLoad(request, parent) {
+  if ((request === "child_process" || request === "node:child_process") &&
+      parent?.filename === path.join(EXTENSION_DIR, "extension.js")) {
+    const cp = origLoad.apply(this, arguments);
+    return {...cp,spawn(file,argv,options) {
+      if (file !== codexBinaryPath || !Array.isArray(argv) || !argv.includes("app-server")) {
+        return cp.spawn(file,argv,options);
+      }
+      const child = cp.spawn(file,argv,{...options,env:{...options.env,...toolHost.environment()}});
+      processMonitor.own(child, "codex.elf");
+      return child;
+    }};
+  }
   if (request === "vscode") {
     return shim.vscodeApi;
   }
@@ -795,24 +836,29 @@ let extensionActivated = false;
 let extModuleRef = null;
 let extContextRef = null;
 
-function reloadCodexMcpServers() {
-  let sent = false;
-  if (extContextRef && Array.isArray(extContextRef.subscriptions)) {
-    for (const sub of extContextRef.subscriptions) {
-      if (sub && typeof sub.sendMessage === "function") {
-        try {
-          sub.sendMessage({
-            id: "__ce_mcp_reload_" + Date.now(),
-            method: "config/mcpServer/reload",
-            params: {},
-          });
-          sent = true;
-        } catch (_) {}
-      }
-    }
-  }
-  return sent;
+const hostRequests = new Map();
+function requestCore(method,params) {
+  const panel = shim.getPanels().get("sidebar");
+  if (!panel) return Promise.reject(Error("Core unavailable"));
+  const id = "ce-host-" + crypto.randomUUID();
+  return new Promise((resolve,reject)=>{
+    const timer = setTimeout(()=>{
+      hostRequests.delete(id);
+      reject(Error("No response from Codex"));
+    },15000);
+    hostRequests.set(id,message=>{
+      clearTimeout(timer);
+      hostRequests.delete(id);
+      if (message.error) reject(Error("Request declined by Codex"));
+      else resolve(message.result);
+    });
+    panel.webview._receiveFromClient({type:"mcp-request",hostId:"local",request:{id,method,params}});
+  });
 }
+const reloadCodexMcpServers = require("./tool-host.cjs").reloader({
+  contents:()=>fs.readFileSync(path.join(CODEX_DIR,"config.toml")),
+  send:()=>requestCore("config/mcpServer/reload",{})
+});
 
 function switchActiveWorkspace(targetPath) {
   const cand = canonicalizeExplicitPath(targetPath);
@@ -988,10 +1034,12 @@ function renderPanelHtml(panel, themeHint, isSubPanelView, localeHint) {
     <script src="/__ce_thread_menu.js" defer></script>
     <script src="/__ce_recover_fork.js" defer></script>
     <script src="/__ce_automations.js" defer></script>
+    <script src="/__ce_browser.js" defer></script>
     <script src="/__ce_workbench.js" defer></script>` : "";
   const hints = panel.title === "Codex Settings" ? settingsModules.map(src =>
     `<link rel="modulepreload" href="${src}">`).join("") : "";
   const bootTag = `${hints}${workbenchTags}
+    <script src="/__ce_processes.js" defer></script>
     <script src="/__ce_selection.js" data-ce-host="${useWorkbench}" defer></script>
     <script src="/__ce_android_boot.js" defer></script>`;
 
@@ -1255,12 +1303,6 @@ async function discoverSessionWorkspaceDirs() {
 // -----------------------------------------------------------------------------
 // MCP Servers TOML Manager (`~/.codex/config.toml`)
 // -----------------------------------------------------------------------------
-const SAFE_ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
-
-function cleanTomlStringVal(v) {
-  return String(v == null ? "" : v).replace(/[\x00-\x1f\x7f]/g, "");
-}
-
 function readMcpCatalog() {
   const candidates = [
     path.join(WEB_DIR, "__ce_plugins_catalog.json"),
@@ -1288,51 +1330,6 @@ function readConfiguredMcpIds() {
     }
   } catch (_) {}
   return enabled;
-}
-
-function upsertOrRemoveMcpInToml(id, serverDef) {
-  const safeId = String(id || "").replace(/[^A-Za-z0-9_-]/g, "");
-  if (!safeId) return false;
-  const cfgPath = path.join(CODEX_DIR, "config.toml");
-  let txt = "";
-  try {
-    if (fs.existsSync(cfgPath)) txt = fs.readFileSync(cfgPath, "utf8");
-  } catch (_) {}
-
-  const blockRe = new RegExp(
-    `\\n?\\[mcp_servers\\.${safeId}(?:\\.(?:env|headers))?\\][\\s\\S]*?(?=\\n\\[|$)`,
-    "g"
-  );
-  txt = txt.replace(blockRe, "").trimEnd();
-
-  if (serverDef) {
-    const lines = ["", `[mcp_servers.${safeId}]`];
-    if (serverDef.url) {
-      lines.push(`url = ${JSON.stringify(cleanTomlStringVal(serverDef.url))}`);
-    } else {
-      lines.push(`command = ${JSON.stringify(cleanTomlStringVal(serverDef.command || ""))}`);
-      const argsArr = Array.isArray(serverDef.args)
-        ? serverDef.args.map((x) => JSON.stringify(cleanTomlStringVal(x)))
-        : [];
-      lines.push(`args = [${argsArr.join(", ")}]`);
-    }
-    if (serverDef.env && typeof serverDef.env === "object") {
-      const envEntries = Object.entries(serverDef.env).filter(([k]) => SAFE_ENV_KEY_RE.test(k));
-      if (envEntries.length > 0) {
-        lines.push(`[mcp_servers.${safeId}.env]`);
-        for (const [k, v] of envEntries) {
-          lines.push(`${k} = ${JSON.stringify(cleanTomlStringVal(v))}`);
-        }
-      }
-    }
-    txt += "\n" + lines.join("\n") + "\n";
-  } else if (txt.length > 0) {
-    txt += "\n";
-  }
-
-  fs.writeFileSync(cfgPath + ".tmp", txt, { mode: 0o600 });
-  fs.renameSync(cfgPath + ".tmp", cfgPath);
-  return true;
 }
 
 // -----------------------------------------------------------------------------
@@ -1483,6 +1480,15 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    if (pathname.startsWith("/ce-tools/")) {
+      if (!toolHost.authorized(req)) return sendJson(res,403,{error:"Forbidden"});
+      if (req.method !== "POST") {res.writeHead(405,{Allow:"POST"});return res.end();}
+      const service = pathname.slice("/ce-tools/".length);
+      const reply = await toolHost.rpc(service,await readJsonBody(req),req.headers["mcp-protocol-version"]);
+      if (!reply) { res.writeHead(202); return res.end(); }
+      return sendJson(res,200,reply);
+    }
+
     // Gate EVERY remaining endpoint behind per-boot secret + Origin validation
     if (!authorizeHttpRequest(req)) {
       return sendJson(res, 403, { ok: false, error: "Unauthorized" });
@@ -1497,6 +1503,13 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    if(pathname==="/api/native/recipients" && req.method==="GET"){
+      if(!configCap||req.headers["x-ce-config"]!==configCap||req.headers.origin)return sendJson(res,403,{ok:false});
+      const owner=accountId();
+      const rows=owner?(await workbenchSessions.list(true)).sessions:[];
+      const items=rows.filter(s=>!s.isSubagent&&s.workspace).map(s=>({thread:s.id,title:s.title,project:s.workspace,owner}));
+      return sendJson(res,200,{items});
+    }
     if (pathname === "/api/subpanel/close" && req.method === "POST") {
       const body = await readJsonBody(req);
       const pid = String(body.panelId || "");
@@ -1586,6 +1599,8 @@ const server = http.createServer(async (req, res) => {
     if (
       pathname === "/__ce_android_boot.js" ||
       pathname === "/__ce_selection.js" ||
+      pathname === "/__ce_processes.js" ||
+      pathname === "/__ce_browser.js" ||
       pathname === "/__ce_workbench.js" ||
       pathname === "/__ce_recover_fork.js" ||
       pathname === "/__ce_automations.js" ||
@@ -1660,6 +1675,21 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 403, { ok: false, error: "Forbidden origin" });
       }
       const route = pathname.slice("/api/workbench/".length);
+      if (route==="browser"&&req.method==="POST") {
+        return sendJson(res,200,await browserHost.ui(await readJsonBody(req)));
+      }
+      if (route === "idle" && req.method === "GET") {
+        const id=parsed.searchParams.get("id");
+        const views=[...uiClients].filter(c=>c.panelId==="sidebar" ||
+          shim.getPanels().get(c.panelId)?.viewType==="chatgpt.conversationEditor");
+        const activity=workbenchAutomations.runningThreads();
+        const eligible=views.length===1 && WORKBENCH_THREAD_ID.test(id) && !activity.active.includes(id) &&
+          !activity.scheduled.includes(id) && !!(await workbenchSessions.get(id))?.updatedAt;
+        return sendJson(res,200,{eligible});
+      }
+      if (route === "processes" && req.method === "GET") {
+        return sendJson(res,200,await processMonitor.sample());
+      }
       if (route === "running" && req.method === "GET") {
         return sendJson(res, 200, workbenchAutomations.runningThreads());
       }
@@ -1891,6 +1921,8 @@ const server = http.createServer(async (req, res) => {
         return {
           ...p,
           installed,
+          installedVersion: meta?.version||null,
+          services:meta?.servers||[],
           enabled,
         };
       });
@@ -1898,43 +1930,13 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === "/api/plugins/reload" && req.method === "POST") {
-      await readJsonBody(req);
-      const reloaded = reloadCodexMcpServers();
-      return sendJson(res, 200, {
-        ok: true,
-        reloaded,
+      if(!configCap||req.headers["x-ce-config"]!==configCap||req.headers.origin)return sendJson(res,403,{ok:false});
+      browserHost.refresh(await readJsonBody(req));
+      const result = await reloadCodexMcpServers();
+      return sendJson(res, result.ok ? 200 : 503, {
+        ...result,
         enabledIds: Array.from(readConfiguredMcpIds()),
       });
-    }
-
-    if (pathname === "/api/plugins/toggle" && req.method === "POST") {
-      const body = await readJsonBody(req);
-      const id = String(body.id || "").trim();
-      const enable = Boolean(body.enable);
-      const cat = readMcpCatalog();
-      const item = (cat.plugins || []).find((p) => p.id === id || p.name === id);
-      if (!item) {
-        return sendJson(res, 404, { ok: false, error: "Plugin not found in catalog" });
-      }
-      const rawDef = item.mcp || null;
-      let resolvedDef = null;
-      if (enable && rawDef) {
-        const replaceVars = (s) =>
-          String(s || "")
-            .replace(/\$PREFIX/g, PREFIX_DIR)
-            .replace(/\$HOME/g, HOME_DIR);
-        resolvedDef = {
-          command: rawDef.command ? replaceVars(rawDef.command) : undefined,
-          args: Array.isArray(rawDef.args) ? rawDef.args.map(replaceVars) : [],
-          url: rawDef.url ? replaceVars(rawDef.url) : undefined,
-          env: rawDef.env || {},
-        };
-      }
-      if (rawDef || !enable) {
-        upsertOrRemoveMcpInToml(item.id || id, enable ? resolvedDef : null);
-        reloadCodexMcpServers();
-      }
-      return sendJson(res, 200, { ok: true, enabledIds: Array.from(readConfiguredMcpIds()) });
     }
 
     res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });

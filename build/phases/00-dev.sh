@@ -51,6 +51,7 @@ if [ "$DEV_MODE" -eq 1 ]; then
     sed -i "s|<string name=\"app_name\">.*</string>|<string name=\"app_name\">$APP_NAME_DEV</string>|" "$GEN_XML"
     sed -i "s|<integer name=\"https_server_port\">.*</integer>|<integer name=\"https_server_port\">$PORT_DEV</integer>|" "$GEN_XML"
 
+    sed -i -e 's/com.ce.ide.ssh.ACCESS/com.ce.dev.ssh.ACCESS/g' -e 's/android:name="com.ce.ide.ssh"/android:name="com.ce.dev.ssh"/g' "$TARGET_MANIFEST"
     sed -i "s|package=\"$PKG\"|package=\"$PKG_DEV\"|g" "$TARGET_MANIFEST"
     sed -i "s|android:authorities=\"$PKG.updateprovider\"|android:authorities=\"$PKG_DEV.updateprovider\"|g" "$TARGET_MANIFEST"
     sed -i "s|<action android:name=\"$PKG.ACTION_TORCH\"|<action android:name=\"$PKG_DEV.ACTION_TORCH\"|g" "$TARGET_MANIFEST"

@@ -98,6 +98,29 @@ public final class RootProtection {
         return new File(context.getNoBackupFilesDir(), "ce-root-terminal");
     }
 
+    static void resetSwitch(Context context){
+        if(!busy())new File(context.getNoBackupFilesDir(),"ce-mode-changing").delete();
+    }
+    static String activeShells(File dir){
+        StringBuilder labels=new StringBuilder();
+        File[] marks=dir.listFiles((d,n)->n.matches("ce-command-[0-9]+-[0-9]+"));
+        if(marks==null)return "无法核实本机命令";
+        for(File mark:marks){
+            String[] id=mark.getName().split("-");
+            File stat=new File("/proc/"+id[2]+"/stat");
+            try(BufferedReader r=new BufferedReader(new java.io.FileReader(stat))){
+                String line=r.readLine();
+                String[] fields=line.substring(line.lastIndexOf(") ")+2).split(" ");
+                if(fields[19].equals(id[3])&&!"Z".equals(fields[0])){
+                    labels.append("本机命令 · PID ").append(id[2]).append('\n');continue;
+                }
+            }catch(Exception e){
+                if(stat.exists()){labels.append("正在核对进程 ").append(id[2]).append('\n');continue;}
+            }
+            mark.delete();
+        }
+        return labels.toString();
+    }
     public static boolean terminalEnabled(Context context) {
         return terminalFlag(context).isFile();
     }
@@ -114,7 +137,7 @@ public final class RootProtection {
                 };
                 com.ce.ide.theme.AppDialogs.builder(host)
                     .setTitle("开启任务期间保护？")
-                    .setMessage("聊天或自动化运行时保持 CPU 唤醒，并通过 ROOT 为 Codex 申请短期休眠豁免。任务结束后停止续期，可能增加耗电。不会开启 ROOT 终端。")
+                    .setMessage("聊天、自动化或 SSH 运行时保持 CPU 唤醒，并通过 ROOT 为 Codex 申请短期休眠豁免。任务结束后停止续期，可能增加耗电。不会开启 ROOT 终端。")
                     .setNegativeButton(android.R.string.cancel, (d, which) -> done.run())
                     .setOnCancelListener(d -> done.run())
                     .setPositiveButton("验证并开启", (d, which) -> new Thread(() -> {
@@ -135,16 +158,32 @@ public final class RootProtection {
                 refresh.run();
                 return true;
             }
+            File guard=new File(host.getNoBackupFilesDir(),"ce-mode-changing");
             Runnable done = () -> {
+                guard.delete();
                 busy.set(false);
                 if (!host.isFinishing() && !host.isDestroyed()) refresh.run();
             };
+            try{
+                if(!guard.createNewFile()&&!guard.isFile())throw new IOException();
+            }catch(IOException failure){
+                Toast.makeText(host,"暂时无法切换本机权限",Toast.LENGTH_LONG).show();
+                done.run();return true;
+            }
+            String running=com.ce.ide.ui.terminal.TerminalPanel.localTasks()+activeShells(guard.getParentFile());
+            if(!running.isEmpty()){
+                done.run();
+                com.ce.ide.theme.AppDialogs.builder(host).setTitle("请先结束本机任务")
+                    .setMessage(running+"\n当前权限保持不变，SSH 会话不受影响。")
+                    .setPositiveButton(android.R.string.ok,null).show();
+                return true;
+            }
             if (!on) {
                 File flag = terminalFlag(host);
                 if (!flag.delete() && flag.exists()) {
                     Toast.makeText(host, "未能关闭 ROOT 终端", Toast.LENGTH_LONG).show();
                 } else {
-                    Toast.makeText(host, "已打开的终端权限不变，请关闭原有 ROOT 标签页", Toast.LENGTH_LONG).show();
+                    Toast.makeText(host, "已切换为常规本机终端", Toast.LENGTH_LONG).show();
                 }
                 done.run();
                 return true;

@@ -16,7 +16,7 @@ public final class WakeLockHolder {
         try {
             PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
             if (pm != null) {
-                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "codex::core");
+                if(wakeLock==null) wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "codex::core");
                 wakeLock.setReferenceCounted(false);
                 wakeLock.acquire(MAX_WAKELOCK_MS);
             }

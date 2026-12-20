@@ -80,14 +80,29 @@ public class MainActivity extends Activity
     private static final int REQUEST_SHORTCUT = 8142;
     private FrameLayout rootLayout;
 
-    public void openShortcut(String address, String rows) {
+    private String currentThread="";
+    public void manageSsh(String thread,String busy) {
+        if(!hasWindowFocus())return;
+        currentThread=thread;
+        com.ce.ide.ssh.Navigation.open(this,themeManager.isDark(),thread,busy);
+    }
+
+    public void openShortcut(String address, String rows,String thread,String busy) {
         if (!hasWindowFocus()) return;
         Bundle navigation = new Bundle();
+        navigation.putString("thread",thread);
+        navigation.putString("busy",busy);
         navigation.putBinder("rows", new ShortcutDrawer.Labels(rows));
         startActivityForResult(new Intent(this, ShortcutActivity.class).putExtras(navigation)
                 .putExtra("address", address).putExtra("mode", themeManager.mode()), REQUEST_SHORTCUT);
     }
 
+    public void openRemote(String tool,String host,String identity,String path) {
+        WebView web=getWebView();
+        if(web==null)return;
+        org.json.JSONArray args=new org.json.JSONArray().put(tool).put(host).put(identity).put(path);
+        web.post(()->web.evaluateJavascript("window.__ceRemote?.(..."+args+")",null));
+    }
     public void shareChat(String title, String text) {
         if (!hasWindowFocus()) return;
         Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
@@ -98,10 +113,11 @@ public class MainActivity extends Activity
             android.widget.Toast.makeText(this, "无法分享，请尝试复制对话", android.widget.Toast.LENGTH_LONG).show();
         }
     }
+    public final com.ce.ide.ssh.FileBridge fileBridge=new com.ce.ide.ssh.FileBridge(this);
     private TerminalPanel terminalPanel;
     private final BackNavigator backNavigator = new BackNavigator();
 
-    public void positionTerminal(String path, int x, int y, int width, int height) {
+    public void positionTerminal(String path, int x, int y, int width, int height, String thread, String target) {
         android.webkit.WebView view = webViewHost == null ? null : webViewHost.getWebView();
         if (path.isEmpty() || view == null) {
             if (terminalPanel != null) terminalPanel.hide();
@@ -119,6 +135,7 @@ public class MainActivity extends Activity
         bounds.gravity = android.view.Gravity.TOP | android.view.Gravity.LEFT;
         bounds.leftMargin = view.getLeft() + Math.round(x * view.getWidth() / 10000f);
         bounds.topMargin = view.getTop() + Math.round(y * view.getHeight() / 10000f);
+        terminalPanel.target(thread, target);
         terminalPanel.place(bounds);
     }
 
@@ -396,13 +413,14 @@ public class MainActivity extends Activity
         if (terminalPanel != null) terminalPanel.refreshLayer();
         org.json.JSONObject data = new org.json.JSONObject();
         try {
-            for (String key : new String[]{"gpu", "wake", "audio", "location", "overlay"}) {
+            for (String key : new String[]{"gpu", "wake", "wakeSsh", "audio", "location", "overlay"}) {
                 data.put(key, BackgroundProtection.prefs(this).getBoolean(key, false));
             }
             data.put("battery", exempt());
             data.put("notify", getSystemService(android.app.NotificationManager.class).areNotificationsEnabled());
             RootProtection.describe(this, data);
             com.ce.ide.core.TaskProtection.describe(this, data);
+            com.ce.ide.core.WakeProtection.describe(data);
             data.put("busy", pendingOption != null || RootProtection.busy());
             view.evaluateJavascript("window.__ceOptions?.(" + data + ")", null);
         } catch (org.json.JSONException error) {
@@ -426,6 +444,10 @@ public class MainActivity extends Activity
         if (pendingOption != null || key.isEmpty()) {
             refreshOptions();
             return;
+        }
+        if(key.startsWith("wake.")){
+            com.ce.ide.core.WakeProtection.action(key.substring(5));
+            refreshOptions();return;
         }
         if (RootProtection.request(this, key, on, this::refreshOptions)) return;
         pendingOption = key;
@@ -462,7 +484,7 @@ public class MainActivity extends Activity
                         return;
                     }
                     break;
-                case "gpu": case "wake": case "audio": break;
+                case "gpu": case "wake": case "wakeSsh": case "audio": break;
                 default: pendingOption = null; refreshOptions(); return;
             }
             finishOption(on);
@@ -624,6 +646,13 @@ public class MainActivity extends Activity
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if(requestCode==com.ce.ide.ssh.FileBridge.PICK){
+            fileBridge.picked(resultCode,data);return;
+        }
+        if((requestCode==REQUEST_SHORTCUT||requestCode==com.ce.ide.ssh.Ssh.MANAGE)&&resultCode==RESULT_OK&&data!=null&&data.hasExtra("tool")){
+            openRemote(data.getStringExtra("tool"),data.getStringExtra("host"),data.getStringExtra("identity"),"");
+            return;
+        }
         if (requestCode == REQUEST_SHORTCUT) {
             WebView web = getWebView();
             if (resultCode == RESULT_OK && web != null) {

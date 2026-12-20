@@ -133,11 +133,32 @@ public final class AndroidBridge {
     }
 
     @JavascriptInterface
-    public boolean openShortcutAuth(String token, String address, String rows) {
+    public boolean remoteFilesAuth(String token,String callback,String request) {
+        if(!isAuthorized(token)||callback==null||!callback.matches("sftp_[a-zA-Z0-9_-]+")||request==null)return false;
+        MainActivity host=MainActivity.activeActivity;
+        if(host==null)return false;
+        host.fileBridge.request(request,result->{
+            if(isAuthorized(token)&&host==MainActivity.activeActivity)emitPluginCallback(callback,result);
+        });
+        return true;
+    }
+
+    @JavascriptInterface
+    public boolean manageSsh(String token,String thread,String busy) {
+        if(!isAuthorized(token))return false;
+        mainHandler.post(()->{
+            MainActivity host=MainActivity.activeActivity;
+            if(host!=null&&host.hasWindowFocus()&&isAuthorized(token))host.manageSsh(thread,busy);
+        });
+        return true;
+    }
+
+    @JavascriptInterface
+    public boolean openShortcutAuth(String token, String address, String rows,String thread,String busy) {
         if (!isAuthorized(token) || !com.ce.ide.ui.ShortcutActivity.allowed(address)) return false;
         mainHandler.post(() -> {
             MainActivity host = MainActivity.activeActivity;
-            if (host != null && isAuthorized(token)) host.openShortcut(address, rows);
+            if (host != null && isAuthorized(token)) host.openShortcut(address, rows,thread,busy);
         });
         return true;
     }
@@ -189,12 +210,13 @@ public final class AndroidBridge {
 
     /** The main WebView can place the renderer but cannot send shell input. */
     @JavascriptInterface
-    public boolean positionTerminal(String token, String workspacePath, int x, int y, int width, int height) {
+    public boolean positionTerminal(String token, String workspacePath, int x, int y, int width, int height, String thread, String target) {
+        if (thread==null || thread.length()>256 || target==null || target.length()>16384) return false;
         if (!isAuthorized(token) || workspacePath == null || workspacePath.length() > 4096
                 || workspacePath.indexOf('\0') >= 0) return false;
         if (!workspacePath.isEmpty() && (x < 0 || y < 0 || width <= 0 || height <= 0
                 || width > 10000 - x || height > 10000 - y)) return false;
-        return ui.positionTerminal(workspacePath, x, y, width, height);
+        return ui.positionTerminal(workspacePath, x, y, width, height, thread, target);
     }
 
     @JavascriptInterface
@@ -328,6 +350,12 @@ public final class AndroidBridge {
                 }
             }
         });
+    }
+
+    @JavascriptInterface
+    public void checkPluginUpdatesAsync(String authToken,String callbackId) {
+        if(!isAuthorized(authToken))return;
+        new Thread(()->emitPluginCallback(callbackId,PluginRelease.refresh(appContext)),"CePluginUpdates").start();
     }
 
     @JavascriptInterface

@@ -1,7 +1,11 @@
 package com.ce.ide.ui.terminal;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.content.Context;
+import android.widget.*;
+import com.ce.ide.ssh.Ssh;
+import com.ce.ide.core.RootProtection;
+import org.json.JSONArray;
 import android.net.Uri;
 import android.widget.FrameLayout;
 import android.os.Environment;
@@ -44,7 +48,11 @@ public final class TerminalPanel {
     private final FrameLayout parent;
     private final String path;
     private final Runnable onClose;
-    private AlertDialog prompt;
+    private String thread="";
+    private JSONObject pendingHost;
+    private int pendingTab;
+    private String pendingInstance;
+    private static final java.util.Map<File,Tab> lastViewed=new java.util.HashMap<>();
 
     public TerminalPanel(Activity host, FrameLayout parent, String path, Runnable onClose) {
         this.host = host;
@@ -61,10 +69,12 @@ public final class TerminalPanel {
         if (web.getParent() == null) parent.addView(web, bounds);
         else web.setLayoutParams(bounds);
         web.setVisibility(android.view.View.VISIBLE);
+        if(current!=null&&current.owner!=this)attach(current);
     }
 
     public void hide() {
         if (web == null || closed) return;
+        if(current!=null&&current.owner==this)current.owner=null;
         web.clearFocus();
         web.setVisibility(android.view.View.INVISIBLE);
     }
@@ -100,6 +110,7 @@ public final class TerminalPanel {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private static final java.util.List<Tab> tabs = new java.util.ArrayList<>();
+    private static final java.util.Set<Process> ending=java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static int sequence;
     private Tab current;
     private Size geometry;
@@ -148,28 +159,12 @@ public final class TerminalPanel {
             return;
         }
 
+        confirmed=true;
         buildWebView();
-        for (Tab tab : tabs) if (tab.workspace.equals(workspace)) {
-            confirmed = true;
-            return;
-        }
-        prompt = com.ce.ide.theme.AppDialogs.builder(host)
-                .setTitle(tr("打开本地终端？", "Open local terminal?"))
-                .setMessage(workspace.getAbsolutePath() + "\n\n" + tr(
-                        "终端命令以应用权限运行。返回后继续运行，关闭标签才结束。",
-                        "Terminal commands run with the app’s permissions. Sessions continue until you close their tabs."))
-                .setNegativeButton(android.R.string.cancel, (dialog, which) -> finish())
-                .setPositiveButton(tr("打开终端", "Open terminal"), (dialog, which) -> {
-                    confirmed = true;
-                    startWhenReady();
-                })
-                .setOnCancelListener(dialog -> finish())
-                .create();
-        prompt.show();
-        prompt.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
     }
 
-    private File validatedWorkspace(String requested) throws IOException {
+    private File validatedWorkspace(String requested) throws IOException {return validatedWorkspace(host,requested);}
+    private static File validatedWorkspace(Context host,String requested) throws IOException {
         if (requested == null || requested.isEmpty() || requested.length() > 4096) throw new IOException();
         File requestedPath = new File(requested);
         if (!requestedPath.isAbsolute()) throw new IOException();
@@ -299,7 +294,7 @@ public final class TerminalPanel {
                 case "input":
                     if (current == null || packet.optInt("id") != current.id || !current.active) return;
                     byte[] data = packet.optString("data").getBytes(StandardCharsets.UTF_8);
-                    if (data.length == 0 || data.length > INPUT_LIMIT || !current.inputs.offer(data)) {
+                    if (data.length == 0 || data.length > INPUT_LIMIT || !current.user(data)) {
                         send("inputRejected", true);
                     }
                     break;
@@ -307,11 +302,10 @@ public final class TerminalPanel {
                     if (current != null && packet.optInt("id") == current.id) current.pump();
                     break;
                 case "new":
-                    if (confirmed && geometryReady) attach(new Tab(this));
+                    if (confirmed && geometryReady) chooseTarget();
                     break;
                 case "select":
-                    if (current == null) return;
-                    for (Tab tab : tabs) if (tab.workspace.equals(workspace) && tab.id == packet.optInt("id")) {
+                    for (Tab tab : tabs) if ((tab.workspace.equals(workspace)||tab==current) && tab.id == packet.optInt("id")) {
                         if (tab != current) attach(tab);
                         break;
                     }
@@ -319,31 +313,31 @@ public final class TerminalPanel {
                 case "end":
                     if (current == null) return;
                     Tab target = current;
-                    com.ce.ide.theme.AppDialogs.builder(host).setMessage(tr("结束终端 #", "End terminal #") + target.id + "?")
+                    com.ce.ide.theme.AppDialogs.builder(host).setMessage(tr("结束终端 #", "End terminal #") + target.id + "?\n"+
+                        (target.sessionName!=null?tr("只断开连接，服务器上的 tmux 程序可能仍会继续。","Detach only. Remote tmux jobs may continue."):
+                        tr("运行中的程序可能会中断。","Running tasks may be interrupted.")))
                         .setNegativeButton(android.R.string.cancel, null)
                         .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                            target.take(true);
+                            target.recording.stop();
                             target.closed = true;
                             target.owner = null;
                             target.stopProcess();
                             tabs.remove(target);
+                            lastViewed.remove(target.workspace,target);
                             current = null;
                             Tab next = previous();
                             if (next == null) finish(); else attach(next);
                         }).show();
                     break;
                 case "share":
-                    if (current == null) return;
-                    Tab selected = current;
-                    if (selected.shared) { selected.shared = false; renderTabs(); break; }
-                    com.ce.ide.theme.AppDialogs.builder(host).setTitle("AI · #" + selected.id)
-                        .setMessage(tr("允许本机 Codex 读取此标签的近期输出并输入命令，直到关闭共享或结束标签。请留意输出中的敏感信息。",
-                            "Allow local Codex to read recent output and enter commands until sharing is disabled or this tab ends. Output may include sensitive data."))
-                        .setNegativeButton(android.R.string.cancel, null)
-                        .setPositiveButton(android.R.string.ok, (dialog, which) -> {
-                            selected.shared = true;
-                            startBridge();
-                            renderTabs();
-                        }).show();
+                    if(current!=null)permissions(current);
+                    break;
+                case "take":
+                    if(current!=null)current.take(false);
+                    break;
+                case "details":
+                    if(current!=null)details(current);
                     break;
                 case "close":
                     finish();
@@ -369,6 +363,8 @@ public final class TerminalPanel {
     }
 
     private Tab previous() {
+        Tab viewed=lastViewed.get(workspace);
+        if(viewed!=null&&!viewed.closed&&tabs.contains(viewed))return viewed;
         for (int i = tabs.size() - 1; i >= 0; i--) {
             Tab tab = tabs.get(i);
             if (tab.workspace.equals(workspace)) return tab;
@@ -378,13 +374,16 @@ public final class TerminalPanel {
 
     private void startWhenReady() {
         if (closed || !confirmed || !geometryReady || current != null) return;
+        if (openPending())return;
         Tab tab = previous();
+        if(tab==null&&RootProtection.busy())return;
         attach(tab == null ? new Tab(this) : tab);
     }
 
     private void attach(Tab tab) {
         if (current != null) current.owner = null;
         current = tab;
+        lastViewed.put(tab.workspace,tab);
         tabs.remove(tab);
         tabs.add(tab);
         tab.owner = this;
@@ -395,34 +394,40 @@ public final class TerminalPanel {
         send("active", tab.active);
         synchronized (tab) { tab.cursor = tab.first; tab.inFlight = false; }
         tab.pump();
-        if (!tab.started) {
-            tab.started = true;
-            new Thread(tab::runPty, "CeTerminalOutput").start();
-        }
+        tab.start();
     }
 
     private void renderTabs() {
         org.json.JSONArray list = new org.json.JSONArray();
-        for (Tab tab : tabs) if (workspace.equals(tab.workspace)) {
+        for (Tab tab : tabs) if (workspace.equals(tab.workspace)||current==tab) {
             org.json.JSONArray item = new org.json.JSONArray();
-            item.put(tab.id).put(tab.shared).put(tab.ai);
+            item.put(tab.id).put(tab.access.shared()).put(tab.ai).put(tab.name)
+                .put(!tab.access.writer().isEmpty()).put(tab.ended).put(tab.privateMode)
+                .put(tab.events.peekLast()==null?"":tab.events.peekLast().split("\\n",2)[0]);
             list.put(item);
         }
         send("tabs", list);
     }
 
+    private static final class Input {
+        final byte[] data;
+        final Access.Ticket ticket;
+        final String note;
+        Input(byte[] d,Access.Ticket t,String n){data=d;ticket=t;note=n;}
+    }
     private static final class Tab {
         final android.content.Context context;
         final File workspace;
         final int id = ++sequence;
         final Handler main = new Handler(Looper.getMainLooper());
         final Object processLock = new Object();
-        final ArrayBlockingQueue<byte[]> inputs = new ArrayBlockingQueue<>(1);
+        final ArrayBlockingQueue<Input> inputs = new ArrayBlockingQueue<>(2);
         volatile Size requestedSize;
         volatile Process process;
         volatile boolean closed;
-        TerminalPanel owner;
-        boolean shared, ai, active, started;
+        volatile TerminalPanel owner;
+        boolean ai, started;
+        volatile boolean active;
         final Runnable clearIndicator = () -> {
             ai = false;
             for (Tab visible : tabs) if (visible.owner != null) visible.owner.renderTabs();
@@ -433,10 +438,141 @@ public final class TerminalPanel {
         long first, cursor;
         boolean inFlight, scheduled;
 
+        private volatile Ssh.Stream remoteStream;
+        private final boolean rootMode;
+        private final String hostId;
+        private final JSONObject remote;
+        private final JSONObject requester;
+        private final String creator;
+        private String name;
+        private volatile String identity,cwd;
+        private final Access access=new Access();
+        private final Recording recording;
+        private final PrivatePrompt prompts=new PrivatePrompt();
+        private final java.util.ArrayDeque<String> events=new java.util.ArrayDeque<>();
+        private volatile boolean privateMode,ended;
+        private volatile int exit=-1;
+        private final String instance=java.util.UUID.randomUUID().toString();
+        private final String tmuxId="ce-"+java.util.UUID.randomUUID().toString().replace("-","");
+        private volatile String sessionName,account="";
         Tab(TerminalPanel activity) {
-            context = activity.host.getApplicationContext();
-            workspace = activity.workspace;
-            lastStatus = tr("正在启动…", "Starting…");
+            this(activity.host,activity.workspace,null,null);
+        }
+        Tab(android.content.Context ctx,File ws,JSONObject dest,JSONObject agent){
+            context=ctx.getApplicationContext();workspace=ws;
+            recording=new Recording(context);
+            remote=dest;requester=agent;
+            if(agent==null&&dest!=null)sessionName=dest.optString("recoverSession",null);
+            hostId=dest==null?"":dest.optString("id");
+            creator=agent==null?"":agent.optString("thread");
+            rootMode=dest==null&&RootProtection.terminalEnabled(context);
+            cwd=dest==null?workspace.getAbsolutePath():dest.optString("cwd",dest.optString("dir"));
+            identity=dest==null?"":dest.optString("identity");
+            name=dest==null?(rootMode?"ROOT":tr("本机","Local")):dest.optString("name","SSH");
+            lastStatus=tr("正在启动…","Starting…");
+            requestedSize=new Size(80,24);
+        }
+        void start(){
+            if(started||closed)return;
+            started=true;
+            new Thread(remote==null?this::runPty:this::runSsh,"CeTerminalOutput").start();
+        }
+        void log(String note){
+            if(!privateMode&&recording.active())recording.append(("\n["+note+"]\n").getBytes(StandardCharsets.UTF_8));
+            if(events.size()>=150)events.removeFirst();
+            events.addLast(java.text.DateFormat.getTimeInstance().format(new java.util.Date())+" · "+note);
+            if(owner!=null)owner.renderTabs();
+        }
+        void take(boolean stop){
+            if(stop)access.remove(null);else access.take();
+            inputs.removeIf(item->item.ticket!=null);
+            ai=false;
+            if(owner!=null)owner.renderTabs();
+        }
+        void privacy(){
+            privateMode=true;recording.stop();take(true);
+            log(tr("私密输入 · 已停止共享","Private input · sharing stopped"));
+        }
+        boolean user(byte[] data){
+            if(!access.writer().isEmpty())take(false);
+            return inputs.offer(new Input(data,null,null));
+        }
+        boolean allowed(Input item){
+            return !closed && !ended && (remote!=null||rootMode==RootProtection.terminalEnabled(context))
+                &&(item.ticket==null||access.valid(item.ticket,true));
+        }
+        void delivered(Input item){
+            main.post(()->{
+                if(closed)return;
+                if(item.ticket==null){
+                    send("inputWritten",true);
+                    if(!"user".equals(lastInput)){lastInput="user";log(tr("用户输入","User input"));}
+                }else{
+                    lastInput=item.ticket.grant.thread;
+                    log("AI "+lastInput.substring(0,8)+" · "+tr("已发送，结果待确认","Sent, status unconfirmed")+
+                        (item.note==null||privateMode?"":"\n"+item.note));
+                }
+            });
+        }
+        String lastInput="";
+        void runSsh(){
+            Thread writer=null;
+            try{
+                JSONObject req=new JSONObject().put("op","pty").put("host",hostId).put("identity",identity)
+                        .put("cwd",cwd).put("cols",requestedSize.cols).put("rows",requestedSize.rows)
+                        .put("session",sessionName==null?tmuxId:sessionName).put("resume",sessionName!=null);
+                if(requester!=null)Ssh.asAgent(req,requester);
+                if(closed||requester!=null&&!access.shared())return;
+                try(Ssh.Stream stream=Ssh.Stream.open(context,req)){
+                    remoteStream=stream;
+                    if(closed)return;
+                    for(;;){
+                        int kind=stream.next();
+                        if(kind==4){
+                            JSONObject reply=new JSONObject(stream.value());
+                            identity=reply.getString("identity");
+                            cwd=reply.optString("cwd");
+                            sessionName=reply.optString("session",null);
+                            account=reply.optString("account");
+                            name=reply.optString("name",name);
+                            main.post(()->{
+                                if(closed)return;
+                                send("status","");send("active",true);
+                                log(tr("SSH 已连接","SSH connected"));
+                            });
+                            writer=new Thread(()->writeRemote(stream),"CeRemoteInput");
+                            writer.start();
+                        }else if(kind==3){
+                            exit=Integer.parseInt(stream.value());
+                            finished(exit<0?tr("连接中断，结果待确认","Disconnected, outcome unknown"):tr("已退出 · ","Exited · ")+exit);
+                            break;
+                        }else if(kind==1||kind==2)append(stream.data);
+                    }
+                }
+            }catch(Exception e){
+                if(!closed)finished(e instanceof IOException&&e.getMessage()!=null&&e.getMessage().matches("^[\\u4e00-\\u9fff].*")?
+                    e.getMessage():tr("SSH 连接中断，结果待确认","SSH disconnected, outcome unknown"));
+            }finally{
+                remoteStream=null;
+                if(writer!=null)writer.interrupt();
+            }
+        }
+        private void writeRemote(Ssh.Stream stream){
+            Size applied=null;
+            try{
+                while(!closed&&remoteStream==stream){
+                    Input item=inputs.poll(250,TimeUnit.MILLISECONDS);
+                    if(item!=null&&allowed(item)){
+                        stream.send(1,item.data);delivered(item);
+                    }
+                    Size size=requestedSize;
+                    if(!size.matches(applied)){
+                        stream.send(2,java.nio.ByteBuffer.allocate(8).putInt(size.cols).putInt(size.rows).array());
+                        applied=size;
+                    }
+                }
+            }catch(InterruptedException e){Thread.currentThread().interrupt();}
+            catch(IOException e){stream.close();}
         }
 
         String tr(String zh, String en) {
@@ -444,13 +580,23 @@ public final class TerminalPanel {
         }
 
         synchronized void append(byte[] chunk) {
+            if(!privateMode&&prompts.matches(chunk)){
+                privateMode=true;recording.stop();
+                access.remove(null);
+                inputs.removeIf(i->i.ticket!=null);
+                main.post(()->{ai=false;log(tr("敏感输入 · 已停止共享","Private input · sharing stopped"));});
+            }
+            if(!privateMode){
+                access.log.append(chunk);
+                if(recording.active())recording.append(chunk);
+            }
             history.add(chunk);
             bytes += chunk.length;
             while (bytes > 512 * 1024) {
                 bytes -= history.remove().length;
                 first++;
             }
-            if (!scheduled && !inFlight) {
+            if (owner!=null && !scheduled && !inFlight) {
                 scheduled = true;
                 main.post(() -> {
                     synchronized (Tab.this) {
@@ -503,7 +649,8 @@ public final class TerminalPanel {
                 Size initial = requestedSize;
                 // This fixed command runs in the slave PTY. No workspace or WebView input is
                 // interpolated into it. All subsequent keystrokes go to the PTY unchanged.
-                boolean root = com.ce.ide.core.RootProtection.terminalEnabled(context);
+                boolean root=rootMode;
+                if(root!=RootProtection.terminalEnabled(context))throw new IOException();
                 ProcessBuilder builder = new ProcessBuilder(script.getPath(), "-q", "-f", "-e", "-c",
                         "\"$PREFIX/bin/stty\" rows \"$CE_TERM_ROWS\" cols \"$CE_TERM_COLS\"; "
                                 + "\"$PREFIX/bin/tty\" > \"$CE_TERM_CONTROL/tty\"; "
@@ -538,6 +685,7 @@ public final class TerminalPanel {
                 }
                 if (!closed) {
                     int result = session.waitFor();
+                    exit=result;
                     finished(tr("终端已退出（代码 ", "Terminal exited (code ") + result + ")");
                 }
             } catch (IOException err) {
@@ -580,13 +728,11 @@ public final class TerminalPanel {
             long nextAttemptAt = 0;
             try (OutputStream pipe = session.getOutputStream()) {
                 while (!closed && session.isAlive()) {
-                    byte[] data = inputs.poll(70, TimeUnit.MILLISECONDS);
-                    if (data != null) {
-                        pipe.write(data);
+                    Input item=inputs.poll(250,TimeUnit.MILLISECONDS);
+                    if (item!=null&&allowed(item)) {
+                        pipe.write(item.data);
                         pipe.flush();
-                        main.post(() -> {
-                            if (session == process && session.isAlive()) send("inputWritten", true);
-                        });
+                        delivered(item);
                     }
                     Size pending = requestedSize;
                     if (!pending.matches(applied)) {
@@ -639,6 +785,9 @@ public final class TerminalPanel {
         private void finished(String message) {
             main.post(() -> {
                 inputs.clear();
+                ended=true;access.log.signal();
+                log(message);
+                recording.stop();
                 lastStatus = message;
                 send("active", false);
                 send("status", message);
@@ -646,6 +795,8 @@ public final class TerminalPanel {
         }
 
         private void stopProcess() {
+            Ssh.Stream link=remoteStream;
+            if(link!=null)new Thread(link::close,"CeRemoteStop").start();
             Process old;
             synchronized (processLock) {
                 old = process;
@@ -653,6 +804,7 @@ public final class TerminalPanel {
             }
             inputs.clear();
             if (old == null) return;
+            if(old.isAlive())ending.add(old);
             Thread stop = new Thread(() -> {
                 old.destroy();
                 try {
@@ -661,81 +813,387 @@ public final class TerminalPanel {
                     old.destroyForcibly();
                     Thread.currentThread().interrupt();
                 }
+                finally{if(!old.isAlive())ending.remove(old);}
             }, "CeTerminalStop");
             stop.start();
         }
 
     }
 
-    private static void startBridge() {
-        if (listening) return;
-        listening = true;
-        Handler ui = new Handler(Looper.getMainLooper());
-        new Thread(() -> {
-            int uid = android.os.Process.myUid();
-            try (android.net.LocalServerSocket server = new android.net.LocalServerSocket("ce-tabs-" + uid)) {
-                for (;;) {
-                    try (android.net.LocalSocket peer = server.accept()) {
-                        if (peer.getPeerCredentials().getUid() != uid) continue;
-                        peer.setSoTimeout(4000);
-                        java.io.DataInputStream input = new java.io.DataInputStream(peer.getInputStream());
-                        int length = input.readInt();
-                        if (length <= 0 || length > INPUT_LIMIT * 4) continue;
-                        byte[] body = new byte[length];
-                        input.readFully(body);
-                        JSONObject request = new JSONObject(new String(body, StandardCharsets.UTF_8));
-                        File cwd = new File(request.getString("cwd")).getCanonicalFile();
-                        java.util.concurrent.FutureTask<String> task =
-                            new java.util.concurrent.FutureTask<>(() -> handleRequest(request, cwd));
-                        ui.post(task);
-                        peer.getOutputStream().write(task.get().getBytes(StandardCharsets.UTF_8));
-                    } catch (Exception error) {
-                        android.util.Log.w("CeTerminal", "Local terminal request failed");
-                    }
-                }
-            } catch (IOException error) {
-                ui.post(() -> {
-                    listening = false;
-                    for (Tab tab : tabs) {
-                        tab.shared = false;
-                        if (tab.owner != null) {
-                            tab.owner.renderTabs();
-                            tab.send("status", tab.tr("共享不可用", "Sharing unavailable"));
-                        }
-                    }
-                });
+    public void target(String thread,String request) {
+        this.thread=thread==null?"":thread;
+        if(request==null||request.isEmpty())return;
+        try {
+            JSONObject r=new JSONObject(request);
+            if(r.has("tab")){pendingInstance=r.getString("instance");pendingTab=r.getInt("tab");}
+            else if(!r.optString("id").isEmpty()&&!r.optString("identity").isEmpty()){
+                pendingHost=new JSONObject().put("id",r.getString("id")).put("identity",r.getString("identity"))
+                    .put("cwd",r.optString("cwd")).put("name",r.optString("name","SSH"));
             }
-        }, "CeTabBridge").start();
+            else return;
+            if(geometryReady)openPending();
+        }catch(JSONException bad){send("status",tr("终端目标无效","Target unavailable"));}
+    }
+    private boolean openPending(){
+        if(pendingTab!=0){
+            int id=pendingTab;pendingTab=0;
+            for(Tab tab:tabs)if(tab.id==id&&tab.instance.equals(pendingInstance)&&tab.workspace.equals(workspace)){
+                attach(tab);return true;
+            }
+            send("status",tr("标签已失效","Tab unavailable"));return true;
+        }
+        if(pendingHost==null)return false;
+        JSONObject dest=pendingHost;pendingHost=null;
+        attach(new Tab(host,workspace,dest,null));return true;
+    }
+    private android.app.AlertDialog.Builder dialog(String title){
+        return com.ce.ide.theme.AppDialogs.builder(host).setTitle(title);
+    }
+    private void chooseTarget(){
+        workers.execute(()->{
+            JSONArray hosts=new JSONArray();
+            try{hosts=Ssh.hosts(host,null);}catch(Exception e){main.post(()->send("status","无法读取主机列表"));}
+            java.util.List<JSONObject> choices=new java.util.ArrayList<>();
+            java.util.List<String> labels=new java.util.ArrayList<>();
+            labels.add(tr("本机","Local")+" · "+(RootProtection.terminalEnabled(host)?"ROOT":tr("常规","Standard")));
+            for(int i=0;i<hosts.length();i++){
+                JSONObject item=hosts.optJSONObject(i);
+                choices.add(item);
+                labels.add(item.optString("name")+"\n"+item.optString("user")+"@"+item.optString("address")+" · "+item.optInt("port"));
+                JSONArray recover=item.optJSONArray("recover");
+                for(int j=0;recover!=null&&j<recover.length();j++){
+                    try{
+                        JSONObject saved=recover.getJSONObject(j);
+                        choices.add(new JSONObject(item.toString()).put("recoverSession",saved.getString("session"))
+                            .put("cwd",saved.optString("cwd")));
+                        labels.add("接回 tmux · "+item.optString("name")+"\n"+
+                            java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(saved.getLong("time")))+" · "+saved.getString("session").substring(3,9));
+                    }catch(JSONException ignored){}
+                }
+            }
+            labels.add(tr("SSH 管理","SSH hosts"));
+            labels.add(tr("历史记录","History"));
+            main.post(()->{
+                if(closed)return;
+                dialog(tr("新建终端","New terminal")).setItems(labels.toArray(new String[0]),(d,index)->{
+                    if(index==0){
+                        if(RootProtection.busy())return;
+                        attach(new Tab(this));
+                    }else if(index==choices.size()+2)history();
+                    else if(index>choices.size())((com.ce.ide.ui.MainActivity)host).manageSsh(thread,"");
+                    else attach(new Tab(host,workspace,choices.get(index-1),null));
+                }).show();
+            });
+        });
+    }
+    private void permissions(Tab tab){
+        if(tab.closed)return;
+        java.util.List<String> labels=new java.util.ArrayList<>();
+        java.util.List<Runnable> commands=new java.util.ArrayList<>();
+        labels.add(tr("选择对话或项目","Choose chat or project"));
+        commands.add(()->grantDialog(tab));
+        for(Access.Grant g:tab.access.snapshot()){
+            labels.add(tr("撤回 · ","Revoke · ")+g.title+(tab.access.writer().equals(g.thread)?" · 可操作":" · 只读")+
+                (g.last==0?"":"\n"+java.text.DateFormat.getTimeInstance().format(new java.util.Date(g.last))));
+            commands.add(()->{tab.access.remove(g.key);renderTabs();});
+        }
+        if(tab.access.shared()){
+            labels.add(tr("停止全部共享","Revoke all"));commands.add(()->tab.take(true));
+        }
+        labels.add(tab.privateMode?tr("退出私密输入","End private input"):tr("私密输入 · 停止共享","Private input · stop sharing"));
+        commands.add(()->{
+            if(tab.privateMode){tab.privateMode=false;tab.take(true);tab.log(tr("已退出私密输入","Private input ended"));}
+            else tab.privacy();
+        });
+        if(!tab.privateMode&&!tab.ended){
+            labels.add(tab.recording.active()?"停止本机加密记录":"开启本机加密记录");
+            commands.add(()->{
+                if(tab.recording.active()){tab.recording.stop();tab.log("已停止记录");return;}
+                dialog("记录此后的命令与输出").setItems(new String[]{"保留 1 天","保留 7 天","保留 30 天"},(d,n)->{
+                    if(!tab.closed&&!tab.privateMode&&!tab.ended){
+                        tab.recording.start(tab.name+" · #"+tab.id,new int[]{1,7,30}[n]);
+                        tab.log("已开启加密记录 · 输入敏感信息前请切换私密输入");
+                    }
+                }).show();
+            });
+        }
+        labels.add("历史记录");commands.add(this::history);
+        labels.add(tr("仅引用一次近期输出","Quote recent output once"));
+        commands.add(()->quote(tab));
+        dialog(tab.name+" · #"+tab.id).setItems(labels.toArray(new String[0]),(d,i)->commands.get(i).run()).show();
+    }
+    private void quote(Tab tab){
+        if(tab.privateMode)return;
+        byte[] data=tab.access.log.recent(8192);
+        String output=new String(data,Math.max(0,data.length-8192),Math.min(8192,data.length),StandardCharsets.UTF_8);
+        EditText edit=new EditText(host);edit.setMaxLines(12);
+        edit.setText(output.replaceAll("\033\\[[0-?]*[ -/]*[@-~]",""));
+        String expected=thread;
+        dialog(tr("检查后加入草稿","Review before adding")).setView(edit).setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton(tr("添加到对话","Add to chat"),(d,i)->{
+                if(closed||!thread.equals(expected))return;
+                WebView v=((com.ce.ide.ui.MainActivity)host).getWebView();
+                if(v!=null)v.evaluateJavascript("window.__ceTerminalQuote?.("+JSONObject.quote(edit.getText().toString())+")",null);
+            }).show();
+    }
+    private void grantDialog(Tab tab){
+        workers.execute(()->{
+            try{
+                JSONArray items=Ssh.recipients(thread);
+                if(items.length()==0)throw new IOException();
+                String[] titles=new String[items.length()];
+                for(int i=0;i<titles.length;i++){
+                    JSONObject o=items.getJSONObject(i);
+                    titles[i]=o.optString("title")+" · "+o.optString("project");
+                }
+                main.post(()->{
+                    if(closed||tab.closed)return;
+                    LinearLayout layout=new LinearLayout(host);
+                    layout.setOrientation(LinearLayout.VERTICAL);
+                    Spinner picker=new Spinner(host);
+                    picker.setAdapter(new ArrayAdapter<>(host,android.R.layout.simple_spinner_dropdown_item,titles));
+                    layout.addView(picker);
+                    CheckBox all=new CheckBox(host),control=new CheckBox(host),history=new CheckBox(host);
+                    all.setText(tr("允许同一项目其他对话查看","Allow project-wide reading"));
+                    control.setText(tr("允许所选对话输入与中断","Allow input and interrupt"));
+                    history.setText(tr("附带近期输出","Include recent output"));
+                    history.setEnabled(!tab.privateMode);
+                    layout.addView(all);layout.addView(control);layout.addView(history);
+                    dialog(tr("共享终端 · #","Share tab #")+tab.id).setView(layout)
+                        .setNegativeButton(android.R.string.cancel,null)
+                        .setPositiveButton(tr("共享","Share"),(d,i)->{
+                            if(tab.closed||closed)return;
+                            try{
+                                if(tab.privateMode)tab.take(true);
+                                tab.privateMode=false;
+                                tab.access.grant(items.getJSONObject(picker.getSelectedItemPosition()),all.isChecked(),control.isChecked(),history.isChecked());
+                                renderTabs();
+                            }catch(Exception e){send("status",tr("共享失败","Sharing failed"));}
+                        }).show();
+                });
+            }catch(Exception e){main.post(()->send("status",tr("请先登录并打开项目对话","Open a signed-in project chat first")));}
+        });
+    }
+    private void history(){
+        java.util.List<Recording> active=new java.util.ArrayList<>();
+        for(Tab t:tabs)active.add(t.recording);
+        Recording.list(host,active);
+    }
+    private void details(Tab tab){
+        StringBuilder info=new StringBuilder(tab.lastStatus==null?"":tab.lastStatus);
+        if(tab.recording.active())info.append("\n本机加密记录已开启");
+        if(!tab.account.isEmpty())info.append("\n").append(tab.account);
+        if(tab.sessionName!=null)info.append("\ntmux · ").append(tab.sessionName);
+        if(!tab.creator.isEmpty())info.append("\nAI · ").append(tab.creator);
+        if(!tab.access.writer().isEmpty())info.append("\n操作中 · ").append(tab.access.writer());
+        for(String entry:tab.events)info.append('\n').append(entry);
+        android.app.AlertDialog.Builder b=dialog(tab.name+" · #"+tab.id).setMessage(info)
+            .setNegativeButton(android.R.string.cancel,null);
+        if(tab.remote!=null){
+            b.setNeutralButton(tr("在文件中打开","Open files"),(d,i)->{
+                EditText path=new EditText(host);
+                path.setHint(tr("留空使用主机默认目录","Leave empty for default folder"));
+                path.setText(tab.cwd);
+                dialog(tr("选择远程目录","Choose remote directory")).setView(path)
+                    .setPositiveButton(android.R.string.ok,(dd,n)->((com.ce.ide.ui.MainActivity)host)
+                        .openRemote("files",tab.hostId,tab.identity,path.getText().toString()))
+                    .setNegativeButton(android.R.string.cancel,null).show();
+            });
+            if(tab.ended)b.setPositiveButton(tab.sessionName!=null?"接回 tmux":"重连 · 新会话",(d,i)->{
+                try{
+                    JSONObject target=new JSONObject().put("id",tab.hostId).put("identity",tab.identity)
+                        .put("cwd",tab.cwd).put("name",tab.name);
+                    Tab next=new Tab(host,workspace,target,null);
+                    next.sessionName=tab.sessionName;
+                    attach(next);
+                }catch(Exception e){send("status","无法重新连接");}
+            });
+        }
+        b.show();
     }
 
-    private static String handleRequest(JSONObject request, File cwd) {
-        String verb = request.optString("verb");
-        org.json.JSONArray ids = new org.json.JSONArray();
-        for (Tab tab : tabs) {
-            if (!tab.shared || tab.closed || !cwd.equals(tab.workspace)) continue;
-            ids.put(tab.id);
-            if (tab.id != request.optInt("id")) continue;
-            String result;
-            if ("read".equals(verb)) {
-                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-                synchronized (tab) {
-                    for (byte[] chunk : tab.history) out.write(chunk, 0, chunk.length);
+    private static final Handler ui=new Handler(Looper.getMainLooper());
+    private static volatile Process core;
+    private static volatile int serverPid;
+    private static final java.util.concurrent.ExecutorService workers=java.util.concurrent.Executors.newCachedThreadPool();
+    private static final java.util.concurrent.Semaphore slots=new java.util.concurrent.Semaphore(12);
+    public static synchronized void register(Context context,Process process,int pid){
+        Recording.clean(context.getApplicationContext());
+        if(pid<1||!process.isAlive())return;
+        if(core!=null&&core!=process)unregister(core);
+        serverPid=pid;core=process;
+        if(listening)return;
+        listening=true;
+        new Thread(()->{
+            int uid=android.os.Process.myUid();
+            try(android.net.LocalServerSocket server=new android.net.LocalServerSocket("ce-tabs-"+uid)){
+                for(;;){
+                    android.net.LocalSocket peer=server.accept();
+                    try{
+                        android.net.Credentials cred=peer.getPeerCredentials();
+                        Process owner=core;
+                        if(cred.getUid()!=uid||cred.getPid()!=serverPid||owner==null||!owner.isAlive()||!slots.tryAcquire()){
+                            peer.close();continue;
+                        }
+                        workers.execute(()->{try{handle(peer,context,owner);}finally{slots.release();}});
+                    }catch(IOException e){peer.close();}
                 }
-                result = new String(out.toByteArray(), StandardCharsets.UTF_8);
-            } else if ("run".equals(verb) && tab.active) {
-                byte[] command = (request.optString("command") + "\r").getBytes(StandardCharsets.UTF_8);
-                if (command.length < 2 || command.length > INPUT_LIMIT || !tab.inputs.offer(command)) return "Rejected";
-                result = "Queued";
-            } else return "Unavailable";
-            tab.ai = true;
-            for (Tab visible : tabs) if (visible.owner != null) visible.owner.renderTabs();
-            tab.main.removeCallbacks(tab.clearIndicator);
-            tab.main.postDelayed(tab.clearIndicator, 4000);
+            }catch(IOException e){
+                synchronized(TerminalPanel.class){listening=false;}
+                android.util.Log.w("CeTerminal","Terminal bridge unavailable");
+            }
+        },"CeTabBridge").start();
+    }
+
+    public static synchronized void unregister(Process p){
+        if(p==null||core!=p)return;
+        serverPid=0;core=null;
+        RemoteJob.revoke(null);
+        ui.post(()->{for(Tab t:tabs)t.take(true);});
+    }
+    public static void revokeHost(String hostId){
+        if(hostId==null||hostId.isEmpty())return;
+        RemoteJob.revoke(hostId);
+        ui.post(()->{for(Tab tab:tabs)if(tab.hostId.equals(hostId))tab.take(true);});
+    }
+    public static String busyHosts(){
+        StringBuilder b=new StringBuilder();
+        for(Tab t:tabs)if(!t.hostId.isEmpty())b.append(t.hostId).append(' ');
+        return b.toString();
+    }
+    public static String localTasks(){
+        StringBuilder b=new StringBuilder();
+        ending.removeIf(p->!p.isAlive());
+        if(!ending.isEmpty())b.append("本机进程正在结束\n");
+        for(Tab t:tabs)if(t.remote==null&&!t.ended&&!t.closed)b.append(t.name).append(" #").append(t.id).append('\n');
+        return b.toString();
+    }
+    private static <T> T onUi(java.util.concurrent.Callable<T> call)throws Exception{
+        java.util.concurrent.FutureTask<T> action=new java.util.concurrent.FutureTask<>(call);
+        ui.post(action);
+        try{return action.get(5,TimeUnit.SECONDS);}
+        catch(Exception e){action.cancel(false);throw e;}
+    }
+    private static void check(Process p,JSONObject req)throws Exception{
+        String token=com.ce.ide.core.CoreRuntimeState.configToken;
+        if(core!=p||!p.isAlive()||token==null||!java.security.MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),
+                req.getString("auth").getBytes(StandardCharsets.UTF_8))||req.getString("owner").isEmpty()||
+                !req.getString("thread").matches("[0-9a-fA-F-]{36}"))throw new SecurityException();
+    }
+    private static void handle(android.net.LocalSocket peer,Context c,Process process){
+        try(android.net.LocalSocket socket=peer){
+            socket.setSoTimeout(4000);
+            java.io.DataInputStream input=new java.io.DataInputStream(socket.getInputStream());
+            int length=input.readInt();
+            if(length<=0||length>128*1024)return;
+            byte[] bytes=new byte[length];input.readFully(bytes);
+            JSONObject request=new JSONObject(new String(bytes,StandardCharsets.UTF_8));
+            check(process,request);
+            JSONObject result;
+            try{result=dispatch(c,process,request);}
+            catch(Exception e){result=new JSONObject().put("error","Operation unavailable. Check the target, permission and connection. Do not replay input.");}
+            check(process,request);
+            socket.getOutputStream().write(result.toString().getBytes(StandardCharsets.UTF_8));
+        }catch(Exception ignored){}
+    }
+    private static JSONObject describe(Tab tab,JSONObject request)throws Exception {
+        JSONObject result=new JSONObject().put("tab",tab.id).put("instance",tab.instance).put("target",tab.name)
+            .put("write",tab.access.ticket(request,true)!=null).put("state",tab.active?"open":tab.ended?tab.exit<0?"unknown":"exited":"connecting");
+        if(tab.remote!=null)result.put("host",tab.hostId);
+        if(tab.exit>=0)result.put("exitCode",tab.exit);
+        return result;
+    }
+    private static JSONObject dispatch(Context c,Process process,JSONObject request)throws Exception{
+        String verb=request.getString("verb");
+        JSONObject args=request.getJSONObject("args");
+        if("exec".equals(verb)||"result".equals(verb))return RemoteJob.invoke(c,request,args);
+        if("list".equals(verb)){
+            JSONArray hosts;
+            try{hosts=Ssh.hosts(c,request);}catch(Exception unavailable){hosts=new JSONArray();}
+            JSONObject result=new JSONObject().put("hosts",hosts);
+            return onUi(()->{
+                check(process,request);
+                JSONArray visible=new JSONArray();
+                for(Tab t:tabs)if(!t.closed&&t.access.ticket(request,false)!=null)visible.put(describe(t,request));
+                return result.put("tabs",visible);
+            });
+        }
+        if("open".equals(verb)){
+            File project=validatedWorkspace(c,request.getString("cwd"));
+            String hostId=args.optString("host");
+            JSONObject server=null;
+            if(!hostId.isEmpty()){
+                JSONArray hosts=Ssh.hosts(c,request);
+                for(int i=0;i<hosts.length();i++){
+                    JSONObject entry=hosts.getJSONObject(i);
+                    if(hostId.equals(entry.getString("id")))server=entry.put("cwd",args.optString("cwd"));
+                }
+                if(server==null)throw new SecurityException();
+            }
+            final JSONObject target=server;
+            return onUi(()->{
+                check(process,request);
+                if(target==null&&RootProtection.busy())throw new SecurityException();
+                Tab tab=new Tab(c,project,target,request);
+                tab.access.grant(request,false,true,false);
+                tabs.add(tab);tab.start();
+                refreshTabs();
+                return describe(tab,request);
+            });
+        }
+        int id=args.getInt("tab");
+        Tab t=onUi(()->{
+            for(Tab tab:tabs)if(tab.id==id&&!tab.closed)return tab;
+            throw new SecurityException();
+        });
+        if("read".equals(verb)||"wait".equals(verb)){
+            Access.Ticket ticket=t.access.ticket(request,false);
+            int wait="wait".equals(verb)&&!t.ended?Math.min(25,args.optInt("seconds",5)):0;
+            JSONObject portion=t.access.read(ticket,args,Math.max(0,Math.min(8192,request.optInt("budget",2048))),wait);
+            if(!t.access.valid(ticket,false))throw new SecurityException();
+            JSONObject result=describe(t,request);
+            for(java.util.Iterator<String> it=portion.keys();it.hasNext();){
+                String key=it.next();result.put(key,portion.get(key));
+            }
             return result;
         }
-        return "list".equals(verb) ? ids.toString() : "Unavailable";
+        Access.Ticket ticket=t.access.ticket(request,true);
+        return onUi(()->{
+            check(process,request);
+            if(t.closed||t.privateMode||!t.access.valid(ticket,true))throw new SecurityException();
+            if("close".equals(verb)){
+                if(!t.creator.equals(request.getString("thread")))throw new SecurityException();
+                t.take(false);t.stopProcess();t.ended=true;t.send("active",false);t.send("status","已结束");
+                return new JSONObject().put("state","closing").put("tab",t.id);
+            }
+            if(!t.active||t.ended)throw new IllegalStateException();
+            String text,note=null;
+            switch(verb){
+                case "input":text=args.getString("text");break;
+                case "run":note=args.getString("command");text=note+"\r";break;
+                case "key":
+                    switch(args.getString("key")){
+                        case "enter":text="\r";break;
+                        case "interrupt":text="\003";break;
+                        case "escape":text="\033";break;
+                        case "tab":text="\t";break;
+                        case "up":text="\033[A";break;
+                        case "down":text="\033[B";break;
+                        case "left":text="\033[D";break;
+                        case "right":text="\033[C";break;
+                        default:throw new IllegalArgumentException();
+                    }break;
+                default:throw new IllegalArgumentException();
+            }
+            byte[] payload=text.getBytes(StandardCharsets.UTF_8);
+            if(payload.length==0||payload.length>INPUT_LIMIT||!t.inputs.offer(new Input(payload,ticket,note)))throw new IOException();
+            t.ai=true;t.main.removeCallbacks(t.clearIndicator);t.main.postDelayed(t.clearIndicator,4000);
+            t.log("AI "+ticket.grant.thread.substring(0,8)+" · 已排队");
+            refreshTabs();
+            return describe(t,request).put("state","queued");
+        });
     }
-
+    private static void refreshTabs(){for(Tab t:tabs)if(t.owner!=null)t.owner.renderTabs();}
 
     public void refreshTheme() {
         theme.updateContext(host);
@@ -745,7 +1203,6 @@ public final class TerminalPanel {
 
     public void dispose() {
         closed = true;
-        if (prompt != null) prompt.dismiss();
         main.removeCallbacksAndMessages(null);
         if (current != null && current.owner == this) current.owner = null;
         if (channel != null) {

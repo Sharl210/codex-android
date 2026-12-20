@@ -94,6 +94,11 @@ public final class ShortcutActivity extends Activity {
         web.loadUrl(address);
     }
 
+    @Override protected void onActivityResult(int code,int result,android.content.Intent data){
+        super.onActivityResult(code,result,data);
+        if(code==com.ce.ide.ssh.Ssh.MANAGE&&result==RESULT_OK&&data!=null){setResult(RESULT_OK,data);finish();}
+    }
+
     @Override public void onConfigurationChanged(android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
         if (dark != ThemeResolver.isDark(mode,this)) recreate();

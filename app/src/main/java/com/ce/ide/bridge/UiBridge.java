@@ -40,12 +40,12 @@ public final class UiBridge {
         }
     }
 
-    public boolean positionTerminal(String path, int x, int y, int width, int height) {
+    public boolean positionTerminal(String path, int x, int y, int width, int height, String thread, String target) {
         final MainActivity host = activity;
         if (host == null) return false;
         host.runOnUiThread(() -> {
             if (host != activity || host.isFinishing() || host.isDestroyed()) return;
-            host.positionTerminal(path, x, y, width, height);
+            host.positionTerminal(path, x, y, width, height, thread, target);
         });
         return true;
     }

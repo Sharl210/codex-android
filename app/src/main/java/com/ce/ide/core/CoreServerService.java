@@ -69,6 +69,8 @@ public final class CoreServerService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        String action=intent==null?null:intent.getAction();
+        if(action!=null&&action.startsWith("ce.wake."))WakeProtection.action(action.substring(8));
         BackgroundProtection.refresh();
         return START_STICKY;
     }

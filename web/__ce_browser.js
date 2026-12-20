@@ -1,0 +1,346 @@
+(() => {
+  "use strict";
+  window.__ceBrowser=({host,panel,locale,notify,api,sessions,thread,openPlugins,finish})=>{
+    const t=(zh,en)=>locale==="zh"?zh:en;
+    const el=(tag,cls="",text="")=>Object.assign(document.createElement(tag),{className:cls,textContent:text});
+    const btn=(text,action,title=text)=>{
+      const b=el("button","",text);
+      b.type="button";
+      b.title=title;
+      b.setAttribute("aria-label",title);
+      b.onclick=action;
+      return b;
+    };
+    const line=(...items)=>{const r=el("div","ce-b-row");r.append(...items);return r;};
+    const check=(text,checked=false)=>{
+      const box=el("input");box.type="checkbox";box.checked=checked;
+      const label=el("label");label.append(box," "+text);
+      return {box,label};
+    };
+    const tabs=el("div","ce-b-tabs"),address=el("input"),status=el("div","ce-b-status");
+    address.placeholder=t("输入网址","Enter address");
+    address.inputMode="url";
+    address.dir="ltr";
+    address.autocomplete="off";
+    address.spellcheck=false;
+    const canvas=el("canvas"),screen=el("div","ce-b-screen"),hint=el("div","ce-b-hint"),popup=el("div","ce-b-sheet");
+    const marker=el("div","ce-b-mark");
+    marker.hidden=popup.hidden=true;
+    const frame=el("div","ce-b-frame");
+    frame.append(canvas,marker);
+    screen.append(frame,hint);
+    const fullscreen=btn("⛶",()=>panel.classList.toggle("ce-browser-full"),t("切换全屏","Toggle fullscreen"));
+    const input=el("input");
+    input.placeholder=t("输入至网页","Type on page");
+    input.autocomplete="off";
+    input.spellcheck=false;
+    const sendText=async()=>{
+      const text=input.value;
+      if(text && await send("input",{text}) && input.value===text)input.value="";
+    };
+    input.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();void sendText();}};
+    const keyboard=line(input,btn(t("输入","Type"),sendText),btn("⌫",()=>send("key",{key:"Backspace"})),btn("↵",()=>send("key",{key:"Enter"})));
+    keyboard.hidden=true;
+    const pick=btn(t("选取","Pick"),()=>{picking=!picking;pick.setAttribute("aria-pressed",String(picking));});
+    const takeover=btn(t("接手","Take"),()=>send("take"));
+    const share=btn(t("共享","Share"),()=>shareSheet());
+    const footer=line(pick,btn(t("键盘","Type"),()=>{
+      keyboard.hidden=!keyboard.hidden;
+      if(!keyboard.hidden){void send("revoke");input.focus();}
+    }),share,takeover,fullscreen);
+    const close=btn("×",()=>send("close"),t("关闭标签","Close tab"));
+    const head=line(tabs,btn("+",()=>send("open"),t("新建标签","New tab")),close);
+    const controls=line(btn("‹",()=>send("back"),t("后退","Back")),btn("›",()=>send("forward"),t("前进","Forward")),
+      btn("↻",()=>send("reload"),t("刷新","Reload")),address,btn("→",go,t("访问","Go")));
+    address.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)go();};
+    host.append(head,controls,status,screen,keyboard,footer,popup);
+    let selected="", state="", items=[], epoch=0, visible=false, picking=false, follow=false;
+    let timer, inflight=false, lastActivity=0, pending=null, gesture=null, zoom=1, revision=0, showing="";
+    const current=()=>items.find(p=>p.tab===selected);
+    const target=p=>p?{tab:p.tab,version:p.version}:{};
+    const active=()=>visible&&!document.hidden;
+    const who=id=>sessions().find(s=>s.id===id)?.title||id?.slice(0,8)||"";
+    const actions={snapshot:t("读取页面","Read page"),screenshot:t("取图","Screenshot"),debug:t("调试","Inspect"),
+      input:t("输入","Type"),click:t("点击","Tap"),scroll:t("滚动","Scroll"),navigate:t("访问","Navigate"),key:t("按键","Key")};
+    function go(){
+      const url=address.value.trim();address.blur();
+      if(url)void send(current()?"navigate":"open",{url});
+    }
+    function dismiss(){
+      popup.hidden=true;popup.replaceChildren();marker.hidden=true;
+      schedule(0);
+    }
+    function sheet(title,...children){
+      const h=el("strong","",title);
+      popup.replaceChildren(line(h,btn("×",dismiss,t("关闭","Close"))),...children);
+      popup.hidden=false;
+    }
+    function choose(tab){
+      if(selected===tab)return;
+      selected=tab;revision++;gesture=null;zoom=1;showing="";
+      keyboard.hidden=true;input.value="";picking=false;pick.setAttribute("aria-pressed","false");
+      marker.hidden=frame.hidden=true;
+      if(!popup.hidden)dismiss();
+    }
+    function render(){
+      const p=current(),ready=state==="ready";
+      const structure=JSON.stringify(items.map(v=>[v.tab,v.title,v.writer,v.grants.length]));
+      if(tabs.dataset.state!==structure){
+        tabs.dataset.state=structure;
+        tabs.replaceChildren(...items.map(v=>{
+          const b=btn(v.tab+" "+(v.title||t("新标签","New tab")),()=>{follow=false;choose(v.tab);render();schedule(0);});
+          b.dataset.tab=v.tab;
+          b.classList.toggle("shared",!!v.grants.length);
+          return b;
+        }));
+      }
+      for(const b of tabs.children)b.setAttribute("aria-pressed",String(b.dataset.tab===selected));
+      head.hidden=controls.hidden=!ready;
+      close.disabled=!p;footer.hidden=!p;
+      if(!p)keyboard.hidden=true;
+      if(document.activeElement!==address)address.value=p&&p.url!=="about:blank"?p.url:"";
+      hint.hidden=!!p&&p.url!=="about:blank"&&!p.dialog;
+      frame.hidden=!hint.hidden||showing!==p?.version;
+      if(!hint.hidden){
+        const states={
+          missing:t("尚未安装浏览器插件","Browser plugin not installed"),
+          disabled:t("浏览器插件已停用","Browser plugin disabled"),
+          upgrade:t("更新浏览器插件后即可使用","Update the browser plugin"),
+          invalid:t("插件未通过校验，请重新安装","Plugin verification failed. Reinstall it."),
+          unavailable:t("暂时无法连接浏览器","Browser unavailable"),
+          ready:t("临时浏览","Temporary browsing")
+        };
+        hint.replaceChildren(el("strong","",states[state]||t("正在连接…","Connecting…")));
+        if(!ready&&state)hint.append(btn(t("管理插件","Manage plugins"),openPlugins));
+        if(ready)hint.append(el("p","",t("关闭所有标签后清除浏览数据。请勿登录敏感账号。","Closing all tabs clears site data. Avoid sensitive accounts.")));
+        if(p?.dialog)hint.replaceChildren(el("p","",p.dialog.message),line(
+          btn(t("取消","Cancel"),()=>send("dialog",{accept:false})),btn(t("确定","OK"),()=>send("dialog",{accept:true}))));
+      }
+      status.hidden=!p;
+      if(!p)return;
+      const a=p.last,info=p.writer?t("操作中 · ","Control · ")+who(p.writer):p.grants.length?t("已共享","Shared"):t("仅自己","Private");
+      const recent=a?" · "+(actions[a.op]||a.op)+" · "+who(a.threadId):"";
+      status.textContent=info+recent;
+      status.title=info+recent;
+      takeover.disabled=!p.writer;
+      if(p.pending&&p.pending!==pending&&popup.hidden){
+        pending=p.pending;
+        sheet(t("网页请求打开新标签","Page requests a tab"),el("p","",pending),btn(t("打开","Open"),()=>{dismiss();send("open",{url:pending});}));
+      }
+      if(p.marker&&Date.now()-p.marker.time<750&&popup.hidden)mark(p,p.marker.x-10,p.marker.y-10,20,20);
+      else if(popup.hidden)marker.hidden=true;
+    }
+    function mark(p,x,y,w,h){
+      Object.assign(marker.style,{left:100*x/p.width+"%",top:100*y/p.height+"%",width:100*w/p.width+"%",height:100*h/p.height+"%"});
+      marker.hidden=false;
+    }
+    function accept(r){
+      state=r.state;
+      if(!Array.isArray(r.tabs))return;
+      items=r.tabs;
+      if(!current())choose("");
+      if(follow){
+        const latest=items.filter(p=>p.last?.time>lastActivity).sort((a,b)=>b.last.time-a.last.time)[0];
+        if(latest){lastActivity=latest.last.time;choose(latest.tab);}
+      }
+      render();
+    }
+    const messages={private:t("私密输入已停止共享","Private input stopped sharing"),
+      account:t("账号已切换，请重新打开","Account changed. Reopen the tab."),
+      stale:t("页面已变化，请重新选择","Page changed. Select it again."),
+      identity:t("打开并登录一个对话后再共享","Open a signed-in chat first"),
+      url:t("请输入有效的网址","Invalid URL"),
+      unavailable:t("操作未完成，请检查 Chromium 和页面状态","Check Chromium and the current tab")};
+    async function send(action,data={},page=current()){
+      const original=page?.tab;
+      const serial=++revision;
+      try{
+        const r=await api("browser",{...target(page),action,...data});
+        if(r.error){notify(messages[r.error]);return;}
+        if(serial===revision&&active()){
+          if(action==="open")choose(r.tab);
+          if(action==="pick"&&selected===original)preview(page,r.element);
+          accept(r);
+        }
+        return r;
+      }catch{notify(messages.unavailable);}
+      finally{schedule(0);}
+    }
+    function schedule(delay){
+      clearTimeout(timer);
+      if(active()&&popup.hidden)timer=setTimeout(pump,delay);
+    }
+    async function pump(){
+      if(inflight||!active()||!popup.hidden)return;
+      inflight=true;
+      const serial=revision,view=epoch,p=current();
+      const capture=p&&p.url!=="about:blank"&&!p.dialog;
+      let delay=capture?130:1100;
+      try{
+        const r=await api("browser",capture?{action:"frame",...target(p)}:{action:"list"});
+        if(!active()||epoch!==view||serial!==revision||!popup.hidden)return;
+        if(r.error){
+          if(r.error!=="stale")delay=1200;
+          const list=await api("browser",{action:"list"});
+          if(active()&&epoch===view&&serial===revision)accept(list);
+          return;
+        }
+        accept(r);
+        if(!r.image||current()?.version!==p.version)return;
+        const image=new Image();
+        image.src="data:image/jpeg;base64,"+r.image;
+        await image.decode();
+        if(!active()||epoch!==view||serial!==revision||!popup.hidden||current()?.version!==p.version)return;
+        if(canvas.width!==image.width||canvas.height!==image.height){canvas.width=image.width;canvas.height=image.height;}
+        canvas.getContext("2d").drawImage(image,0,0);
+        showing=p.version;frame.hidden=false;
+      }catch{delay=1800;if(!state){state="unavailable";render();}}
+      finally{inflight=false;schedule(serial===revision?delay:0);}
+    }
+    function shareSheet(){
+      const p=current();
+      if(!p)return;
+      const dest=el("select");
+      const available=sessions();
+      if(thread()&&!available.some(v=>v.id===thread()))dest.add(new Option(t("当前对话","Current chat"),thread()));
+      for(const s of available)dest.add(new Option((s.workspace||"").split("/").pop()+" · "+s.title,s.id,false,s.id===thread()));
+      if(!dest.length)dest.add(new Option(t("请先打开对话","Open a conversation"),""));
+      const group=check(t("同项目对话均可查看","Share project-wide"));
+      const write=check(t("允许所选对话操作","Allow selected chat to control"));
+      const debug=check(t("允许查看调试信息","Share diagnostics"));
+      const track=check(t("跟随 AI 的最新操作","Follow AI activity"),follow);
+      track.box.onchange=()=>{follow=track.box.checked;};
+      const choices=items.map(v=>({page:v,...check(v.tab+" · "+(v.title||v.url),v===p)}));
+      const grant=btn(t("确认共享","Share"),async()=>{
+        if(!dest.value)return notify(messages.identity);
+        const request={threadId:dest.value,write:write.box.checked,debug:debug.box.checked,project:group.box.checked};
+        grant.disabled=true;
+        for(const slot of choices.filter(s=>s.box.checked)){
+          if(!active()||popup.hidden)break;
+          if(!await send("share",request,slot.page))break;
+        }
+        dismiss();
+      });
+      const activeGrants=p.grants.map(g=>line(el("span","",
+        (g.project?t("同项目 · ","Project · "):"")+who(g.threadId)+(p.writer===g.threadId?t(" · 可操作"," · Control"):t(" · 只读"," · Read"))+
+        (g.debug?t(" · 调试"," · Debug"):"")),btn(t("撤回","Revoke"),()=>{send("revoke",{key:g.key},p);dismiss();})));
+      const all=check(t("全部现有标签","All existing tabs"),choices.length===1);
+      all.box.onchange=()=>choices.forEach(v=>{v.box.checked=all.box.checked;});
+      const reset=btn(t("关闭所有标签并清除数据","Close all & clear"),()=>{
+        sheet(t("关闭所有临时标签？","Close all temporary tabs?"),el("p","",t("登录状态和未提交内容会丢失。","Unsaved data and sign-ins will be lost.")),
+          btn(t("确认关闭","Close all"),()=>{send("clear");dismiss();}));
+      });
+      sheet(p.tab+" · "+t("共享与活动","Sharing & activity"),...activeGrants,track.label,
+        ...(p.last?[el("p","",new Date(p.last.time).toLocaleTimeString()+" · "+actions[p.last.op]+" · "+who(p.last.threadId))]:[]),
+        el("hr"),all.label,...choices.map(c=>c.label),dest,group.label,write.label,debug.label,grant,
+        ...(p.grants.length?[btn(t("停止共享此标签","Stop sharing"),()=>{send("revoke",{},p);dismiss();})]:[]),reset);
+    }
+    function preview(p,e){
+      if(!e)return notify(t("请选择可见文字或控件","Select visible text or a control"));
+      const x=Math.max(0,e.left),y=Math.max(0,e.top),w=Math.min(p.width,e.left+e.width)-x,h=Math.min(p.height,e.top+e.height)-y;
+      mark(p,x,y,w,h);
+      const text=el("textarea");
+      const id=thread();
+      text.value=[p.tab,p.title,e.role||e.tag,e.name,e.text].filter(Boolean).join(" · ");
+      const image=el("canvas","ce-b-crop"),s=canvas.width/p.width;
+      image.width=Math.max(1,w*s);image.height=Math.max(1,h*s);
+      image.getContext("2d").drawImage(canvas,x*s,y*s,w*s,h*s,0,0,image.width,image.height);
+      const screenshot=check(t("附带局部截图","Attach crop"));
+      const add=btn(t("添加到对话","Add to chat"),async()=>{
+        add.disabled=true;
+        try{
+          const data=screenshot.box.checked?image.toDataURL("image/png").split(",")[1]:null;
+          let quote=text.value,crop;
+          if(data){
+            const reply=await fetch("/api/fs/upload-attachment",{method:"POST",headers:{"Content-Type":"application/json"},
+              body:JSON.stringify({name:p.tab+".png",dataBase64:data})}).then(r=>r.json());
+            if(!reply?.ok||!reply.path)throw Error();
+            if(window.__ceAttachFile)crop={label:p.tab+".png",path:reply.path,fsPath:reply.path};
+            else quote+="\n"+reply.path;
+          }
+          if(!quote||id!==thread()||popup.hidden||!popup.contains(add))return;
+          const views=[...document.querySelectorAll('.ProseMirror[contenteditable="true"]')].filter(v=>!v.closest(".ce-side-native,[inert]")&&v.getClientRects().length);
+          if(views.length!==1||views[0].dispatchEvent(new CustomEvent("ce:quote",{detail:{text:quote},cancelable:true})))throw Error();
+          if(crop)window.__ceAttachFile(crop);
+          dismiss();finish();
+        }catch{notify(t("暂时无法加入草稿","Composer unavailable"));}
+        finally{add.disabled=false;}
+      });
+      sheet(t("引用网页元素","Quote element"),image,text,screenshot.label,add);
+    }
+    const points=new Map();
+    const gap=()=>{const [a,b]=[...points.values()];return Math.max(1,Math.hypot(a.x-b.x,a.y-b.y));};
+    let scrolling=false,scrollTarget;
+    async function flush(){
+      if(scrolling)return;
+      scrolling=true;
+      try{
+        while(scrollTarget&&active()) {
+          const q=scrollTarget;scrollTarget=null;
+          if(current()?.version!==q.p.version)break;
+          if(!await send(q.op,q.data,q.p))break;
+        }
+      }finally{scrolling=false;}
+    }
+    canvas.onpointerdown=e=>{
+      const p=current();
+      if(!p||showing!==p.version)return;
+      canvas.setPointerCapture(e.pointerId);
+      points.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      if(points.size>1){if(gesture){gesture.pinch=gap();gesture.zoom=zoom;}return;}
+      const r=canvas.getBoundingClientRect();
+      gesture={p,x:e.clientX,y:e.clientY,r};
+      follow=false;
+      if(p.writer)void send("take");
+    };
+    canvas.onpointermove=e=>{
+      const g=gesture;
+      if(!points.has(e.pointerId)||!g||current()?.version!==g.p.version)return;
+      points.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      if(g.pinch){
+        if(points.size===2){
+          zoom=Math.min(4,Math.max(.5,g.zoom*gap()/g.pinch));
+          scrollTarget={p:g.p,op:"zoom",data:{scale:zoom}};
+          void flush();
+        }
+        return;
+      }
+      const dx=g.x-e.clientX,dy=g.y-e.clientY;
+      if(!g.drag&&Math.hypot(dx,dy)<6)return;
+      g.drag=true;g.x=e.clientX;g.y=e.clientY;
+      const prev=scrollTarget?.p===g.p?scrollTarget.data:{};
+      scrollTarget={op:"scroll",p:g.p,data:{delta:(prev.delta||0)+dy*g.p.height/g.r.height,horizontal:(prev.horizontal||0)+dx*g.p.width/g.r.width}};
+      void flush();
+    };
+    canvas.onpointercancel=()=>{points.clear();gesture=null;scrollTarget=null;};
+    canvas.onpointerup=e=>{
+      points.delete(e.pointerId);
+      const g=gesture;
+      if(!points.size)gesture=null;
+      if(!g||g.pinch||g.drag||current()?.version!==g.p.version)return;
+      const coords={x:(g.x-g.r.left)*g.p.width/g.r.width,y:(g.y-g.r.top)*g.p.height/g.r.height};
+      void send(picking?"pick":"click",coords,g.p);
+      picking=false;pick.setAttribute("aria-pressed","false");
+    };
+    function update(){
+      clearTimeout(timer);epoch++;
+      if(!active()){
+        canvas.onpointercancel();
+        frame.hidden=true;showing="";canvas.width=canvas.height=1;
+        panel.classList.remove("ce-browser-full");
+        input.value="";keyboard.hidden=true;
+        dismiss();return;
+      }
+      render();schedule(0);
+    }
+    document.addEventListener("visibilitychange",update);
+    return {visible(value){if(visible!==value){visible=value;update();}},
+      back(){
+        if(!visible)return false;
+        if(!popup.hidden){dismiss();return true;}
+        if(!keyboard.hidden){keyboard.hidden=true;return true;}
+        if(panel.classList.contains("ce-browser-full")){panel.classList.remove("ce-browser-full");return true;}
+        return false;
+      }};
+  };
+})();

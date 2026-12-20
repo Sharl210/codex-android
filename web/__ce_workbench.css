@@ -441,3 +441,43 @@ dialog.ce-edit-page::backdrop { background:#0005; }
 .ce-revealed { outline:2px solid var(--vscode-focusBorder,#4679dc); outline-offset:2px; border-radius:12px; }
 body:is(.ce-wb-right-open,.ce-wb-left-open) .ce-outline,
 body:has([role=menu]:not([data-state=closed]),#ce-dialog-backdrop.open,#ce-subpanel-sheet.open) .ce-outline { display:none; }
+
+.ce-wb-tools { display:grid; grid-template-columns:.9fr .9fr 1.2fr 1fr; gap:2px; padding:5px 6px; }
+.ce-wb .ce-wb-tools .ce-wb-tool { flex-direction:column; padding:4px 1px; gap:3px; min-height:48px; line-height:1.25; }
+.ce-wb .ce-wb-tools .ce-wb-tool svg { width:16px; height:16px; }
+.ce-wb-right.ce-wb-visible.ce-browser-full { position:fixed; inset:0; width:100%; grid-area:auto; z-index:8650; }
+.ce-browser-full > .ce-wb-head,.ce-browser-full > .ce-wb-tools {display:none;}
+.ce-browser { display:flex; flex:1; flex-direction:column; min-height:0; overflow:hidden; position:relative; padding:3px 6px; gap:3px; }
+.ce-browser .ce-b-row,.ce-b-tabs { display:flex; flex:none; align-items:center; min-width:0; gap:2px; }
+.ce-b-row > strong,.ce-b-row > span,.ce-b-row > input,.ce-b-tabs { flex:1; min-width:0; }
+.ce-b-tabs { overflow:auto hidden; scrollbar-width:none; }
+.ce-browser button { display:inline-flex; flex:1 0 auto; align-items:center; justify-content:center; min-width:36px; min-height:39px; font-size:13px; padding:4px 7px; }
+.ce-browser .ce-b-row:has(input) button,.ce-browser .ce-b-row:has(.ce-b-tabs) button {flex:none;font-size:16px;}
+.ce-browser .ce-b-tabs button { display:block; flex:none; text-overflow:ellipsis; white-space:nowrap; overflow:hidden; max-width:132px; font-size:12px; }
+.ce-browser button[aria-pressed=true],.ce-b-sheet > button { background:var(--ce-bg-active); }
+.ce-b-tabs button.shared::before {content:"";display:inline-block;height:6px;width:6px;border-radius:50%;background:#1d9c73;margin-inline-end:4px;}
+.ce-browser :is(input:not([type=checkbox]),textarea,select) { padding:8px; min-width:0; max-width:100%; border:1px solid var(--ce-border); background:var(--ce-bg-primary); color:inherit; font:inherit; border-radius:10px; }
+.ce-b-status { color:var(--ce-fg-secondary); font-size:12px; padding:1px 7px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.ce-b-screen {flex:1; min-height:0; container-type:size; border-radius:10px; overflow:hidden; position:relative; display:grid; place-items:center; background:var(--ce-bg-primary);}
+.ce-b-frame { position:relative; width:min(100%,53.65854cqh); aspect-ratio:440 / 820; }
+.ce-b-frame canvas {width:100%;height:100%;touch-action:none;display:block;}
+.ce-b-mark {position:absolute;border:2px solid #347aec; background:#3488ff24; pointer-events:none; border-radius:4px;}
+.ce-b-hint {text-align:center; padding:12px 18px; word-break:break-word; overflow:auto; max-height:100%; }
+.ce-b-hint p { color:var(--ce-fg-secondary); font-size:13px; margin-top:6px; }
+.ce-b-hint button {margin-top:14px; background:var(--ce-bg-active);}
+.ce-b-sheet {position:absolute; inset:auto 4px 5px; max-height:94%; padding:12px; display:flex; flex-direction:column; border-radius:16px; border:1px solid var(--ce-border); background:var(--ce-bg-primary); gap:8px; overflow:auto; overscroll-behavior:contain; box-shadow:0 5px 36px #0002; word-break:break-word;}
+.ce-b-sheet > * { flex:none; }
+.ce-b-sheet strong+button,.ce-b-sheet span+button {flex:none;}
+.ce-b-sheet label {display:flex; align-items:center; gap:7px; min-height:36px;}
+.ce-b-sheet input[type=checkbox] {flex:none; width:17px; height:17px; accent-color:var(--ce-fg-primary);}
+.ce-b-sheet textarea {min-height:92px;}
+.ce-b-crop {align-self:center; max-width:100%; max-height:135px; object-fit:contain;}
+
+.ce-tab-jump {
+  display:block; max-width:100%; margin:4px 0 6px;
+  color:var(--ce-fg-primary); font:inherit; font-size:13px;
+  padding:7px 12px; min-height:36px; border-radius:16px;
+  border:1px solid var(--ce-bg-active); text-align:start;
+  background:var(--ce-bg-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.ce-tab-jump:active { background:var(--ce-bg-active); }

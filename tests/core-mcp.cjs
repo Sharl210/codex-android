@@ -1,0 +1,108 @@
+"use strict";
+// Run against the release's app-server binary, with a loopback-only model fixture.
+const fs=require("node:fs");
+const path=require("node:path");
+const http=require("node:http");
+const {spawn}=require("node:child_process");
+const assert=require("node:assert/strict");
+const {createInterface}=require("node:readline");
+const {once}=require("node:events");
+const {createToolHost,configure}=require("../core/host/tool-host.cjs");
+
+async function main() {
+  const home=fs.mkdtempSync(path.join(require("node:os").tmpdir(),"ce-test-"));
+  const requests=[],notifications=[],sent=[],acted=[];
+  const registry=new Map([
+    ["android_terminal",require("../core/host/terminal.cjs")({send:async request=>{acted.push(request);return {tabs:[]};}})],
+    ["android_automations",require("../core/host/automation-mcp.cjs")(()=>[])],
+  ]);
+  const tools=createToolHost({registry,session:async()=>({workspace:home}),accountId:()=>"test",
+    monitor:{start:()=>()=>{}}});
+  const server=http.createServer(async(req,res)=>{
+    const send=(code,data)=>{res.writeHead(code,{"Content-Type":"application/json"});res.end(data&&JSON.stringify(data));};
+    if(req.url.startsWith("/ce-tools/")){
+      const service=req.url.split("/").at(-1);
+      if(!tools.authorized(req)) {requests.push(["denied",service]);return send(403,{});}
+      if(req.method!=="POST")return send(405,{});
+      const chunks=[];for await(const chunk of req) chunks.push(chunk);
+      const msg=JSON.parse(Buffer.concat(chunks));
+      requests.push([msg.method,service]);
+      const data=await tools.rpc(service,msg,req.headers["mcp-protocol-version"]);
+      if(msg.method==="tools/call")console.log("call",msg.params.name,Object.keys(msg.params._meta||{}),data.result?.isError,data.result?.isError&&data.result.content[0].text);
+      if(!data)return send(202);
+      return send(200,data);
+    }
+    if(req.url.startsWith("/v1/responses")){
+      const chunks=[];for await(const chunk of req) chunks.push(chunk);
+      const input=JSON.parse(Buffer.concat(chunks));
+      const names=(input.tools||[]).map(t=>t.name);
+      const number=sent.length;
+      if(!number)console.log(input.tools.filter(x=>x.name?.includes("android_terminal")).map(x=>[x.type,x.name,x.tools?.map(t=>t.name)]));
+      sent.push(names);
+      console.log("model turn",number,names.filter(n=>/terminal|automations/.test(n)));
+      const emit=event=>res.write("event: "+event.type+"\ndata: "+JSON.stringify(event)+"\n\n");
+      res.writeHead(200,{"Content-Type":"text/event-stream"});
+      const response={id:"resp_"+number,object:"response",model:"gpt-5.4",status:"in_progress",output:[]};
+      emit({type:"response.created",response});
+      const item=number===0 ? {type:"function_call",id:"fc_1",namespace:"mcp__android_terminal",name:"terminal_list",arguments:"{}",call_id:"call_test1",status:"completed"}:
+        {type:"message",id:"m2",role:"assistant",content:[{type:"output_text",text:"done"}],status:"completed"};
+      emit({type:"response.output_item.added",output_index:0,item});
+      emit({type:"response.output_item.done",output_index:0,item});
+      emit({type:"response.completed",response:{...response,status:"completed",output:[item]}});
+      return res.end();
+    }
+    send(404,{});
+  });
+  server.listen(0,"127.0.0.1");await once(server,"listening");
+  const port=server.address().port;
+  const config=configure('model="gpt-5.4"\nmodel_provider="fixture"\n[model_providers.fixture]\nname="fixture"\nbase_url="http://127.0.0.1:'+port+'/v1"\nwire_api="responses"\n[features]\ncode_mode=false\ncode_mode_only=false\n[projects.'+JSON.stringify(home)+']\ntrust_level="trusted"\n',
+    {port,extensionDir:home,node:process.execPath});
+  fs.writeFileSync(path.join(home,"config.toml"),config);
+  const child=spawn(process.argv[2],["app-server","--listen","stdio://"],{env:{PATH:process.env.PATH,HOME:home,
+    CODEX_HOME:home,...tools.environment(),RUST_LOG:"error"},cwd:home,stdio:["pipe","pipe","pipe"]});
+  const pending=new Map();
+  let sequence=0,finished;
+  const done=new Promise(resolve=>{finished=resolve;});
+  child.stderr.on("data",b=>console.error(b.toString().slice(0,460)));
+  const write=x=>child.stdin.write(JSON.stringify({...x,jsonrpc:"2.0"})+"\n");
+  const rpc=(method,params={})=>new Promise((resolve,reject)=>{
+    const id=++sequence;
+    pending.set(id,reply=>reply.error?reject(Error(method+" "+JSON.stringify(reply.error))):resolve(reply.result));
+    write({id,method,params});
+  });
+  createInterface({input:child.stdout}).on("line",line=>{
+    const msg=JSON.parse(line);
+    if(msg.method&&msg.id!=null){write({id:msg.id,error:{code:-32601,message:"unsupported"}});return;}
+    if(msg.id!=null){pending.get(msg.id)?.(msg);pending.delete(msg.id);return;}
+    if(msg.method==="item/started"||msg.method==="item/completed"){
+      const i=msg.params.item;notifications.push([msg.method,i.type,i.server,i.tool,i.id]);
+    }
+    tools.observe({type:"mcp-notification",...msg});
+    if(msg.method==="turn/completed")finished();
+  });
+  let timeout;
+  const run=async()=>{
+    await rpc("initialize",{clientInfo:{name:"ce_test",title:"Test",version:"0.0.1"},capabilities:{experimentalApi:true}});
+    write({method:"initialized"});
+    const thread=(await rpc("thread/start",{cwd:home,approvalPolicy:"never",sandbox:"read-only"})).thread;
+    const status=await rpc("mcpServerStatus/list");
+    console.log(status.data.map(s=>[s.name,Object.keys(s.tools||{}).length]));
+    await rpc("turn/start",{threadId:thread.id,input:[{type:"text",text:"List attached terminals.",text_elements:[]}]});
+    await done;
+    await rpc("config/mcpServer/reload");
+    assert(status.data.some(s=>s.name==="android_terminal"&&Object.keys(s.tools||{}).length===10));
+    assert.equal(acted.length,1);
+    assert.equal(acted[0].thread,thread.id);
+    assert.equal(acted[0].verb,"list");
+  };
+  try {
+    await Promise.race([run(),new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error("timeout")),30000);})]);
+    console.log("app-server verified");
+  }finally{
+    clearTimeout(timeout);child.kill();server.closeAllConnections();server.close();
+    console.log(requests.slice(0,20),notifications.slice(-8));
+    await Promise.race([once(child,"exit"),new Promise(r=>setTimeout(r,1500))]);
+    fs.rmSync(home,{recursive:true,force:true});
+  }
+}
+main().catch(e=>{console.error(e.message);process.exitCode=1;});

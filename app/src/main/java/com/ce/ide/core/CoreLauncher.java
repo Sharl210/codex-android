@@ -12,6 +12,7 @@ public final class CoreLauncher {
     }
 
     public static Process launch(RuntimeManager runtime, File filesDir) throws IOException {
+        RootProtection.resetSwitch(runtime.appContext());
         runtime.installCore();
         runtime.installEnvInBackground();
         File launchDir = runtime.getDefaultWorkspaceDir();
@@ -22,6 +23,9 @@ public final class CoreLauncher {
         pb.directory(launchDir);
         pb.redirectErrorStream(true);
         runtime.applyEnvironment(pb);
+        CoreRuntimeState.configToken=java.util.UUID.randomUUID().toString();
+        pb.environment().put("CE_CONFIG_CAP",CoreRuntimeState.configToken);
+        pb.environment().put("CE_BROWSER_RELEASE",com.ce.ide.bridge.PluginRelease.browser(runtime.appContext()));
         return pb.start();
     }
 }

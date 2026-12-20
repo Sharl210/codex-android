@@ -126,6 +126,7 @@ public final class CoreProcessSupervisor {
                 CoreLogWriter.writeLine(log, "Codex start failed: " + CoreRuntimeState.lastError);
                 break;
             } finally {
+                com.ce.ide.ui.terminal.TerminalPanel.unregister(process);
                 CoreLogWriter.closeQuietly(log);
             }
         }
@@ -169,6 +170,13 @@ public final class CoreProcessSupervisor {
                 new InputStreamReader(proc.getInputStream()))) {
             String line;
             while ((line = reader.readLine()) != null) {
+                if(line.startsWith("[ce-host-pid] ")&&proc==process){
+                    try{
+                        int pid=Integer.parseInt(line.substring("[ce-host-pid] ".length()));
+                        com.ce.ide.ui.terminal.TerminalPanel.register(appContext,proc,pid);
+                    }catch(NumberFormatException ignored){}
+                    continue;
+                }
                 Log.d(TAG, line);
                 CoreLogWriter.writeLine(log, line);
                 openUrlWatcher.handleStreamLine(line);

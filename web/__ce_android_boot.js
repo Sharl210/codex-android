@@ -207,6 +207,12 @@
         }
         return false;
       },
+      checkPluginUpdates: function(cb) {
+        var b=getBridge();
+        if(!b || typeof b.checkPluginUpdatesAsync!=="function"||!BRIDGE_TOKEN)return false;
+        b.checkPluginUpdatesAsync(BRIDGE_TOKEN,registerTimedCallback("updates_",60000,cb,{ok:false}));
+        return true;
+      },
       installPlugin: function (name, archiveUrl, version, sha256, cb) {
         var b = getBridge();
         if (b && typeof b.installMarketplacePluginAsync === "function" && BRIDGE_TOKEN) {
@@ -1117,7 +1123,12 @@
       group(zh ? "显示" : "Display");
       row("gpu",zh ? "GPU 图层加速" : "GPU layers",zh ? "用于网页和终端，可能增加显存占用" : "Web and terminal");
       group(zh ? "后台保护" : "Background");
-      row("wake",zh ? "保持 CPU 唤醒" : "Keep CPU awake",zh ? "锁屏后继续运行，增加耗电" : "");
+      row("wake",zh ? "自动获取唤醒锁" : "Automatic CPU wake lock",zh ? "核心运行期间保持 CPU 唤醒，增加耗电" : "While the core is running");
+      row("wakeSsh",zh?"仅 SSH 使用期间":"Only during SSH activity",zh?"连接、远程命令或文件传输结束后释放":"Release when remote work ends");
+      const wakeAction=optionNode(box,"button");
+      wakeAction.type="button";
+      const wakeText=optionNode(wakeAction,"span");
+      const wakeState=optionNode(wakeAction,"small");
       row("audio",zh ? "后台静默音频" : "Silent playback",zh ? "循环播放静音，不使用麦克风" : "");
       row("overlay",zh ? "微型悬浮窗" : "Tiny overlay",zh ? "在屏幕角落显示一个像素" : "");
       row("location",zh ? "后台粗略定位" : "Approximate location",zh ? "需允许始终访问位置，不保存坐标" : "");
@@ -1130,11 +1141,13 @@
       diagnostics.style.cssText="display:block;white-space:pre-line;padding:10px 0;line-height:1.6";
       const rootHeader = group("ROOT");
       rootHeader.hidden = true;
+      row("rootWake",zh?"自动获取唤醒锁":"Automatic CPU wake lock",zh?"与后台保护共用设置，无需 ROOT 权限":"Same as Background, no root needed");
+      switches.get("rootWake").onclick=()=>switches.get("wake").click();
       const rootRows = {
         rootTerminal: [zh ? "默认使用 ROOT 终端" : "Use ROOT by default",
-          zh ? "仅影响新终端和聊天模型的 Shell 命令，不改变已打开的终端" : "New terminals and chat shell commands only"],
+          zh ? "本机标签与聊天命令共用权限，切换前请先结束旧任务" : "Finish local tasks before switching"],
         rootTasks: [zh ? "任务期间保护" : "Protect active tasks",
-          zh ? "运行中保持 CPU 唤醒并申请短期休眠豁免，可能增加耗电" : "Keep CPU awake and request temporary Doze exemptions during tasks"],
+          zh ? "聊天、自动化或 SSH 活跃时申请唤醒和短期休眠豁免，可能增加耗电" : "Keep CPU awake and request temporary Doze exemptions during tasks"],
         rootIdle: [zh ? "休眠白名单" : "Doze exemption", zh ? "允许 Codex 在休眠期间使用网络" : "Allow network access during Doze"],
         rootBackground: [zh ? "允许后台运行" : "Allow background activity", zh ? "放宽 Codex 的后台运行限制" : "Reduce background restrictions for Codex"],
         rootServices: [zh ? "允许后台服务" : "Allow background services", zh ? "放宽 Codex 的后台服务限制" : "Reduce service restrictions for Codex"]
@@ -1156,12 +1169,20 @@
             ["Unknown","Self exit","Signal","Low memory","Crash","Native crash","ANR","Initialization","Permission change","Resource use","User request","User stop","Dependency","Other","Freezer","State change","Update"];
           lines.push((zh?"应用上次退出 · ":"Last app exit · ")+(reasons[data.appExitReason]??data.appExitReason)+" · "+new Date(data.appExitAt).toLocaleString());
         }
+        if(data.wakeStatus)lines.push(data.wakeStatus+" · "+(zh?"累计 ":"Total ")+data.wakeMinutes+(zh?" 分钟":" min"));
+        if(data.wakeLast)lines.push(data.wakeLast);
         diagnostics.textContent=lines.join("\n");
+        data.rootWake=data.wake;
+        switches.get("rootWake").style.display=data.rootAvailable?"":"none";
+        wakeState.textContent=(data.wakeStatus||"")+(data.notify?"":zh?" · 系统通知不可见":" · Notifications off");
+        wakeText.textContent=data.wakeLabel||"";
+        wakeAction.onclick=()=>getBridge().workbenchOptionAuth(BRIDGE_TOKEN,"wake."+data.wakeAction,true);
         rootHeader.hidden = !data.rootAvailable;
         rootHeader.style.display = data.rootAvailable ? "" : "none";
         switches.forEach((btn,key) => {
           btn.disabled = !!data.busy;
           btn.setAttribute("aria-checked",String(!!data[key]));
+          if(key==="wakeSsh")btn.disabled=!!data.busy||!data.wake;
           if (!rootRows[key]) return;
           btn.style.display = data.rootAvailable ? "" : "none";
           const hint = btn.querySelector("small");
@@ -1192,6 +1213,10 @@
     }, function () { returnFromPage=null; delete window.__ceOptions; }, 620);
   };
 
+  var availablePlugins=new Map();
+  function newerPlugin(a,b) {
+    return a&&b&&a.localeCompare(b,"en",{numeric:true})>0;
+  }
   function loadAndRenderArm64Marketplace() {
     if (marketLoading) return;
     marketLoading = true;
@@ -1199,7 +1224,10 @@
     if (!marketCatalogCache) renderArm64Cards();
     apiGet("/api/plugins").then(function (data) {
       if (!data || !Array.isArray(data.plugins)) throw new Error("Invalid plugin catalog");
-      marketCatalogCache = data.plugins;
+      marketCatalogCache = data.plugins.map(function(item){
+        var latest=availablePlugins.get(item.id);
+        return latest&&!item.localOnly?Object.assign({},item,latest):item;
+      }).filter(function(item){return item.installed||!item.localOnly;});
     }).catch(function () {
       marketLoadFailed = true;
     }).then(function () {
@@ -1234,6 +1262,23 @@
       '<span class="ce-mkt-title">' + escapeHtml(t("mktTitle")) + "</span>" +
       '<span class="ce-mkt-count">' + list.length + "</span>" +
       "</div>";
+    var check=document.createElement("button");
+    check.type="button";
+    check.className="ce-btn";
+    check.textContent=isZh?"检查插件更新":"Check updates";
+    check.onclick=function(){
+      check.disabled=true;
+      check.textContent=t("mktLoading");
+      if(!getHostRpc()?.checkPluginUpdates?.(function(result){
+        check.disabled=false;
+        if(!result?.ok){showToast(t("mktLoadError"));renderArm64Cards();return;}
+        availablePlugins=new Map(result.plugins.map(p=>[p.id,p]));
+        var n=list.filter(p=>p.installed&&newerPlugin(availablePlugins.get(p.id)?.version,p.installedVersion)).length;
+        showToast(isZh?(n?n+" 个插件可更新":"所有已安装插件均为最新可用版本"):(n?n+" updates available":"Up to date"));
+        loadAndRenderArm64Marketplace();
+      })){showToast(t("bridgeUnavailable"));renderArm64Cards();}
+    };
+    hdr.appendChild(check);
     marketSectionEl.appendChild(hdr);
 
     var sub = document.createElement("div");
@@ -1264,6 +1309,7 @@
       var id = pl.id || pl.name;
       var isBusy = Boolean(busyPlugins[id]);
       var isOn = Boolean(pl.enabled);
+      var update=pl.installed&&!pl.localOnly&&pl.archiveUrl&&(!pl.installedVersion||newerPlugin(pl.version,pl.installedVersion));
       var isExp = Boolean(expandedCards[id]);
 
       var card = document.createElement("div");
@@ -1278,7 +1324,7 @@
 
       var body = document.createElement("div");
       body.className = "ce-mkt-body";
-      var shortText = isBusy ? t("mktBusy") : pickPluginShortText(pl);
+      var shortText = isBusy ? t("mktBusy") : (update?(isZh?"可更新 · ":"Update · "):"")+pickPluginShortText(pl);
 
       body.innerHTML =
         '<div class="ce-mkt-name-row"><span class="ce-mkt-name">' + escapeHtml(pl.title || id) + "</span></div>" +
@@ -1331,10 +1377,21 @@
       var meta = document.createElement("div");
       meta.className = "ce-mkt-meta";
       meta.innerHTML =
-        '<span dir="ltr">v' + escapeHtml(pl.version || "1.0.0") + " · ARM64" +
+        '<span dir="ltr">v' + escapeHtml(pl.installedVersion || pl.version || "—") + (pl.localOnly?(isZh?" · 仅本机":" · Local only"):" · ARM64") +
         (pl.installed ? escapeHtml(t("installedBadge")) : "") + "</span>";
 
       if (pl.installed && !isBusy) {
+        if(update){
+          var change=document.createElement("p");
+          change.textContent=(pl.services?.length?pl.services.join(" · ")+" → ":"")+
+            (id==="chrome-devtools-plugin"?"android_browser · ":"")+"v"+pl.version;
+          detail.appendChild(change);
+          var apply=document.createElement("button");
+          apply.className="ce-btn";
+          apply.textContent=isZh?"更新":"Update";
+          apply.onclick=()=>onToggleArm64Plugin(pl,true,true);
+          meta.appendChild(apply);
+        }
         var unBtn = document.createElement("button");
         unBtn.type = "button";
         unBtn.className = "ce-btn";
@@ -1356,7 +1413,7 @@
     marketSectionEl.appendChild(grid);
   }
 
-  function onToggleArm64Plugin(pl, nextEnable) {
+  function onToggleArm64Plugin(pl, nextEnable, reinstall) {
     var id = pl.id || pl.name;
     var nameKey = pl.name || pl.id;
     var rpc = getHostRpc();
@@ -1370,14 +1427,15 @@
       loadAndRenderArm64Marketplace();
     }
 
-    if (nextEnable && !pl.installed && pl.archiveUrl) {
+    if (nextEnable && (!pl.installed||reinstall) && pl.archiveUrl) {
       if (!rpc) {
         finishRefresh(t("bridgeUnavailable"));
         return;
       }
       var started = rpc.installPlugin(nameKey, pl.archiveUrl, pl.version || "1.0.0", pl.sha256 || "", function (res) {
         if (res && res.ok) {
-          finishRefresh((pl.title || nameKey) + t("enabledSuffix"));
+          finishRefresh(res.reloaded===false?(isZh?"已安装，请重启核心使更改生效":"Restart the core to apply changes"):
+            (pl.title || nameKey) + (reinstall?" · "+pl.version:t("enabledSuffix")));
         } else {
           finishRefresh((res && res.error) || t("installErr"));
         }
@@ -1399,11 +1457,7 @@
       if (toggled) return;
     }
 
-    apiPost("/api/plugins/toggle", { id: id, enable: nextEnable }).then(function () {
-      finishRefresh();
-    }).catch(function () {
-      finishRefresh(t("pluginUpdateErr"));
-    });
+    finishRefresh(t("bridgeUnavailable"));
   }
 
   function onUninstallArm64Plugin(pl) {
@@ -1999,6 +2053,7 @@
     }
     if (otaSectionEl.parentNode !== host) {
       host.appendChild(otaSectionEl);
+      window.__ceProcesses?.(host,apiGet,isZh);
       renderOtaSettingsCard();
     }
   }
@@ -2215,7 +2270,15 @@
         holdTime: getBridge()?.holdDelay?.(BRIDGE_TOKEN),
         haptic: () => getBridge()?.holdFeedback?.(BRIDGE_TOKEN),
 
-        openPage: (address,rows) => getBridge()?.openShortcutAuth?.(BRIDGE_TOKEN,address,rows),
+        openPage: (address,rows,thread,busy) => getBridge()?.openShortcutAuth?.(BRIDGE_TOKEN,address,rows,thread,busy),
+        remoteFiles: request => new Promise((resolve,reject)=>{
+          const id="sftp_"+crypto.randomUUID();
+          pendingCallbacks[id]=res=>res.error ? reject(Error(res.error)) : resolve(res);
+          if(!getBridge()?.remoteFilesAuth?.(BRIDGE_TOKEN,id,JSON.stringify(request))){
+            delete pendingCallbacks[id];reject(Error("无法访问 SSH 文件"));
+          }
+        }),
+        manageSsh: (thread,busy)=>getBridge()?.manageSsh?.(BRIDGE_TOKEN,thread,busy),
         share: (title,text) => getBridge()?.shareChatAuth?.(BRIDGE_TOKEN,title,text),
         locale: currentLocale,
         workspace: currentWorkspace,
@@ -2276,11 +2339,11 @@
           if (typeof window.__ceOpenAndroidPlugins === "function") window.__ceOpenAndroidPlugins();
           else showToast(t("bridgeUnavailable"));
         },
-        positionTerminal: function (workspace, x, y, width, height) {
+        positionTerminal: function (workspace, x, y, width, height, thread, target) {
           var bridge = getBridge();
           try {
             return Boolean(BRIDGE_TOKEN && bridge && typeof bridge.positionTerminal === "function" &&
-              bridge.positionTerminal(BRIDGE_TOKEN, workspace, x, y, width, height));
+              bridge.positionTerminal(BRIDGE_TOKEN, workspace, x, y, width, height, thread || "", target || ""));
           } catch (_) { return false; }
         },
         chooseViewer: function (workspace, path) {

@@ -16,7 +16,49 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  test:
+    if: github.repository == 'Sharl210/codex-android' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Workbench and shared browser
+        run: |
+          npm ci --prefix tests --ignore-scripts --no-audit --no-fund
+          curl -fLsS --retry 3 'https://github.com/Sharl210/antigravity-android-plugins/releases/download/plugins-v2.1.0/chrome-devtools-plugin-2.1.0-android.zip' -o "$RUNNER_TEMP/browser.zip"
+          expected="$(node -p "require('./web/__ce_plugins_catalog.json').plugins.find(x=>x.id==='chrome-devtools-plugin').sha256")"
+          echo "$expected  $RUNNER_TEMP/browser.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/browser.zip" -d "$RUNNER_TEMP/browser"
+          export CE_PLUGIN_TEST="$(dirname "$(find "$RUNNER_TEMP/browser" -name browser.cjs -print -quit)")"
+          export CHROME="$(command -v google-chrome)"
+          test -x "$CHROME" && test -f "$CE_PLUGIN_TEST/plugin.json"
+          node --test tests/*.test.cjs
+      - name: Terminal access, wake policy and local SSH fixtures
+        run: |
+          python3 -m venv "$RUNNER_TEMP/fixture"
+          "$RUNNER_TEMP/fixture/bin/python" -m pip install -q asyncssh==2.25.0
+          if ! command -v tmux; then sudo apt-get update && sudo apt-get install -y tmux; fi
+          bash tests/java.sh "$RUNNER_TEMP/fixture/bin/python"
+      - name: Codex app-server with a loopback model
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download rust-v0.179.0 --repo openai/codex --pattern codex-x86_64-unknown-linux-musl.tar.gz --dir "$RUNNER_TEMP"
+          tar -xzf "$RUNNER_TEMP/codex-x86_64-unknown-linux-musl.tar.gz" -C "$RUNNER_TEMP" codex-x86_64-unknown-linux-musl
+          core="$RUNNER_TEMP/codex-x86_64-unknown-linux-musl"
+          echo "edfc602904a8b44824d8741ee1c38574ba880734157e17181de72aa56deac316  $core" | sha256sum -c -
+          node tests/core-mcp.cjs "$core"
   build:
+    needs: test
     if: github.repository == 'Sharl210/codex-android' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:

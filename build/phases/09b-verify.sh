@@ -6,7 +6,7 @@ log "[11/11] apksigner verify + payload integrity check"
 run_apksigner verify --min-sdk-version 21 --verbose "$OUT_APK"
 
 "$PYTHON_BIN" - "$OUT_APK" "$PROJECT" <<'PY'
-import gzip, hashlib, json, pathlib, sys, tarfile, zipfile
+import io, gzip, hashlib, json, pathlib, sys, tarfile, zipfile
 
 apk, project = sys.argv[1], pathlib.Path(sys.argv[2])
 runtime_prefix = "assets/runtime/"
@@ -21,6 +21,10 @@ def sha256(stream):
 
 
 workbench_sources = {
+    **{f"web/{name}": f"assets/web/{name}" for name in (
+        "__ce_processes.js", "__ce_browser.js", "__ce_selection.js",
+        "terminal/index.html", "terminal/terminal.js", "terminal/terminal.css",
+    )},
     "web/__ce_android_boot.js": "assets/web/__ce_android_boot.js",
     "web/__ce_file_explorer.js": "assets/web/__ce_file_explorer.js",
     "web/__ce_file_explorer.css": "assets/web/__ce_file_explorer.css",
@@ -35,10 +39,11 @@ workbench_sources = {
     "web/__ce_plugins_catalog.json": "assets/web/__ce_plugins_catalog.json",
     **{
         f"core/host/{name}": runtime_prefix + "host/" + name
-        for name in ("codex-serve.cjs", "workbench-agents.cjs", "workbench-sessions.cjs", "workbench-tools.cjs", "workbench-automations.cjs", "automation-mcp.cjs", "terminal.cjs")
+        for name in ("codex-serve.cjs", "workbench-agents.cjs", "workbench-sessions.cjs", "workbench-tools.cjs", "workbench-automations.cjs", "automation-mcp.cjs", "terminal.cjs", "browser-host.cjs", "process-monitor.cjs", "tool-host.cjs")
     },
 }
 required = [
+    "assets/codex-ssh.apk",
     "AndroidManifest.xml",
     "classes.dex",
     "resources.arsc",
@@ -75,6 +80,12 @@ with zipfile.ZipFile(apk, "r") as z:
     if missing:
         sys.exit("[verify] FAIL missing required APK entries: %r" % missing)
 
+    embedded = z.read("assets/codex-ssh.apk")
+    if embedded != (project / "build/apk/assets/codex-ssh.apk").read_bytes():
+        sys.exit("[verify] FAIL SSH package mismatch")
+    with zipfile.ZipFile(io.BytesIO(embedded)) as helper:
+        if not helper.read("assets/licenses.txt").strip() or not helper.read("classes.dex"):
+            sys.exit("[verify] FAIL missing SSH classes or licenses")
     for source, entry in workbench_sources.items():
         expected = (project / source).read_bytes().replace(b"\r\n", b"\n")
         if z.read(entry) != expected:
@@ -144,6 +155,7 @@ with zipfile.ZipFile(apk, "r") as z:
             "assets/async/381003.69acfc58ce.js": [b"window.__ceNavigate", b"data-ce-active-thread", b"window.__ceAttachFile",
                 b"window.__ceSideRequest", b"window.__ceSourceSettings", b"window.__ceSetTitle", b"window.__ceNativeSide",
                 b"CeMenuPortal", b"CeAndroidSide", b"LocalConversationSideChatTab", b"CeTaskPortal", b"ceLevels", b"ceManualConfirm", b"__ceThreadRunning"],
+            "assets/async/613960.91c66e2f8f.js": [b"__ceOpenReadFile", b"__ceTerminalResult"],
             "assets/async/698949.29e71a1332.js": [b"__ceExtendMenu"],
             "assets/async/885943.e8ad8941e7.js": [b"ceRecovery.__ceRecoverFork"],
             "assets/async/575697.1bb949a677.js": [b"CeTaskPicker", b"onSelectServiceTier:speed", b"if(ceManual)return"],

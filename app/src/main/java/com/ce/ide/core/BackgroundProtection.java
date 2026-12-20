@@ -26,7 +26,19 @@ public final class BackgroundProtection {
     private static BackgroundProtection current;
     private final Service service;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final WakeLockHolder lock = new WakeLockHolder();
+    private final Runnable update=()->{
+        if(current==this)updateStatus();
+    };
+    static void changed(){
+        BackgroundProtection owner=current;
+        if(owner!=null){
+            owner.handler.removeCallbacks(owner.update);
+            owner.handler.post(owner.update);
+        }
+    }
+    private void updateStatus(){
+        if(types>=0)ForegroundNotification.refresh(service,types);
+    }
     private AudioTrack audio;
     private View dot;
     private boolean listening;
@@ -62,6 +74,7 @@ public final class BackgroundProtection {
     BackgroundProtection(Service service) {
         this.service = service;
         current = this;
+        WakeProtection.begin(service);
         sync();
     }
 
@@ -73,10 +86,11 @@ public final class BackgroundProtection {
 
     private void sync() {
         handler.removeCallbacks(check);
+        WakeProtection.sync();
         TaskProtection.refresh(service);
         SharedPreferences state = prefs(service);
         int wanted = 0;
-        for (String key : new String[]{"wake", "overlay", "audio", "location"}) {
+        for (String key : new String[]{"overlay", "audio", "location"}) {
             boolean enable = state.getBoolean(key, false);
             try {
                 if (enable && !granted(service, key)) throw new SecurityException(key);
@@ -103,14 +117,11 @@ public final class BackgroundProtection {
                 types = 0;
             }
         }
-        if (dot != null || listening || lock.held() || audio != null) handler.postDelayed(check, 60000);
+        if (dot != null || listening || audio != null) handler.postDelayed(check, 60000);
     }
 
     private void start(String key) {
-        if ("wake".equals(key) && !lock.held()) {
-            lock.acquire(service);
-            if (!lock.held()) throw new IllegalStateException(key);
-        } else if ("overlay".equals(key) && dot == null) {
+        if ("overlay".equals(key) && dot == null) {
             WindowManager.LayoutParams params = new WindowManager.LayoutParams(1, 1,
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
@@ -139,7 +150,6 @@ public final class BackgroundProtection {
 
     private void stop(String key) {
         try {
-            if ("wake".equals(key)) lock.release();
             if ("overlay".equals(key) && dot != null) {
                 service.getSystemService(WindowManager.class).removeViewImmediate(dot);
                 dot = null;
@@ -160,7 +170,8 @@ public final class BackgroundProtection {
     void close() {
         current = null;
         TaskProtection.stop();
+        WakeProtection.stop();
         handler.removeCallbacks(check);
-        for (String key : new String[]{"location", "overlay", "audio", "wake"}) stop(key);
+        for (String key : new String[]{"location", "overlay", "audio"}) stop(key);
     }
 }

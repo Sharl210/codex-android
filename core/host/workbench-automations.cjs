@@ -1,7 +1,6 @@
 'use strict';
 
 const fs = require('node:fs');
-const net = require('node:net');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
@@ -278,6 +277,7 @@ module.exports = function automations({ storage, binary, workspace, allowed, pro
       const cwd = project(task.cwd);
       check(cwd === task.cwd, '项目路径已变化');
       const options = ['-c','mcp_servers.android_automations.enabled=false','-c','mcp_servers.android_terminal.enabled=false',
+        '-c','mcp_servers.android_browser.enabled=false',
         '-c','approval_policy="never"'];
       let args;
       if (task.threadId) {
@@ -398,21 +398,6 @@ module.exports = function automations({ storage, binary, workspace, allowed, pro
     } catch (e) { return {error:e.message}; }
   }
 
-  // On-device MCP processes use the app-private directory, not a network listener.
-  const socketPath = path.join(storage,'tasks.sock');
-  if (fs.existsSync(socketPath) && fs.lstatSync(socketPath).isSocket()) fs.unlinkSync(socketPath);
-  const server = net.createServer({allowHalfOpen:true}, socket => {
-    let request = '';
-    socket.setEncoding('utf8');
-    socket.on('error', () => socket.destroy());
-    socket.on('data', chunk => { request += chunk; });
-    socket.on('end', async () => {
-      try { socket.end(JSON.stringify(await handle(JSON.parse(request),true))); }
-      catch { socket.end(JSON.stringify({error:'无效的自动化请求'})); }
-    });
-  });
-  server.on('error', e => console.error('[schedule] MCP unavailable',e.code));
-  server.listen(socketPath);
   handle.observePanelMessage = message => {
     if (message?.type !== 'mcp-notification' || (message.hostId && message.hostId !== 'local')) return;
     const {method,params} = message;

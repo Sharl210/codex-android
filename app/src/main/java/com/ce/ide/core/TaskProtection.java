@@ -20,7 +20,6 @@ import java.util.concurrent.TimeUnit;
 
 public final class TaskProtection {
     private static final ScheduledExecutorService queue = Executors.newSingleThreadScheduledExecutor();
-    private static final WakeLockHolder lock = new WakeLockHolder();
     private static ScheduledFuture<?> timer;
     private static volatile boolean active, hasTask;
     private static volatile boolean exempt;
@@ -45,15 +44,15 @@ public final class TaskProtection {
         long last = !enabled || app == null ? 0 :
                 new File(new RuntimePaths(app).getCodexDir(), "android-host/active-task").lastModified();
         long age = System.currentTimeMillis() - last;
-        if (last == 0 || age < 0 || age >= 75000 || CoreRuntimeState.serverUrl == null) {
-            lock.release();
-            hasTask = active = exempt = false;
-            renew = 0;
+        boolean task=last!=0&&age>=0&&age<75000&&CoreRuntimeState.serverUrl!=null;
+        active=WakeProtection.demandTask(task);
+        hasTask=task||WakeProtection.exempt();
+        if(!enabled||app==null||!WakeProtection.exempt()){
+            exempt=false;
+            renew=0;
             return;
         }
-        hasTask = true;
-        if (!lock.held()) lock.acquire(app);
-        active = lock.held();
+        active=WakeProtection.held();
         if (SystemClock.elapsedRealtime() >= renew) {
             renew = SystemClock.elapsedRealtime() + 60000;
             try {
@@ -62,9 +61,11 @@ public final class TaskProtection {
                 exempt = false;
             }
         }
+        BackgroundProtection.changed();
         timer = queue.schedule(() -> check(app), 15, TimeUnit.SECONDS);
     }
 
+    static boolean exempt(){return exempt;}
     static void recordExit(Context app, int code) {
         BackgroundProtection.prefs(app).edit().putInt("coreExitCode",code)
                 .putLong("coreExitAt",System.currentTimeMillis()).apply();

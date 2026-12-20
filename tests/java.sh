@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+python="${1:-python3}"
+out="$(mktemp -d)"
+python3 build/ssh-deps.py "$out/deps"
+curl -fsSL --retry 3 'https://repo.maven.apache.org/maven2/org/json/json/20250517/json-20250517.jar' -o "$out/json.jar"
+echo "3ea61b2a06e31edf1c91134fe9106b0ebb16628be169f3db75bc7a2b06b45796  $out/json.jar" | sha256sum -c -
+export CE_TEST_CP="$out:$out/json.jar:tools/android.jar:$out/deps/*"
+cat > "$out/BuildConfig.java" <<'EOF'
+package com.ce.ide;
+public final class BuildConfig {
+ public static final String OAUTH_SCHEME="codex", CORE_VERSION="26.51215.12";
+ public static final boolean DEBUG=false;
+ public static final int PORT=443, MIN_API=28;
+}
+EOF
+echo 'package com.ce.ide; public final class R {public static final class style { public static final int CeDialogDark=1,CeDialogLight=2; }}' > "$out/R.java"
+mapfile -d '' sources < <(find app/src/main/java ssh/src/com/ce/ssh -name '*.java' -print0)
+javac -encoding UTF-8 -cp "$CE_TEST_CP" -d "$out" "$out/BuildConfig.java" "$out/R.java" \
+  "${sources[@]}" tests/terminal/*.java tests/ssh/*.java
+java -cp "$CE_TEST_CP" com.ce.ide.ui.terminal.TerminalTest
+java -cp "$CE_TEST_CP" com.ce.ide.core.WakePolicyTest
+"$python" tests/ssh/fixture.py
+java -cp "$CE_TEST_CP" com.ce.ssh.SessionTest

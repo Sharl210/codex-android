@@ -112,6 +112,19 @@ ROUTER_REPLACEMENT = b"""let eB=k;
       ).map(t => t.conversationId);
     } finally { work?.[Symbol.dispose]?.(); }
   };
+  window.__ceReleaseIdle = async (id,stillFree,inspectOnly) => {
+    const rpc = manager();
+    if (!stillFree() || id === root.dataset.ceActiveThread) return false;
+    const work = await rpc.getWorkInProgress();
+    try {
+      if (!Array.isArray(work) || work.some(item=>!item.conversationId || item.conversationId===id)) return false;
+      const [state,meta] = await Promise.all([rpc.getThreadExecutionState(id),rpc.getCachedConversationMetadata(id)]);
+      if (!meta?.latestTurnId || meta.ephemeral || meta.sideConversation || meta.historyAttached ||
+          state?.inProgress!==false || state.activeTurnId || !stillFree() || id===root.dataset.ceActiveThread) return false;
+      if (!inspectOnly) await rpc.discardConversationFromCache(id);
+      return true;
+    } finally { work?.[Symbol.dispose]?.(); }
+  };
   window.__ceRemoveThread = (id,remove) => remove ? manager().deleteConversation(id) :
     manager().archiveConversation(id,{cleanupWorktree:false});
   window.__ceSideRequest = (method, params) => eA.get(w.n, "local").sendRequest(method, params);
@@ -137,6 +150,7 @@ ROUTER_REPLACEMENT = b"""let eB=k;
   return () => {
     root.removeAttribute("data-ce-active-thread");
     delete window.__ceThreadRunning;
+    delete window.__ceReleaseIdle;
     delete window.__ceRemoveThread;
     delete window.__ceSideRequest;
     delete window.__ceSourceSettings;
@@ -223,7 +237,11 @@ def patch_asset(name, original):
         anchor = b't.stopPropagation(),c.$(f,e,r.L(t))'
         if original.count(anchor) != 1:
             raise ValueError("Missing activity file link")
-        return original.replace(anchor, b't.stopPropagation(),window.__ceOpenReadFile?.(e)||c.$(f,e,r.L(t))')
+        original = original.replace(anchor, b't.stopPropagation(),window.__ceOpenReadFile?.(e)||c.$(f,e,r.L(t))')
+        tool = b'c=(0,a.jsx)(ee.S,{...i,item:n,activityApp$:f,onExpand:h})'
+        if original.count(tool) != 1:
+            raise ValueError("Missing activity result row")
+        return original.replace(tool, tool + b',c=window.__ceTerminalResult?.(a,n,c)??c')
     if name == HEADER_ASSET:
         more = b'className:tE,size:tV,uniform:"toolbar"===tV,color:tG,radius:void 0,ref:t5'
         if original.count(more) != 1:

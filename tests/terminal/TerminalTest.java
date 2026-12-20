@@ -1,0 +1,74 @@
+package com.ce.ide.ui.terminal;
+import org.json.*;
+import java.util.*;
+import java.util.concurrent.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+public final class TerminalTest {
+    static void ok(boolean b){if(!b)throw new AssertionError();}
+    static JSONObject who(String thread)throws Exception{
+        return new JSONObject().put("thread",thread).put("owner","test").put("cwd","/app");
+    }
+    static byte[] bytes(String text){return text.getBytes(UTF_8);}
+    public static void main(String[] args)throws Exception{
+        JSONObject a=who("A"),b=who("B"),empty=new JSONObject();
+        Access access=new Access();
+        access.log.append(bytes("before"));
+        access.grant(a,true,true,false);
+        ok(access.ticket(a,true)!=null&&access.ticket(b,true)==null);
+        ok(access.ticket(who("A").put("owner","other"),false)==null);
+        ok(access.ticket(who("A").put("cwd","/other"),false)==null);
+        Access.Ticket previous=access.ticket(a,true);
+        access.grant(b,true,false,false);
+        ok(!access.valid(previous,true)&&access.ticket(a,true)==null);
+        access.grant(a,false,true,false);
+        access.log.append(bytes("hello"));
+        Access.Ticket a1=access.ticket(a,false),b1=access.ticket(b,false);
+        ok(access.read(a1,empty,64,0).getString("text").equals("hello"));
+        ok(access.read(a1,empty,64,0).getString("text").isEmpty());
+        JSONObject prior=access.read(b1,empty,64,0);
+        ok(prior.getString("text").equals("hello"));
+        try{access.read(b1,new JSONObject().put("offset",0),64,0);throw new AssertionError();}
+        catch(SecurityException expected){}
+        CompletableFuture<Boolean> waiting=CompletableFuture.supplyAsync(()->{
+            try{access.read(b1,empty,64,25);return false;}catch(Exception e){return e instanceof SecurityException;}
+        });
+        Thread.sleep(30);
+        access.remove(b1.grant.key);
+        ok(waiting.get(2,TimeUnit.SECONDS));
+        access.grant(b,false,false,false);
+        try{access.read(access.ticket(b,false),new JSONObject().put("cursor",prior.get("cursor")),64,0);throw new AssertionError();}
+        catch(SecurityException expected){}
+        access.take();ok(access.ticket(a,true)==null&&access.ticket(a,false)!=null);
+        access.remove(null);ok(!access.shared()&&access.log.recent(8192).length==0);
+        Transcript longLog=new Transcript();
+        for(int i=0;i<100000;i++)longLog.append(bytes(i==50000?"error: build\n":"ok\n"));
+        JSONObject first=longLog.read("A",0,empty,2048,0);
+        ok(first.getString("errorPreview").contains("error: build"));
+        ok(first.getString("text").length()<2048&&first.getLong("omittedTo")>0);
+        for(int i=0;i<3;i++)ok(longLog.read("A",0,empty,2048,0).getString("text").isEmpty());
+        ok(longLog.read("A",0,new JSONObject().put("keyword","build"),1024,0).getBoolean("found"));
+        longLog.append(new byte[600000]);
+        ok(longLog.read("A",0,empty,1024,0).getInt("expiredBytes")>0);
+        Transcript utf=new Transcript(11);
+        byte[] code=bytes("🙂测");
+        utf.append(Arrays.copyOfRange(code,0,3));
+        ok(utf.read("A",0,empty,16,0).getString("text").isEmpty());
+        utf.append(Arrays.copyOfRange(code,3,code.length));
+        ok(utf.read("A",0,empty,0,0).getBoolean("budgetExhausted"));
+        ok(utf.read("A",0,empty,5,0).getString("text").equals("🙂"));
+        ok(utf.read("A",0,empty,4,0).getString("text").equals("测"));
+        PrivatePrompt p=new PrivatePrompt();
+        ok(!p.matches(bytes("build 123\nPass")));ok(p.matches(bytes("word: ")));
+        ok(p.matches(bytes("\033[32m请输入验证码：\033[0m ")));
+        ok(!p.matches(bytes("build successful\n$ ")));
+        java.io.File dir=java.nio.file.Files.createTempDirectory("ce-history-").toFile();
+        javax.crypto.KeyGenerator factory=javax.crypto.KeyGenerator.getInstance("AES");
+        factory.init(256);
+        javax.crypto.SecretKey key=factory.generateKey();
+        Recording.put(key,dir,"1",bytes("ordinary output"));
+        ok("ordinary output".equals(Recording.read(key,dir,"1")));
+        java.nio.file.Files.delete(new java.io.File(dir,"1").toPath());
+        java.nio.file.Files.delete(dir.toPath());
+        System.out.println("PASS grants, takeover, waiting revocation, cursors, UTF-8, private prompts and 100000 lines");
+    }
+}

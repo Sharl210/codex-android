@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.ce.ide.ssh" android:versionCode="1" android:versionName="1">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <queries><package android:name="com.ce.ide" /></queries>
+    <uses-permission android:name="com.ce.ide.ssh.ACCESS" />
+    <application android:allowBackup="false" android:label="Codex SSH" android:usesCleartextTraffic="false"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name="com.ce.ssh.Manager" android:exported="true" android:permission="com.ce.ide.ssh.ACCESS"
+            android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:excludeFromRecents="true" />
+        <service android:name="com.ce.ssh.Broker" android:exported="true" android:permission="com.ce.ide.ssh.ACCESS" />
+    </application>
+</manifest>

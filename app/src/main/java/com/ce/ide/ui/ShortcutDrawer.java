@@ -117,7 +117,9 @@ final class ShortcutDrawer extends FrameLayout {
                         }
                     });
                     list.setOnItemClickListener((parent,view,index,id)->{
-                        if (labels.optJSONArray(index).optBoolean(2)) settle(false);
+                        if(labels.optJSONArray(index).optBoolean(4)) {
+                            com.ce.ide.ssh.Navigation.open(host,dark,host.getIntent().getStringExtra("thread"),host.getIntent().getStringExtra("busy"));
+                        }else if (labels.optJSONArray(index).optBoolean(2)) settle(false);
                         else {
                             host.setResult(Activity.RESULT_OK,new Intent().putExtra("row",index));
                             host.finish();

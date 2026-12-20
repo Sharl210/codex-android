@@ -325,3 +325,23 @@ dialog.ce-fx-menu { padding:8px; border-radius:18px; width:min(300px,calc(100vw 
   background:transparent; color:inherit; text-align:start; font:inherit;
 }
 .ce-fx-menu button:active { background:var(--ce-bg-active); }
+
+.ce-wb .ce-fx-location {
+  display:flex; flex:none; align-items:center; padding:2px 8px;
+  border-bottom:1px solid var(--vscode-sideBar-border,var(--ce-bg-active));
+}
+.ce-wb .ce-fx-location button {
+  height:40px; min-width:40px; border-radius:11px; padding:0 9px;
+  font-size:13px; color:var(--ce-fg-primary); font-weight:550;
+}
+.ce-wb .ce-fx-location button:first-child {
+  min-width:0; flex:1; text-overflow:ellipsis; overflow:hidden;
+  white-space:nowrap; text-align:start;
+}
+.ce-wb .ce-fx-location button:active { background:var(--ce-bg-active); }
+.ce-fx-menu small { display:block; color:var(--ce-fg-secondary); overflow-wrap:anywhere; }
+.ce-fx-menu .ce-fx-destination, .ce-fx-menu .ce-fx-comparison {
+  box-sizing:border-box; width:100%; padding:12px; color:inherit; background:var(--ce-bg-secondary);
+  border:1px solid var(--ce-bg-active); border-radius:10px; font:14px/1.5 var(--vscode-editor-font-family,monospace);
+}
+.ce-fx-menu .ce-fx-comparison { margin:0; max-height:26dvh; white-space:pre-wrap; overflow:auto; }

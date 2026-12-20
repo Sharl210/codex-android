@@ -612,9 +612,18 @@ public final class ShellBridgeInstaller {
         sb.append("export JDK_JAVA_OPTIONS=\"-Duser.home=$HOME -Djava.io.tmpdir=$PREFIX/tmp\"\n");
         sb.append("export TERM=\"xterm-256color\"\n");
         if ("bash".equals(target)) {
-            sb.append("if [ \"$CE_CHAT_SHELL\" = 1 ] && [ \"$CE_READ_ONLY_TASK\" != 1 ] && [ -f \"$HOME/../no_backup/ce-root-terminal\" ]; then\n");
-            sb.append("  case \"$1\" in -c|-lc|-cl) exec \"$HOME/runtime/bin/ce-root-shell\" \"$@\" ;; esac\n");
-            sb.append("fi\n");
+            sb.append("unset CE_TOOL_HOST_TOKEN CE_CONFIG_CAP\n");
+            sb.append("if [ \"$CE_CHAT_SHELL\" = 1 ] && [ \"$CE_READ_ONLY_TASK\" != 1 ]; then\n");
+            sb.append("  case \"$1\" in -c|-lc|-cl)\n");
+            sb.append("    guard=\"$HOME/../no_backup\"\n");
+            sb.append("    [ ! -e \"$guard/ce-mode-changing\" ] || exit 125\n");
+            sb.append("    read -r stat < /proc/$$/stat || exit 125\n");
+            sb.append("    started() { shift 19; printf '%s' \"$1\"; }\n");
+            sb.append("    birth=$(started ${stat##*) }) || exit 125\n");
+            sb.append("    [ -n \"$birth\" ] && : > \"$guard/ce-command-$$-$birth\" || exit 125\n");
+            sb.append("    [ ! -e \"$guard/ce-mode-changing\" ] || exit 125\n");
+            sb.append("    if [ -f \"$guard/ce-root-terminal\" ]; then exec \"$HOME/runtime/bin/ce-root-shell\" \"$@\"; fi\n");
+            sb.append("  ;; esac\nfi\n");
         }
         sb.append(buildLdPreloadSnippet());
         sb.append("export LD_LIBRARY_PATH=\"$PREFIX/lib\"\n");

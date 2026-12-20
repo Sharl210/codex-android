@@ -1,9 +1,5 @@
 'use strict';
 
-const path = require('node:path');
-const net = require('node:net');
-const readline = require('node:readline');
-
 const id = {type:'string',description:'Exact task ID from automation_list. Ask when names are ambiguous.'};
 const fields = {
   name:{type:'string',description:'Short task title'},
@@ -39,7 +35,7 @@ const tools = [
     action + ' a specific Android automation by ID only on user request. Run starts immediately. Delete also removes history.',{id},['id']))
 ];
 
-function call(params) {
+function call(params,handle) {
   if (!tools.some(t => t.name === params?.name)) throw Error('Unknown automation tool');
   const action = params.name.slice('automation_'.length);
   const args = params.arguments || {};
@@ -51,7 +47,7 @@ function call(params) {
   if (Object.hasOwn(args,'threadId') && args.target !== 'session') throw Error('Use target=session with threadId');
   if (args.target === 'session' && !args.threadId) throw Error('Choose a threadId from automation_sessions');
   if (args.target === 'current') {
-    body.threadId = params._meta?.threadId || process.env.CODEX_THREAD_ID;
+    body.threadId = params._meta?.threadId;
     if (!body.threadId) throw Error('Current chat unavailable. Select a saved conversation in Automations.');
   } else if (args.target === 'project') body.threadId = null;
   if (args.at) {
@@ -65,36 +61,7 @@ function call(params) {
     body.days = [];
     body.time = '';
   }
-  const socketPath = path.resolve(process.env.CODEX_HOME || path.resolve(__dirname, '../../.codex'), 'android-host/tasks.sock');
-  return new Promise((resolve,reject) => {
-    const socket = net.connect(socketPath, () => socket.end(JSON.stringify(body)));
-    let result = '';
-    socket.setEncoding('utf8');
-    socket.on('data', chunk => { result += chunk; });
-    socket.on('error', () => reject(Error('Open Codex Android to manage tasks.')));
-    socket.on('end', () => {
-      try { resolve(JSON.parse(result)); }
-      catch { reject(Error('Invalid scheduler response')); }
-    });
-  });
+  return handle(body,true);
 }
 
-async function rpc({id,method,params}) {
-  if (id === undefined) return;
-  const reply = data => process.stdout.write(JSON.stringify({jsonrpc:'2.0',id,...data}) + '\n');
-  if (method === 'initialize') return reply({result:{protocolVersion:params.protocolVersion,
-    serverInfo:{name:'android_automations',version:'1.1.0'},capabilities:{tools:{}}}});
-  if (method === 'ping') return reply({result:{}});
-  if (method === 'tools/list') return reply({result:{tools}});
-  if (method !== 'tools/call') return reply({error:{code:-32601,message:'Unknown method'}});
-  try {
-    const result = await call(params);
-    reply({result:{isError:!!result.error,content:[{type:'text',text:JSON.stringify(result)}]}});
-  } catch (e) {
-    reply({result:{isError:true,content:[{type:'text',text:e.message}]}});
-  }
-}
-
-readline.createInterface({input:process.stdin}).on('line', line => {
-  try { void rpc(JSON.parse(line)); } catch { console.error('Invalid MCP message'); }
-});
+module.exports = handle => ({tools,call:params=>call(params,handle)});

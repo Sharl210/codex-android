@@ -145,10 +145,181 @@
     return stage;
   }
 
-  function createFileExplorer({ container, request, workspace, locale, chooseViewer, attachFile, notify }) {
+  function createFileExplorer({ container, request:localRequest, workspace, locale, chooseViewer, attachFile, notify, remoteFiles, manage }) {
     const language = String(locale || "").split(/[-_]/)[0].toLowerCase();
     const copy = COPY[language] || COPY.en;
     const explorer = element("div", "ce-fx");
+    const lang = (zh,en) => language === "zh" ? zh : en;
+    let localRoot=workspace, host=null, switching=0;
+    const positions = new Map();
+    const bar = element("div","ce-fx-location");
+    const location = button("",lang("本机","Local"), () => selectLocation().catch(report));
+    const actions = button("", "•••", () => folderActions(selected ? parentOf(selected) : breadcrumbPath));
+    actions.setAttribute("aria-label",lang("目录操作","Folder actions"));
+    bar.append(location,actions);
+    actions.hidden=true;
+    if(remoteFiles) explorer.append(bar);
+    function report(e){notify(e.message||copy.failed);}
+    function busyHosts(){
+      return [...new Set([...drafts.values()].map(x=>x.file.workspace).filter(s=>s.startsWith("ssh://")).map(s=>s.split("/")[2]))].join(" ");
+    }
+    const here = h => "ssh://"+h.id+"/"+h.identity;
+    function current(h) {return host===h && h && workspace===here(h);}
+    function remember(){
+      if(editorInput)track();
+      positions.set(workspace,{path:breadcrumbPath,selected});
+    }
+    async function request(endpoint,body) {
+      if(!host)return localRequest(endpoint,body);
+      const [op,query]=endpoint.split("?");
+      const origin=host;
+      const path=body?.path??new URLSearchParams(query).get("path");
+      if(body&&body.workspace!==workspace)throw Error(copy.failed);
+      try{
+        const result=await remoteFiles({op,host:origin.id,identity:origin.identity,path:"/"+path,
+          text:body?.text,revision:body?.revision});
+        return {...result,workspace:here(origin)};
+      }catch(e){if(e.message==="文件版本冲突")throw Error("HTTP 409");throw e;}
+    }
+    function popup(title){
+      if(menu)menu.close();
+      const box=menu=element("dialog","ce-fx-menu");
+      box.setAttribute("aria-label",title);
+      box.append(element("bdi",null,title));
+      box.onclick=e=>{if(e.target===box)box.close();};
+      box.onclose=()=>{if(menu===box)menu=null;box.remove();};
+      document.body.append(box);
+      box.showModal();
+      return box;
+    }
+    function option(box,label,fn){
+      const row=button("",label,()=>{
+        box.close();
+        Promise.resolve().then(fn).catch(report);
+      });
+      box.append(row);
+      return row;
+    }
+    async function selectLocation(){
+      const box=popup(lang("文件位置","Location"));
+      option(box,lang("本机","Local"),()=>local());
+      const note=element("bdi",null,copy.loading);
+      box.append(note);
+      try{
+        const {hosts}=await remoteFiles({op:"hosts"});
+        if(!box.open)return;
+        for(const h of hosts){
+          const btn=option(box,h.name,()=>remote(h));
+          btn.append(element("small",null,h.user+"@"+h.address+" · "+h.port));
+        }
+      }finally{
+        note.remove();
+        option(box,lang("SSH 管理","Manage SSH"),manage);
+      }
+    }
+    function local(){
+      ++switching;
+      if(!host)return;
+      remember();
+      host=null;
+      const back=positions.get(localRoot);
+      reset(localRoot);
+      if(back?.path)leavePreview(back.selected?parentOf(back.path):back.path);
+      if(back?.selected)void openFile(back.selected);
+    }
+    async function remote(target){
+      if(target.choose)return selectLocation();
+      const serial=++switching;
+      const {hosts}=await remoteFiles({op:"hosts"});
+      if(serial!==switching)return;
+      const h=hosts.find(x=>x.id===target.id&&x.identity===target.identity);
+      if(!h)throw Error(lang("主机或登录身份已变化，请重新选择","Host or account changed"));
+      const prev=positions.get(here(h));
+      const back=!target.path&&target.cwd===undefined?prev:null;
+      let dir=target.path?"/"+parentOf(target.path):back?"/"+(back.selected?parentOf(back.path):back.path):target.cwd;
+      if(!dir)dir=(await remoteFiles({op:"home",host:h.id,identity:h.identity,path:"/"})).path;
+      if(serial!==switching)return;
+      if(!dir?.startsWith("/")||dir.includes("//")||dir.split("/").some(x=>x==="."||x===".."))throw Error(copy.failed);
+      remember();
+      host=h;
+      reset(here(h),true);
+      initialized=true;
+      breadcrumbPath=dir.replace(/^\/|\/$/g,"");
+      renderBreadcrumb();
+      const filename=target.path||back?.selected;
+      if(filename)reveal(filename,target.line,workspace);
+      else await loadDirectory(breadcrumbPath);
+      if(current(h))renderTree();
+    }
+    function ask(title,value,onSubmit){
+      const box=popup(title);
+      const name=element("input","ce-fx-destination");
+      name.value=value;name.setAttribute("aria-label",title);name.spellcheck=false;
+      const ok=button("",lang("确定","OK"),()=>{
+        if(!name.value||!name.reportValidity())return;
+        box.close();Promise.resolve().then(()=>onSubmit(name.value)).catch(report);
+      });
+      name.required=true;
+      name.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)ok.click();};
+      box.append(name,ok);
+      name.focus();name.select();
+    }
+    function remoteOps(box,h,path,folder){
+      const absolute="/"+path;
+      const add=(zh,en,fn)=>option(box,lang(zh,en),()=>{
+        if(!current(h))throw Error(copy.failed);
+        return fn();
+      });
+      const apply=async(op,file,extra={})=>{
+        if(!current(h))throw Error(copy.failed);
+        await remoteFiles({op,path:file,host:h.id,identity:h.identity,...extra});
+        if(!current(h))return;
+        notify(lang("操作完成","Done"));
+        if(op!=="download")await refresh();
+      };
+      if(folder){
+        const prefix=path?absolute+"/":"/";
+        add("在此处打开终端","Open terminal here",()=>window.__ceRemote("terminal",h.id,h.identity,absolute,h.name));
+        add("新建文件","New file",()=>ask(lang("新建文件","New file"),prefix,p=>apply("create",p)));
+        add("新建文件夹","New folder",()=>ask(lang("新建文件夹","New folder"),prefix,p=>apply("mkdir",p)));
+        add("从本机上传","Upload",()=>apply("upload",absolute));
+        add("前往目录","Go to folder",()=>ask(lang("绝对路径","Absolute path"),absolute,p=>remote({...h,cwd:p})));
+      }else{
+        add("下载到本机","Download",()=>apply("download",absolute));
+        add("复制文件","Copy file",()=>ask(lang("复制到","Copy to"),absolute,dest=>apply("copy",absolute,{dest})));
+      }
+      if(path)add("重命名","Rename",()=>ask(lang("重命名","Rename"),absolute,dest=>{
+        const key=here(h)+absolute;
+        if([...drafts.keys()].some(s=>s===key||s.startsWith(key+"/")))throw Error(lang("请先处理未保存的草稿","Resolve drafts first"));
+        return apply("rename",absolute,{dest});
+      }));
+    }
+    function folderActions(path){
+      if(!host)return;
+      const box=popup(host.name+" · /"+path);
+      remoteOps(box,host,path,true);
+      if(selected)option(box,lang("当前文件操作","File actions"),()=>fileActionsForPreview());
+    }
+    function fileActionsForPreview(){
+      if(host&&selected)remoteOps(popup(nameOf(selected)),host,selected,false);
+    }
+    function conflictDialog(h,path,text){
+      const box=popup(lang("远端文件已更改，草稿已保留","Remote file changed. Draft retained."));
+      option(box,lang("对比当前版本","Compare versions"),async()=>{
+        if(!current(h))throw Error(copy.failed);
+        const now=await request(route("file",path));
+        if(!current(h)||typeof now.text!=="string")throw Error(copy.failed);
+        const compare=popup(nameOf(path));
+        for(const [title,body] of [[lang("远端","Remote"),now.text],[lang("草稿","Draft"),text]]){
+          compare.append(element("bdi",null,title),element("pre","ce-fx-comparison",body));
+        }
+      });
+      option(box,lang("另存为","Save as"),()=>ask(lang("另存为","Save as"),"/"+path+".copy",async dest=>{
+        if(!current(h))throw Error(copy.failed);
+        await remoteFiles({op:"create",path:dest,host:h.id,identity:h.identity,text});
+        notify(lang("已另存，原文件未修改","Copy saved. Original unchanged."));
+      }));
+    }
     const top = element("div", "ce-fx-top");
     const breadcrumb = element("nav", "ce-fx-breadcrumb");
     breadcrumb.setAttribute("aria-label", copy.breadcrumb);
@@ -188,6 +359,11 @@
         return true;
       } catch (err) {
         const conflict = err.message === "HTTP 409";
+        if (host) {
+          if (source.workspace===workspace && conflict && source===file) conflictDialog(host,path,text);
+          else notify(err.message||copy.failed);
+          return false;
+        }
         window.alert(language === "zh" ? (conflict ? "原文件已更改，未覆盖。请先复制保留修改。" : "保存失败，修改已保留。") :
           (conflict ? "File changed. Copy your edits before reloading." : "Save failed. Edits retained."));
       } finally {
@@ -233,8 +409,8 @@
 
     function renderBreadcrumb() {
       const root = button("ce-fx-crumb", null, () => jump(""));
-      root.title = workspace || copy.files;
-      const rootLabel = element("bdi", null, nameOf(workspace || "") || copy.files);
+      root.title = host ? "/" : workspace || copy.files;
+      const rootLabel = element("bdi", null, host?"/":nameOf(workspace || "") || copy.files);
       root.append(icon("folder"), rootLabel);
       if (!breadcrumbPath) root.setAttribute("aria-current", "location");
       const nodes = [root];
@@ -270,7 +446,7 @@
       tree.hidden = selected !== null;
       preview.hidden = !selected;
       closePreview.hidden = !selected;
-      viewer.hidden = !selected || !file || file.failed || !chooseViewer;
+      viewer.hidden = !!host || !selected || !file || file.failed || !chooseViewer;
       editorInput = null;
       editFile.disabled = true;
       editFile.hidden = !selected || !file?.revision;
@@ -352,7 +528,7 @@
     function fileActions(entry) {
       if (menu || !workspace || selected) return;
       const base = workspace;
-      const path = base.replace(/\/+$/, "") + "/" + entry.path;
+      const path = host ? "/"+entry.path : base.replace(/\/+$/, "") + "/" + entry.path;
       const tr = (zh,en,ar) => language === "zh" ? zh : language === "ar" ? ar : en;
       const dialog = menu = element("dialog","ce-fx-menu");
       dialog.setAttribute("aria-label",entry.name);
@@ -372,9 +548,11 @@
         try { attachFile({label:entry.name,path,fsPath:path}); }
         catch { notify(tr("请先打开聊天输入框","Open a chat first","افتح محادثة أولاً")); }
       });
-      dialog.append(element("bdi",null,entry.name),copyPath,attach);
+      dialog.append(element("bdi",null,entry.name),copyPath);
+      if(host)remoteOps(dialog,host,entry.path,entry.type==="directory");
+      else dialog.append(attach);
       dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
-      dialog.onclose = () => { menu = null; dialog.remove(); };
+      dialog.onclose = () => { if(menu===dialog)menu = null; dialog.remove(); };
       document.body.append(dialog);
       dialog.showModal();
     }
@@ -413,7 +591,7 @@
     function renderTree() {
       const hadFocus = tree.contains(document.activeElement);
       visibleItems.clear();
-      const content = renderDirectory("");
+      const content = renderDirectory(host ? selected?parentOf(selected):breadcrumbPath : "");
       tree.replaceChildren(content);
       if (!visibleItems.has(focused)) focused = visibleItems.keys().next().value ?? null;
       const active = visibleItems.get(focused);
@@ -434,7 +612,7 @@
         return group;
       }
       if (directory.failed) {
-        group.append(status(copy.failed, () => loadDirectory(path, true)));
+        group.append(status(directory.reason||copy.failed, () => loadDirectory(path, true)));
         return group;
       }
       for (const entry of directory.entries) {
@@ -454,7 +632,7 @@
           else openFile(entry.path);
         });
         row.title = entry.name;
-        if (!isDirectory) bindFileActions(row,entry);
+        if (host || !isDirectory) bindFileActions(row,entry);
         const arrow = isDirectory ? icon("chevron") : element("span", "ce-fx-placeholder");
         arrow.classList.add("ce-fx-chevron");
         const glyph = icon(isDirectory ? (isOpen ? "open" : "folder") : "file");
@@ -527,7 +705,7 @@
         reconcileDirectory(path, directory);
       } catch (_) {
         if (!isCurrent()) return;
-        directories.set(path, { failed: true });
+        directories.set(path, { failed: true,reason:host&&_.message });
       } finally {
         if (isCurrent()) loadingDirectories.delete(path);
       }
@@ -536,6 +714,7 @@
     }
 
     function toggleDirectory(path) {
+      if(host)return leavePreview(path);
       if (expanded.has(path)) {
         expanded.delete(path);
         if (!selected && (breadcrumbPath === path || breadcrumbPath.startsWith(path + "/"))) {
@@ -624,7 +803,8 @@
       selected = null;
       previewRequest++;
       breadcrumbPath = path;
-      if (path) {
+      if (host)void loadDirectory(path);
+      else if (path) {
         const segments = path.split("/");
         for (let index = 1; index <= segments.length; index++) {
           const ancestor = segments.slice(0, index).join("/");
@@ -666,6 +846,12 @@
 
     function refresh() {
       initialized = true;
+      if(host){
+        const dir=selected?parentOf(selected):breadcrumbPath;
+        loadingDirectories.clear();
+        renderTree();
+        return Promise.all([loadDirectory(dir,true),selected&&!editorInput?openFile(selected):null]);
+      }
       const paths = new Set(["", ...expanded]);
       for (let parent = selected && parentOf(selected); parent; parent = parentOf(parent)) {
         paths.add(parent);
@@ -678,7 +864,17 @@
     }
 
     function setWorkspace(path) {
-      if (path === workspace) return;
+      if(path===localRoot)return;
+      localRoot=path;
+      if(host)return;
+      remember();
+      return reset(path);
+    }
+    function reset(path,silent=false) {
+      actions.hidden=!host;
+      location.textContent=(host ? host.name+" · "+host.user+"@"+host.address : lang("本机","Local"))+"  ⌄";
+      location.title=location.textContent;
+      loadingDirectories.clear();
       menu?.close();
       workspace = path;
       expanded.clear();
@@ -690,7 +886,7 @@
       file = null;
       renderBreadcrumb();
       renderPreview();
-      if (initialized) return refresh();
+      if (initialized&&!silent) return refresh();
     }
 
     renderBreadcrumb();
@@ -716,7 +912,7 @@
         });
       });
     }
-    return { setWorkspace, refresh, reveal, cancelExit, closePanel(next) {
+    return { setWorkspace, refresh, reveal, local, remote, busyHosts, cancelExit, closePanel(next) {
       if (selected === null) return next();
       confirmExit(() => {
         leavePreview(parentOf(selected));

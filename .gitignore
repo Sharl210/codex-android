@@ -3,6 +3,7 @@ build/*
 !build/lib/
 !build/phases/
 !build/tools/
+!build/ssh-deps.py
 dist/*
 !dist/.gitkeep
 app/gen/

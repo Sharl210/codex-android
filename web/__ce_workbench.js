@@ -149,6 +149,7 @@
     const fileBody = element("div", "ce-wb-file-body");
     const explorer = window.__ceCreateFileExplorer({
       container: fileBody, request: api, workspace, locale,
+      remoteFiles:options.remoteFiles, manage:()=>options.manageSsh(threadId||"",explorer.busyHosts?.()||""),
       notify,
       attachFile(file) {
         if (!window.__ceAttachFile || !root.querySelector('[contenteditable="true"],textarea[data-conversation-id]')) {
@@ -184,16 +185,23 @@
     const parents = [];
     const terminalBody = element("div", "ce-terminal-slot");
     let terminalFrame = 0;
-    let placed = "";
+    let placed = "", terminalRequest = "";
     const chatBody = element("div", "ce-wb-chat");
     const toolBody = element("div", "ce-wb-tools");
     const toast = element("div", "ce-wb ce-wb-toast");
     toast.setAttribute("role", "status");
     toast.hidden = true;
+    const browserBody = element("div","ce-browser");
+    const browser = window.__ceBrowser?.({
+      host:browserBody, panel:right.outer, locale, notify, api, sessions:()=>sessions, thread:()=>threadId,
+      openPlugins(){ closeDrawer("right"); options.openPlugins(); },
+      finish(){ if(!wide.matches)closeDrawer("right"); }
+    });
     const toolButtons = {
       terminal: button(terminal, () => setTool("terminal"), "terminal", "tool"),
       files: button(files, () => setTool("files"), "folder", "tool"),
-      chat: button(sideChat, () => setTool("chat"), "chat", "tool")
+      chat: button(sideChat, () => setTool("chat"), "chat", "tool"),
+      browser: button(locale==="zh"?"浏览器":"Browser",()=>setTool("browser"), "web","tool")
     };
     toolBody.append(...Object.values(toolButtons));
 
@@ -208,7 +216,7 @@
     left.outer.append(batch,sessionBody,footer);
     const fileStatus=element("div","ce-wb-note");
     right.outer.append(fileStatus);
-    right.outer.append(toolBody, agentBody, fileBody, chatBody, terminalBody);
+    right.outer.append(toolBody, agentBody, fileBody, chatBody, terminalBody, browserBody);
     document.body.append(scrim, left.outer, right.outer, toast);
     document.body.classList.add("ce-wb-mounted");
     chatToggle.setAttribute("aria-controls", left.outer.id);
@@ -292,9 +300,12 @@
         const fraction = (n, size) => Math.round(10000 * Math.min(1, Math.max(0, n / size)));
         const x = fraction(box.left, innerWidth), y = fraction(box.top, innerHeight);
         const w = fraction(box.right, innerWidth) - x, h = fraction(box.bottom, innerHeight) - y;
-        const key = JSON.stringify([workspace,x,y,w,h]);
-        if (w <= 0 || h <= 0 || placed === key) return;
-        if (options.positionTerminal(workspace, x, y, w, h)) placed = key;
+        const key = JSON.stringify([workspace,threadId,x,y,w,h]);
+        if (w <= 0 || h <= 0 || (!terminalRequest && placed === key)) return;
+        if (options.positionTerminal(workspace, x, y, w, h, threadId, terminalRequest)) {
+          placed = key;
+          terminalRequest = "";
+        }
         else showError();
       });
     }
@@ -401,6 +412,9 @@
       toolBody.hidden = rightView !== "tools";
       updateFileVisibility();
       chatBody.hidden = rightView !== "tools" || tool !== "chat";
+      browserBody.hidden = rightView !== "tools" || tool !== "browser";
+      browser?.visible(rightOpen&&!browserBody.hidden);
+      toolButtons.browser.setAttribute("aria-pressed",String(tool==="browser"));
       if (rightOpen && rightView === "agents") {
         if (!agentTimer) agentTimer = setInterval(() => { if (!document.hidden) pollAgents(); }, 2000);
       } else {
@@ -482,9 +496,37 @@
       layoutTerminal();
     }
 
+    const idleChecks = new Map();
+    async function releaseIdle(id,inspectOnly=false) {
+      const free=()=>id!==threadId && !live.has(id) && !scheduled.has(id) && !sideChats.has(id) &&
+        ![...sideChats.values()].some(s=>s.id===id);
+      if (!free() || !window.__ceReleaseIdle) return false;
+      const state=await api("idle?id="+encodeURIComponent(id));
+      if (!state.eligible || !free()) return false;
+      return window.__ceReleaseIdle(id,free,inspectOnly);
+    }
+    function considerIdle(id) {
+      if (!UUID.test(id) || idleChecks.has(id)) return;
+      const timer=setTimeout(async()=>{
+        idleChecks.delete(id);
+        try { await releaseIdle(id); } catch { /* Unknown state is retained. */ }
+      },30000);
+      idleChecks.set(id,timer);
+    }
+    window.__ceIdleThreads = async (release=[]) => {
+      const rows=[];
+      for(const id of release.length?release:[...idleChecks.keys()]) {
+        if(await releaseIdle(id,!release.length))rows.push(id);
+      }
+      return rows;
+    };
     function setThread(id, followWorkspace = true) {
       if (id === threadId) return;
+      if(threadId)considerIdle(threadId);
+      clearTimeout(idleChecks.get(id));
+      idleChecks.delete(id);
       loadingOutline?.();
+      if (threadId !== id) terminalRequest = "";
       threadId = id;
       if (id) chatActions.read(id);
       if (tool === "chat") {
@@ -551,6 +593,46 @@
       toolButtons.files.setAttribute("aria-busy", String(selected && workspaceSwitching));
     }
 
+    window.__ceTerminalQuote = text => {
+      const editors = [...root.querySelectorAll('.ProseMirror[contenteditable="true"]')]
+        .filter(el => !el.closest(".ce-side-native,[inert]") && el.getClientRects().length);
+      if (editors.length !== 1 || editors[0].dispatchEvent(new CustomEvent("ce:quote", {detail:{text}, cancelable:true}))) {
+        return notify(locale==="zh"?"输入框尚未就绪":"Composer unavailable");
+      }
+      closeDrawer("right");
+    };
+
+    async function openTarget(kind, target) {
+      const origin = threadId;
+      if (!await whenWorkspaceReady(true) || origin !== threadId) return showError();
+      if (kind === "terminal") terminalRequest = JSON.stringify(target);
+      if (rightView !== "tools" || right.outer.inert) activate("tools", false);
+      setTool(kind, false);
+      if (kind === "files") await explorer.remote(target);
+    }
+    window.__ceRemote = (kind,id,identity,cwd="",name="SSH") => {
+      if (["files","terminal"].includes(kind) && id && identity) {
+        openTarget(kind, {id,identity,cwd,name}).catch(showError);
+      }
+    };
+    window.__ceTerminalResult = (react,item,row) => {
+      if(item.invocation?.server!=="android_terminal" || item.result?.type!=="success")return row;
+      const raw=item.result.raw;
+      let entry=raw?.structuredContent;
+      if(!entry){
+        try {entry=JSON.parse(raw?.content?.find(x=>x.type==="text")?.text);}catch{return row;}
+      }
+      if(!entry?.instance || !Number.isSafeInteger(entry.tab))return row;
+      const {tab,instance}=entry;
+      return react.jsxs(react.Fragment,{children:[row,react.jsx("button",{
+        className:"ce-tab-jump",type:"button",
+        onClick:ev=>{ev.stopPropagation();window.__ceShowTab(tab,instance);},
+        children:(locale==="zh"?"打开终端 #":"Open terminal #")+tab+" · "+entry.target
+      })]});
+    };
+    window.__ceShowTab = (tab,instance) => {
+      if (Number.isSafeInteger(tab) && tab>0 && instance) openTarget("terminal", {tab,instance}).catch(showError);
+    };
     function resolveReadFile(location, root) {
       const {path,cwd,hostId} = location || {};
       if (!path || typeof path !== "string" || (hostId && hostId !== "local") || !root?.startsWith("/")) return null;
@@ -571,10 +653,19 @@
       const origin = threadId;
       void whenWorkspaceReady(true).then(ok => {
         if (origin !== threadId) return;
+        if (ok && location?.hostId && location.hostId !== "local") {
+          const path=resolveReadFile({...location,hostId:"local"},"/");
+          if (!location.identity || !path || !location.path.startsWith("/")&&!location.cwd) {
+            notify(locale==="zh"?"请选择主机和文件":"Select a host and file");
+            return openTarget("files",{choose:true});
+          }
+          return openTarget("files",{id:location.hostId,identity:location.identity,path,line:Number(location.line??location.startLine)});
+        }
         const relative = ok && resolveReadFile(location, workspace);
         if (!relative) return notify(locale === "zh" ? "无法定位文件，或文件不在当前工作区" : "File is outside this workspace or unavailable");
         if (rightView !== "tools" || right.outer.inert) activate("tools", false);
         if (tool !== "files") setTool("files", false);
+        explorer.local?.();
         explorer.reveal(relative, Number(location.line ?? location.startLine), workspace);
       }).catch(showError);
       return true;
@@ -711,12 +802,13 @@
     function openShortcut(page) {
       const labels=[];
       shortcuts=[];
-      const add=(name,action,level=0,current=false,stamp="")=>{
-        labels.push([name,level,current,stamp]);
+      const add=(name,action,level=0,current=false,stamp="",ssh=false)=>{
+        labels.push([name,level,current,stamp,ssh]);
         shortcuts.push(action);
       };
       add(newChat,()=>createSession(workspace));
       add(plugins,()=>{closeDrawer("left");options.openPlugins();});
+      add(locale==="zh"?"SSH 管理":"SSH hosts",()=>openSsh(),0,false,"",true);
       add(locale==="zh"?"自动化":"Automations",()=>options.openAutomations(threadId));
       for (const link of pages()) add(link.name,()=>openShortcut(link),0,link.url===page.url);
       const threads=(entries,level=1)=>{
@@ -739,7 +831,7 @@
       }
       projectRows(null);
       threads(chatActions.byLane("chats:",others.filter(e=>!chatActions.info(e.id).section && !chatActions.projectOf(e))));
-      if (!options.openPage(page.url,JSON.stringify(labels))) showError();
+      if (!options.openPage(page.url,JSON.stringify(labels),threadId||"",explorer.busyHosts?.()||"")) showError();
     }
     window.__ceShortcutResult=index=>{
       const action=shortcuts[index];
@@ -748,6 +840,9 @@
       else window.__ceShowChats();
     };
 
+    function openSsh(){
+      if(!options.manageSsh(threadId||"",explorer.busyHosts?.()||""))showError();
+    }
     function renderSessions() {
       if (chatActions.holding()) return;
       const list = document.createDocumentFragment();
@@ -758,6 +853,7 @@
           if (!wide.matches) closeDrawer();
           options.openPlugins();
         }, "plugins", "action"),
+        button(locale==="zh"?"SSH 管理":"SSH hosts",openSsh,"terminal","action"),
         button(locale === "zh" ? "自动化" : locale === "ar" ? "الأتمتة" : "Automations", () => {
           options.openAutomations(threadId);
         }, "automation", "action")
@@ -887,7 +983,7 @@
         end(true);
         if (wide.matches || e.touches.length!==1 || modalOpen() ||
           (window.visualViewport?.scale ?? 1)>1.01 || !window.getSelection()?.isCollapsed ||
-          e.target.closest('input,textarea,select,[role=slider],canvas,video,[contenteditable=true],.ce-grip,.ce-outline-pop,.ce-terminal-slot')) return;
+          e.target.closest('input,textarea,select,[role=slider],canvas,video,[contenteditable=true],.ce-grip,.ce-outline-pop,.ce-terminal-slot,.ce-browser')) return;
         const {clientX:x,clientY:y}=e.touches[0];
         if (y<8 || y>innerHeight-20) return;
         for (let el=e.target;el && el!==root && el!==document.body;el=el.parentElement) {
@@ -1229,6 +1325,7 @@
 
     function setTool(kind, refresh = true) {
       if (!kind && rightView==="tools") kind="files";
+      if (kind !== "terminal") terminalRequest = "";
       tool = kind;
       toolButtons.terminal.setAttribute("aria-pressed", String(kind === "terminal"));
       if (kind === "terminal") whenWorkspaceReady(true).then(ok => {
@@ -1261,7 +1358,10 @@
         }
         if (id && (msg.method === "turn/started" || state === "active")) live.add(id);
         else if (id && (["turn/completed","thread/closed"].includes(msg.method) ||
-          ["idle","notLoaded","systemError"].includes(state))) live.delete(id);
+          ["idle","notLoaded","systemError"].includes(state))) {
+          live.delete(id);
+          if (id!==threadId && (msg.method==="turn/completed"||state==="idle")) considerIdle(id);
+        }
         else if (msg.method !== "thread/started") return;
         if (!left.outer.inert) paintRunning();
       }
@@ -1344,7 +1444,7 @@
       },
       onBack() {
         if (!backEntry) return false;
-        if (chatActions.cancel()) { options.pushBack(); return true; }
+        if (browser?.back() || chatActions.cancel()) { options.pushBack(); return true; }
         if (rightView === "tools" && tool === "files" && explorer.back()) {
           options.pushBack();
           return true;

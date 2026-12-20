@@ -40,8 +40,7 @@ import java.util.zip.ZipInputStream;
 public final class EngineBridge {
 
     private static final String TAG = "EngineBridge";
-    private static final String ANDROID_PLUGINS_REPO_BASE =
-            "https://raw.githubusercontent.com/Yhoanes/antigravity-android-plugins/main/plugins/";
+    private static final Object HUB_LOCK = new Object();
     private static final long MAX_ZIP_DOWNLOAD_BYTES = 256L * 1024L * 1024L;
     private static final long MAX_EXTRACTED_TOTAL_BYTES = 600L * 1024L * 1024L;
     private static final int MAX_ZIP_ENTRIES = 5000;
@@ -123,6 +122,13 @@ public final class EngineBridge {
             }
             String blockPattern = "\\n?\\[mcp_servers\\." + java.util.regex.Pattern.quote(safeId)
                     + "(?:\\.(?:env|http_headers))?\\][\\s\\S]*?(?=\\n\\[|$)";
+            if(PluginRelease.SERVICE.equals(safeId)) {
+                java.util.regex.Matcher existing=java.util.regex.Pattern.compile(blockPattern).matcher(txt);
+                if(existing.find()&&!existing.group().trim().matches("\\[mcp_servers\\.android_browser\\]\\s+url = \"http://127\\.0\\.0\\.1:\\d+/ce-tools/android_browser\"\\s+bearer_token_env_var = \"CE_TOOL_HOST_TOKEN\"")) {
+                    if(entry==null)return;
+                    throw new SecurityException("同名的自定义服务已保留，请先更改名称");
+                }
+            }
             txt = txt.replaceAll(blockPattern, "").replaceAll("\\s+$", "");
 
             if (entry != null) {
@@ -131,6 +137,7 @@ public final class EngineBridge {
                 String url = entry.optString("url", "");
                 if (!url.isEmpty()) {
                     sb.append("url = ").append(tomlQuote(url)).append("\n");
+                    if(PluginRelease.SERVICE.equals(safeId)) sb.append("bearer_token_env_var = \"CE_TOOL_HOST_TOKEN\"\n");
                     JSONObject hdrs = entry.optJSONObject("headers");
                     if (hdrs != null && hdrs.length() > 0) {
                         sb.append("[mcp_servers.").append(safeId).append(".http_headers]\n");
@@ -170,58 +177,48 @@ public final class EngineBridge {
             } else if (!txt.isEmpty()) {
                 txt = txt + "\n";
             }
-            AtomicFileWriter.writeText(tomlFile, txt);
+            persist(tomlFile,txt);
         } catch (Exception e) {
-            Log.w(TAG, "upsertOrRemoveCodexTomlMcp warning: " + e.getMessage());
+            throw new IllegalStateException(e.getMessage(),e);
         }
     }
 
-    private static String resolvePluginArchiveUrl(String safeName, String archiveUrl) {
-        if (archiveUrl != null && !archiveUrl.trim().isEmpty()) {
-            String trimmed = archiveUrl.trim();
-            try {
-                URL candidate = new URL(trimmed);
-                if (!isAllowedPluginArchiveUrl(candidate, false)) {
-                    throw new SecurityException("Untrusted plugin archive URL: " + trimmed);
-                }
-                return trimmed;
-            } catch (SecurityException se) {
-                throw se;
-            } catch (Exception e) {
-                throw new SecurityException("Invalid plugin archive URL: " + trimmed);
-            }
-        }
-        return ANDROID_PLUGINS_REPO_BASE + safeName + "/" + safeName + ".zip";
+    private static String contents(File file) throws Exception {
+        return file.isFile()?new String(java.nio.file.Files.readAllBytes(file.toPath()),StandardCharsets.UTF_8):"";
     }
 
-    private static boolean isAllowedPluginArchiveUrl(URL url, boolean isRedirectHop) {
-        if (url == null || !"https".equalsIgnoreCase(url.getProtocol())) {
-            return false;
+    private static void persist(File file,String text) throws Exception {
+        if(contents(file).equals(text))return;
+        AtomicFileWriter.writeText(file,text);
+        if(!contents(file).equals(text))throw new java.io.IOException("Cannot save "+file.getName());
+    }
+
+    private JSONObject browserEntry() throws Exception {
+        return new JSONObject().put("url","http://127.0.0.1:"+getPort()+"/ce-tools/android_browser");
+    }
+
+    private void clearBrowserEntries(JSONObject old) throws Exception {
+        File file=getCodexTomlFile();
+        JSONObject saved=old!=null?old.optJSONObject("serverConfigs"):null;
+        for(String key:new String[]{"chrome-devtools","live-browser",PluginRelease.BROWSER}) {
+            java.util.regex.Matcher match=java.util.regex.Pattern.compile("(?m)^\\[mcp_servers\\."+key+"\\]\\s*\\n([\\s\\S]*?)(?=^\\[|\\z)").matcher(contents(file));
+            if(!match.find())continue;
+            String section=match.group(1);
+            String base=new File(getPluginHubDir(),PluginRelease.BROWSER).getAbsolutePath()+"/";
+            if(!section.contains(base))continue;
+            if(saved!=null&&saved.has(key) && section.contains("start-mcp.sh") ||
+               PluginRelease.BROWSER.equals(key)&&section.contains("/mcp/bin/start-mcp.sh"))
+                upsertOrRemoveCodexTomlMcp(file,key,null);
         }
-        String host = url.getHost();
-        if (host == null) {
-            return false;
-        }
-        String lowerHost = host.trim().toLowerCase(java.util.Locale.ROOT);
-        String path = url.getPath() != null ? url.getPath() : "";
-        if ("raw.githubusercontent.com".equals(lowerHost)
-                || "github.com".equals(lowerHost)
-                || "codeload.githubusercontent.com".equals(lowerHost)) {
-            return path.startsWith("/Yhoanes/");
-        }
-        if (isRedirectHop) {
-            return "objects.githubusercontent.com".equals(lowerHost)
-                    || "release-assets.githubusercontent.com".equals(lowerHost);
-        }
-        return false;
     }
 
     private static void downloadPluginZipVerified(String initialUrl, File destZip, String expectedSha256) throws Exception {
+        if(expectedSha256==null||!expectedSha256.matches("[a-f0-9]{64}")) throw new SecurityException("Missing digest");
         String current = initialUrl;
         for (int hop = 0; hop < 6; hop++) {
             URL u = new URL(current);
-            if (!isAllowedPluginArchiveUrl(u, hop > 0)) {
-                throw new SecurityException("Blocked redirect or untrusted host: " + current);
+            if (!PluginRelease.allowed(u, hop > 0)) {
+                throw new SecurityException("Untrusted plugin host");
             }
             HttpURLConnection conn = (HttpURLConnection) u.openConnection();
             conn.setInstanceFollowRedirects(false);
@@ -236,7 +233,7 @@ public final class EngineBridge {
                         throw new IllegalStateException("Redirect missing Location header");
                     }
                     URL nextUrl = new URL(u, loc);
-                    if (!isAllowedPluginArchiveUrl(nextUrl, true)) {
+                    if (!PluginRelease.allowed(nextUrl, true)) {
                         throw new SecurityException("Blocked redirect to untrusted host: " + nextUrl.getHost());
                     }
                     current = nextUrl.toString();
@@ -283,16 +280,9 @@ public final class EngineBridge {
         throw new IllegalStateException("Too many redirects downloading plugin archive");
     }
 
-    /** Returns bundled __ce_plugins_catalog.json directly from filesDir/web for 0-ms UI rendering. */
     public String getPluginsCatalogJson() {
-        File catFile = new File(runtime.getWebDir(), "__ce_plugins_catalog.json");
-        if (catFile.isFile()) {
-            try (FileInputStream fis = new FileInputStream(catFile)) {
-                return IoUtil.readAll(fis, "UTF-8");
-            } catch (Exception ignored) {
-            }
-        }
-        return "{\"plugins\":[]}";
+        try{return PluginRelease.bundled(runtime.appContext());}
+        catch(Exception e){return "{\"plugins\":[]}";}
     }
 
     /** Returns JSON map of installed Android MCP plugins and their enabled/MCP state. */
@@ -335,6 +325,9 @@ public final class EngineBridge {
 
     public String installMarketplacePlugin(String pluginName, String archiveUrl,
                                            String expectedSha256, String marketplace, String version) {
+        synchronized(HUB_LOCK){ return install(pluginName,archiveUrl,expectedSha256,version); }
+    }
+    private String install(String pluginName,String archiveUrl,String expectedSha256,String version) {
         JSONObject res = new JSONObject();
         File hubDir = getPluginHubDir();
         String safeName = sanitizeName(pluginName);
@@ -354,9 +347,10 @@ public final class EngineBridge {
         boolean swappedTarget = false;
         boolean hadPreviousInstall = targetDir.exists();
 
+        String beforeToml=null,beforeState=null;
         try {
-            String url = resolvePluginArchiveUrl(safeName, archiveUrl);
-            downloadPluginZipVerified(url, tmpZip, expectedSha256);
+            JSONObject release=PluginRelease.resolve(runtime.appContext(),safeName,version,archiveUrl,expectedSha256);
+            downloadPluginZipVerified(archiveUrl, tmpZip, expectedSha256);
 
             deleteRecursive(stagingDir);
             if (!stagingDir.mkdirs() && !stagingDir.isDirectory()) {
@@ -416,18 +410,17 @@ public final class EngineBridge {
                 tmpZip.delete();
             }
 
+            JSONObject descriptor=readJsonObject(new File(stagingDir,"plugin.json"));
+            if(!safeName.equals(descriptor.optString("name"))||!version.equals(descriptor.optString("version")))
+                throw new SecurityException("Plugin identity mismatch");
+            beforeToml=contents(getCodexTomlFile());
+            beforeState=contents(getHubStateFile());
+            if(!beforeState.isEmpty())new JSONObject(beforeState);
+            if(!hadPreviousInstall&&backupDir.exists())throw new IllegalStateException("Previous backup requires recovery");
             deleteRecursive(backupDir);
-            if (hadPreviousInstall) {
-                if (!targetDir.renameTo(backupDir)) {
-                    copyRecursive(targetDir, backupDir);
-                    deleteRecursive(targetDir);
-                }
-            }
-            if (!stagingDir.renameTo(targetDir)) {
-                copyRecursive(stagingDir, targetDir);
-                deleteRecursive(stagingDir);
-            }
+            if(hadPreviousInstall&&!targetDir.renameTo(backupDir))throw new java.io.IOException("Cannot back up plugin");
             swappedTarget = true;
+            if(!stagingDir.renameTo(targetDir))throw new java.io.IOException("Cannot install plugin");
 
             // Mirror/symlink under ~/.gemini/config/plugins/<safeName> for script compatibility
             mirrorCompatPluginPath(safeName, targetDir);
@@ -435,9 +428,11 @@ public final class EngineBridge {
             JSONObject hookRes = runPostInstallAndWireCodex(
                     safeName, targetDir, version != null && !version.isEmpty() ? version : "1.0.0");
 
+            if(PluginRelease.BROWSER.equals(safeName))PluginRelease.pin(runtime.appContext(),release);
             deleteRecursive(backupDir);
 
             res.put("ok", true);
+            res.put("enabled",hookRes.optBoolean("enabled"));
             res.put("path", targetDir.getAbsolutePath());
             res.put("hookExit", hookRes.optInt("hookExit", 0));
             res.put("servers", hookRes.optJSONArray("servers"));
@@ -448,14 +443,17 @@ public final class EngineBridge {
             tmpZip.delete();
             deleteRecursive(stagingDir);
             if (swappedTarget) {
+                try {
+                    persist(getCodexTomlFile(),beforeToml);
+                    persist(getHubStateFile(),beforeState);
+                } catch(Exception failure){e.addSuppressed(failure);}
                 deleteRecursive(targetDir);
                 if (hadPreviousInstall && backupDir.exists()) {
                     if (!backupDir.renameTo(targetDir)) {
                         try {
                             copyRecursive(backupDir, targetDir);
-                        } catch (Exception ignored) {
-                        }
-                        deleteRecursive(backupDir);
+                            deleteRecursive(backupDir);
+                        } catch (Exception failure) {e.addSuppressed(failure);}
                     }
                     mirrorCompatPluginPath(safeName, targetDir);
                 } else {
@@ -472,6 +470,9 @@ public final class EngineBridge {
     }
 
     public String toggleAndroidPlugin(String pluginName, boolean enabled) {
+        synchronized(HUB_LOCK){return toggle(pluginName,enabled);}
+    }
+    private String toggle(String pluginName,boolean enabled) {
         JSONObject res = new JSONObject();
         try {
             String safeName = sanitizeName(pluginName);
@@ -497,12 +498,13 @@ public final class EngineBridge {
                         String k = keys.next();
                         JSONObject cfg = savedConfigs.optJSONObject(k);
                         if (cfg != null) {
+                            if(PluginRelease.SERVICE.equals(k))cfg=browserEntry();
                             upsertOrRemoveCodexTomlMcp(tomlFile, k, cfg);
                         }
                     }
                 } else if (targetDir.isDirectory()) {
                     JSONObject wired = wireMcpConfigIntoCodex(
-                            safeName, targetDir, runtime.appContext().getFilesDir().getAbsolutePath());
+                            safeName, targetDir, runtime.appContext().getFilesDir().getAbsolutePath(),true);
                     pMeta.put("servers", wired.optJSONArray("names"));
                     pMeta.put("serverConfigs", wired.optJSONObject("configs"));
                 }
@@ -539,6 +541,9 @@ public final class EngineBridge {
     }
 
     public boolean uninstallMarketplacePlugin(String pluginName) {
+        synchronized(HUB_LOCK){return uninstall(pluginName);}
+    }
+    private boolean uninstall(String pluginName) {
         try {
             String safeName = sanitizeName(pluginName);
             if (safeName.isEmpty()) return false;
@@ -584,20 +589,25 @@ public final class EngineBridge {
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
             conn.setConnectTimeout(1500);
-            conn.setReadTimeout(3000);
+            conn.setReadTimeout(18000);
             conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             String tok = getCsrfToken();
             if (tok != null && !tok.isEmpty()) {
                 conn.setRequestProperty("X-CE-Token", tok);
             }
-            byte[] payload = "{}".getBytes(StandardCharsets.UTF_8);
+            conn.setRequestProperty("X-CE-Config",CoreRuntimeState.configToken);
+            byte[] payload = PluginRelease.browser(runtime.appContext()).getBytes(StandardCharsets.UTF_8);
             conn.setFixedLengthStreamingMode(payload.length);
             try (java.io.OutputStream os = conn.getOutputStream()) {
                 os.write(payload);
             }
             int status = conn.getResponseCode();
-            return status >= 200 && status < 300;
+            if (status != 200) return false;
+            try (java.io.InputStream input = conn.getInputStream()) {
+                JSONObject result = new JSONObject(IoUtil.readAll(input,"UTF-8"));
+                return result.optBoolean("ok") && (result.optBoolean("reloaded") || result.optBoolean("unchanged"));
+            }
         } catch (Exception ignored) {
             return false;
         } finally {
@@ -702,11 +712,14 @@ public final class EngineBridge {
             normalizeExtractedTree(targetDir, false, homePath);
         }
 
-        // Sync skills + rules into ~/.codex/{skills,rules} and ~/.agents/skills
-        JSONArray syncedSkills = syncSkillsAndRules(safeName, targetDir);
+        JSONObject previous=readJsonObject(getHubStateFile()).optJSONObject("plugins");
+        JSONObject old=previous!=null?previous.optJSONObject(safeName):null;
+        boolean enabled=old==null||old.optBoolean("enabled",true);
+        if(PluginRelease.BROWSER.equals(safeName))clearBrowserEntries(old);
+        JSONArray syncedSkills = enabled?syncSkillsAndRules(safeName, targetDir):new JSONArray();
 
         // Convert mcp_config.json / .mcp.json -> ~/.codex/config.toml ([mcp_servers.<id>])
-        JSONObject wired = wireMcpConfigIntoCodex(safeName, targetDir, homePath);
+        JSONObject wired = wireMcpConfigIntoCodex(safeName, targetDir, homePath,enabled);
         JSONArray registeredServers = wired.optJSONArray("names");
         if (registeredServers == null) registeredServers = new JSONArray();
         JSONObject serverConfigs = wired.optJSONObject("configs");
@@ -721,15 +734,16 @@ public final class EngineBridge {
             state.put("plugins", plugins);
         }
         JSONObject pMeta = new JSONObject();
-        pMeta.put("enabled", true);
+        pMeta.put("enabled", enabled);
         pMeta.put("version", version);
         pMeta.put("servers", registeredServers);
         pMeta.put("serverConfigs", serverConfigs);
         pMeta.put("skills", syncedSkills);
         plugins.put(safeName, pMeta);
-        AtomicFileWriter.writeText(stateFile, state.toString(2) + "\n");
+        persist(stateFile, state.toString(2) + "\n");
 
         JSONObject out = new JSONObject();
+        out.put("enabled",enabled);
         out.put("hookExit", hookExit);
         out.put("servers", registeredServers);
         out.put("skills", syncedSkills);
@@ -816,7 +830,7 @@ public final class EngineBridge {
         }
     }
 
-    private JSONObject wireMcpConfigIntoCodex(String safeName, File targetDir, String homePath) {
+    private JSONObject wireMcpConfigIntoCodex(String safeName, File targetDir, String homePath,boolean enabled) {
         JSONObject result = new JSONObject();
         JSONArray names = new JSONArray();
         JSONObject configs = new JSONObject();
@@ -826,6 +840,13 @@ public final class EngineBridge {
 
             File tomlFile = getCodexTomlFile();
 
+            if(PluginRelease.BROWSER.equals(safeName)&&new File(targetDir,"browser.cjs").isFile()) {
+                JSONObject entry=browserEntry();
+                configs.put(PluginRelease.SERVICE,entry);
+                names.put(PluginRelease.SERVICE);
+                upsertOrRemoveCodexTomlMcp(tomlFile,PluginRelease.SERVICE,enabled?entry:null);
+                return result;
+            }
             File mcpFile = new File(targetDir, "mcp_config.json");
             if (!mcpFile.isFile()) {
                 mcpFile = new File(targetDir, ".mcp.json");
@@ -868,7 +889,7 @@ public final class EngineBridge {
                 } else {
                     ccEntry.put("type", "stdio");
                     File directStartMcp = new File(targetDir, "mcp/bin/start-mcp.sh");
-                    if (directStartMcp.isFile()) {
+                    if (srcServers.length()==1 && directStartMcp.isFile()) {
                         FileModeUtil.setExec(directStartMcp);
                         ccEntry.put("command", "/system/bin/sh");
                         JSONArray directArgs = new JSONArray();
@@ -919,12 +940,12 @@ public final class EngineBridge {
                     ccEntry.put("env", envOut);
                 }
 
-                upsertOrRemoveCodexTomlMcp(tomlFile, serverName, ccEntry);
+                if(enabled)upsertOrRemoveCodexTomlMcp(tomlFile, serverName, ccEntry);
                 configs.put(serverName, new JSONObject(ccEntry.toString()));
                 names.put(serverName);
             }
         } catch (Exception e) {
-            Log.w(TAG, "wireMcpConfigIntoCodex warning: " + e.getMessage());
+            throw new IllegalStateException(e.getMessage(),e);
         }
         return result;
     }
