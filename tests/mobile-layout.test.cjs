@@ -297,7 +297,11 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     thumb.width=360;thumb.height=800;
     const ink=thumb.getContext("2d");
     ink.fillStyle="#236642";ink.fillRect(0,0,360,800);
-    const bytes=Uint8Array.from(atob(thumb.toDataURL().split(',')[1]),c=>c.charCodeAt(0));
+    const frameBytes=()=>{
+      ink.fillStyle="rgb("+resizedPage.layout+",102,66)";
+      ink.fillRect(0,0,2,2);
+      return Uint8Array.from(atob(thumb.toDataURL().split(',')[1]),c=>c.charCodeAt(0));
+    };
     let blocked=false,drags=0;
     surface.setPointerCapture=()=>{};
     const resizedPage=tabs[3];
@@ -312,7 +316,7 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
       if(blocked)await new Promise(r=>setTimeout(r,250));
       if(!q.binary)throw Error("binary required");
       const meta=new TextEncoder().encode(JSON.stringify({state:"ready",mime:"image/png",tabs}));
-      return new Response(new Blob([meta,bytes]),{headers:{"X-Frame-Meta":meta.length}});
+      return new Response(new Blob([meta,frameBytes()]),{headers:{"X-Frame-Meta":meta.length}});
     };
     true;
   `);
@@ -322,8 +326,8 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   for(const height of [420,812,420,812]){
     const before=await run("resizedPage.layout");
     await call("Emulation.setDeviceMetricsOverride",{width:375,height,deviceScaleFactor:1,mobile:true});
-    await waitFor('resizedPage.layout>'+before+' && surface.style.pointerEvents===""');
     const count=await run("drags");
+    await waitFor('resizedPage.layout>'+before+' && surface.style.pointerEvents==="" && resizedPage.height===host.querySelector(".ce-b-screen").clientHeight && surface.getContext("2d").getImageData(0,0,1,1).data[0]===resizedPage.layout');
     await run('surface.onpointerdown({pointerId:1,clientX:100,clientY:170});surface.onpointermove({pointerId:1,clientX:100,clientY:105});surface.onpointercancel()');
     await waitFor("drags==="+(count+1));
   }

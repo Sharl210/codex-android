@@ -680,6 +680,11 @@
       queuedFrame=null;
       try{
         if(!valid())return;
+        const p=current(),size=viewport();
+        if(p?.width&&size.width&&(p.dpr!==size.dpr||
+          Math.abs(p.height-Math.round(size.height*p.width/size.width))>1)){
+          validated=false;canvas.style.pointerEvents="none";schedule(0);return;
+        }
         if(canvas.width!==image.width||canvas.height!==image.height){
           canvas.width=image.width;canvas.height=image.height;
           frame.style.aspectRatio=image.width+" / "+image.height;
@@ -796,6 +801,7 @@
           const expected=p.mode==="desktop"||p.mode==="custom"&&p.width===1280?1280:size.width;
           if(p.dpr!==size.dpr||p.width!==expected||Math.abs(p.height-Math.round(size.height*expected/size.width))>1){
             if(Date.now()<resizeUntil){delay=resizeUntil-Date.now();return;}
+            validated=false;canvas.style.pointerEvents="none";dropFrame();
             const resize=await request({...target(p),action:"resize",...size});
             if(active()&&epoch===view&&serial===revision&&!resize.error){focusRect=resize.focusRect;accept(resize);return;}
           }
@@ -810,7 +816,8 @@
           if(active()&&epoch===view&&serial===revision)accept(list);
           return;
         }
-        if(!motion||!p||p.loading||r.tabs?.find(v=>v.tab===selected)?.version!==p.version)accept(r);
+        const incoming=r.tabs?.find(v=>v.tab===selected);
+        if(!motion||!p||p.loading||incoming?.version!==p.version||incoming?.layout!==p.layout)accept(r);
         if(current()?.failed||current()?.dialog||!r.image||current()?.version!==p.version||current()?.layout!==p.layout)return;
         delay=0;
         if(sharp)delay=p.loading?90:180;
