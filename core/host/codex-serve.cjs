@@ -540,7 +540,10 @@ function acceptWebSocket(req, socket, onMessage, onClose) {
       header.writeBigUInt64BE(BigInt(len), 2);
     }
     try {
-      socket.write(Buffer.concat([header, payloadBuf]));
+      if(opcode===2){
+        socket.cork();
+        try{socket.write(header);socket.write(payloadBuf);}finally{socket.uncork();}
+      }else socket.write(Buffer.concat([header, payloadBuf]));
     } catch (_) {}
   }
 
@@ -557,6 +560,7 @@ function acceptWebSocket(req, socket, onMessage, onClose) {
   }
 
   const wsConn = {
+    sendBinary(data) { sendFrame(0x02,data); },
     sendText(str) {
       sendFrame(0x01, Buffer.from(String(str), "utf8"));
     },
@@ -2036,6 +2040,12 @@ server.on("upgrade", (req, socket) => {
       return;
     }
     const parsed = new URL(req.url || "/", `http://127.0.0.1:${args.port}`);
+    if(parsed.pathname==="/ws/browser"){
+      if(req.headers.origin!=="http://"+req.headers.host)return socket.destroy();
+      const stream=require("./browser-host.cjs").screenStream(browserHost);
+      const ws=acceptWebSocket(req,socket,b=>stream.receive(b,ws),stream.stop);
+      return;
+    }
     if (parsed.pathname === "/ws") {
       const panelId = parsed.searchParams.get("panel") || "sidebar";
       let clientRec = null;

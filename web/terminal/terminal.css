@@ -108,7 +108,9 @@ footer button { flex: 1 0 auto; min-width: 33px; height: 38px; padding-inline: 7
 #selection button,#latest {min-width:38px;min-height:38px;padding:6px;}
 #screen #terminal {touch-action:none;}
 
-#paper {will-change:transform;contain:layout style;position:absolute;inset:0 0 auto;min-height:100%;background:var(--surface);color:var(--text);font:14px ui-monospace,monospace;white-space:pre;z-index:3;pointer-events:none}
+#terminal.reading .xterm-screen {visibility:hidden}
+#paper>div {position:absolute;left:0;width:100%;contain:layout style paint;background:var(--surface)}
+#paper {will-change:transform;contain:layout style;position:absolute;inset:0 0 auto;min-height:100%;color:var(--text);font:14px ui-monospace,monospace;white-space:pre;z-index:3;pointer-events:none}
 #paper mark {background:var(--selected);color:inherit}
 #toolbar #follow {flex:none;white-space:nowrap;min-height:44px}
 #take {white-space:nowrap}

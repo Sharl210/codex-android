@@ -99,8 +99,15 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   const pos=await run('paper.style.transform');
   await run('touch("touchmove",209);new Promise(r=>requestAnimationFrame(()=>r(true)))');
   assert.notEqual(await run('paper.style.transform'),pos);
-  await run('touch("touchend");latest.click();emit("output",btoa("\\x1b[?1049h\\x1b[?1000h"))');
+  await run('const kept=paper.children[10];touch("touchmove",369);new Promise(r=>requestAnimationFrame(()=>r(true)))');
+  assert.equal(await run('kept.isConnected&&paper.childElementCount<80'),true);
+  const parked=await run('paper.style.transform');
+  await run('emit("output",btoa("fresh output"))');
   await waitFor('packets.filter(p=>p.type==="rendered").length===2');
+  assert.equal(await run('paper.style.transform'),parked);
+  assert.equal(await run('kept.isConnected&&!paper.textContent.includes("fresh output")'),true);
+  await run('touch("touchend");latest.click();emit("output",btoa("\\x1b[?1049h\\x1b[?1000h"))');
+  await waitFor('packets.filter(p=>p.type==="rendered").length===3');
   await run('touch("touchstart",200);touch("touchmove",290);touch("touchend");rows[1][8]=true;emit("tabs",rows)');
   await pause(60);
   await run('touch("touchstart",210);touch("touchmove",240);touch("touchend")');

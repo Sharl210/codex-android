@@ -133,7 +133,7 @@
     const name = theme === "light" ? "light" : "dark";
     document.documentElement.dataset.theme = name;
     term.options.theme = themes[name];
-    if(reader){reader.first=-1;reader.nodes=null;paint();}
+    if(reader){reader.first=-1;paint();}
   }
 
   function geometry() {
@@ -189,8 +189,8 @@
         configure(packet.data);
         break;
       case "reset":
-        retain();
-        if(reader){reader.nodes=null;positions.set(tabId,reader);}
+        generation++;retain();
+        if(reader){positions.set(tabId,reader);}
         clearWait();endedTab=false;remoteTab=false;metrics=null;
         reader=positions.get(packet.data)||null;
         positions.delete(packet.data);
@@ -261,10 +261,8 @@
       }
       case "output": {
         const id = tabId;
-        const raw = atob(packet.data);
-        const bytes = Uint8Array.from(raw, char => char.charCodeAt(0));
-        retain();
-        term.write(bytes, () => {send("rendered", {id});});
+        const bytes=decodeOutput(packet.data);
+        writeOutput(id,bytes);
         break;
       }
       case "status":
@@ -308,7 +306,7 @@
   }
   full.onclick=()=>send("fullscreen");
   const layer=document.createElement("div"), positions=new Map();
-  layer.id="paper";viewport.append(layer);
+  layer.id="paper";layer.hidden=true;viewport.append(layer);
   const followButton=document.createElement("button");
   followButton.id="follow";keys.after(followButton);
   let finger=null,inertia=0,reader=null,range=null,tmux=false,waiting=false,debt=0;
@@ -339,6 +337,33 @@
     if(!reader?.source)return;
     for(let i=reader.loaded;i<reader.lines.length;i++)readLine(i);
     reader.source=null;
+  }
+  function decodeOutput(encoded){
+    if(Uint8Array.fromBase64)return Uint8Array.fromBase64(encoded);
+    const raw=atob(encoded),bytes=new Uint8Array(raw.length);
+    for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+    return bytes;
+  }
+  // Android waits for "rendered" before sending the next output batch.
+  // Keep xterm's backing lines stable while copying between input events.
+  let generation=0;
+  async function writeOutput(id,bytes){
+    const session=generation;
+    while(reader?.source){
+      const r=reader;
+      const deadline=performance.now()+1;
+      r.saved??=0;
+      const count=r.lines.length-r.loaded;
+      while(r.saved<count){
+        readLine(r.loaded+r.saved++);
+        if(r.saved%64===0&&performance.now()>=deadline)break;
+      }
+      if(r.saved===count){r.source=null;break;}
+      if(window.scheduler?.yield)await window.scheduler.yield();
+      else await new Promise(resolve=>setTimeout(resolve,0));
+      if(generation!==session)return;
+    }
+    term.write(bytes,()=>{if(session===generation)send("rendered",{id});});
   }
   function commitScroll(){
     cancelAnimationFrame(scrollFrame);scrollFrame=0;
@@ -413,7 +438,8 @@
     const div=document.createElement("div");
     div.style.height=h+"px";
     const [a,b]=range?bounds(i):[0,0];
-    let style="",span,start=0,content="";
+    let fg,bg,marked,span,start=0,content="";
+    const scratch=term.buffer.active.getNullCell();
     const finish=end=>{
       if(!span)return;
       span.textContent=content;
@@ -421,13 +447,13 @@
       div.append(span);
     };
     for(let j=0;j<Math.min(reader.cols,line.length);j++){
-      const c=line.getCell(j);
+      const c=line.getCell(j,scratch);
       if(!c||!c.getWidth())continue;
       const selected=j>=a&&j<b;
-      const key=c.fg+":"+c.bg+":"+selected;
-      if(key!==style){
+      if(!span||fg!==c.fg||bg!==c.bg||marked!==selected){
         finish(j);
-        span=document.createElement(selected?"mark":"span");style=key;start=j;content="";
+        fg=c.fg;bg=c.bg;marked=selected;
+        span=document.createElement(selected?"mark":"span");start=j;content="";
         span.style.color=color(c,!c.isInverse());
         if(!selected)span.style.backgroundColor=color(c,!!c.isInverse());
         if(c.isBold())span.style.fontWeight="bold";
@@ -441,29 +467,44 @@
     return div;
   }
   function paint(){
-    layer.hidden=latest.hidden=!reader;
-    if(!reader){layer.replaceChildren();return;}
-    const h=height(),start=Math.max(0,Math.floor(reader.top)-4);
-    layer.style.transform="translate3d(0,"+((start-reader.top)*h)+"px,0)";
-    const unit=measure().unit;
-    if(reader.first===start&&reader.pick===range&&reader.h===h&&reader.rows===term.rows&&reader.unit===unit)return;
-    const cache=reader.pick===range&&reader.h===h&&reader.unit===unit?reader.nodes:null;
-    const nodes=new Map();
-    Object.assign(reader,{first:start,pick:range,h,rows:term.rows,unit,nodes});
-    layer.style.lineHeight=h+"px";
-    const end=Math.min(reader.lines.length,start+term.rows+10);
-    for(let i=start;i<end;i++){
-      const line=readLine(i);
-      const div=cache?.get(line)||drawRow(line,i,h,unit);
-      nodes.set(line,div);
+    if(!reader){
+      if(!layer.hidden){layer.replaceChildren();viewport.classList.remove("reading");}
+      layer.hidden=latest.hidden=true;
+      return;
     }
-    for(const el of [...layer.children])if(!cache||!nodes.has(el.row))el.remove();
-    let cursor=layer.firstChild;
-    for(const [line,node] of nodes){
-      node.row=line;
-      if(node!==cursor)layer.insertBefore(node,cursor);
-      cursor=node.nextSibling;
+    const {h,unit}=measure(),top=Math.floor(reader.top);
+    const limit=reader.lines.length,bottom=Math.min(limit,top+term.rows+1);
+    const reset=reader.first==null||reader.first<0||reader.pick!==range||
+      reader.h!==h||reader.unit!==unit||reader.rows!==term.rows;
+    if(reset){
+      layer.replaceChildren();
+      Object.assign(reader,{first:top,end:top,pick:range,h,unit,rows:term.rows,origin:top});
+      layer.style.lineHeight=h+"px";
     }
+    if(layer.hidden){viewport.classList.add("reading");layer.hidden=latest.hidden=false;}
+    layer.style.transform="translate3d(0,"+((reader.origin-reader.top)*h)+"px,0)";
+    if(!reset&&(reader.first===0||top>=reader.first+2)&&(reader.end===limit||bottom<=reader.end-2))return;
+    const start=Math.max(0,top-6),end=Math.min(limit,bottom+6);
+    while(reader.first<start&&reader.first<reader.end){
+      layer.firstChild.remove();reader.first++;
+    }
+    while(reader.end>end&&reader.end>reader.first){
+      layer.lastChild.remove();reader.end--;
+    }
+    if(reader.first===reader.end)reader.first=reader.end=start;
+    function rows(a,b,before){
+      if(a>=b)return;
+      const batch=document.createDocumentFragment();
+      for(let i=a;i<b;i++){
+        const div=drawRow(readLine(i),i,h,unit);
+        div.style.top=(i-reader.origin)*h+"px";
+        batch.append(div);
+      }
+      layer.insertBefore(batch,before);
+    }
+    rows(start,reader.first,layer.firstChild);
+    rows(reader.end,end,null);
+    reader.first=start;reader.end=end;
   }
   function loadPage(data){
     if(!data?.rows?.length||!reader)return appendPage(data);
@@ -543,7 +584,8 @@
       return;
     }
     if(!f.moved&&Math.hypot(x-f.x,y-f.y)<4)return;
-    if(!f.moved)clearPick();clearTimeout(f.timer);f.moved=true;
+    if(!f.moved&&(range||term.hasSelection()))clearPick();
+    clearTimeout(f.timer);f.moved=true;
     const now=performance.now(),dy=f.last-y;
     f.velocity=.35*f.velocity+.65*dy/Math.max(8,now-f.time);
     f.last=y;f.time=now;queueScroll(dy);

@@ -282,6 +282,7 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
       }
       const data=await instance.ui(input);
       if(instance!==plugin||owner!==accountId())return {state,error:"account"};
+      if(input.stream&&(input.action==="frame"||input.action==="scroll"))return {state,...data};
       if(data.tabs&&recent.size){
         for(const tab of recent.keys())if(!data.tabs.some(t=>t.tab===tab&&t.grants.length))recent.delete(tab);
         for(const page of data.tabs){
@@ -326,4 +327,34 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
   }
   return {ui,refresh,localCookie};
 }
-module.exports={createBrowserHost};
+// One binary reply per pull. The client sends the next pull before decoding.
+function screenStream(host){
+  let page,reading=false,closed=false,credit=0;
+  function stop(){closed=true;}
+  async function receive(buf,ws){
+    if(closed)return;
+    try{
+      const q=JSON.parse(buf.toString("utf8"));
+      if(!page){
+        const {tab,version,layout}=q;
+        if(typeof tab!=="string"||typeof version!=="string"||!Number.isInteger(layout))return ws.close();
+        page={tab,version,layout,stream:true};
+      }
+      if(q.action!=="frame"||credit>=2||page.tab!==q.tab||page.version!==q.version||page.layout!==q.layout)return ws.close();
+      credit++;
+      if(reading)return;
+      reading=true;
+      while(credit&&!closed){
+        const r=await host.ui({...page,action:"frame",motion:true});
+        if(closed)return;
+        if(r.error||r.state!=="ready")return ws.close();
+        credit--;
+        if(r.image)ws.sendBinary(Buffer.from(r.image,"base64"));
+        else ws.sendText("idle");
+      }
+      reading=false;
+    }catch{ws.close();}
+  }
+  return {receive,stop};
+}
+module.exports={createBrowserHost,screenStream};

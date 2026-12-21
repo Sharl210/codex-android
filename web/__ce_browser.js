@@ -414,6 +414,7 @@
     function sheet(title,...children){
       window.__ceClearSelection?.(popup);
       clearTimeout(bookTimer);
+      endStream();
       const h=el("strong","",title);
       shield.hidden=false;dirty=false;returnTo=null;
       popup.replaceChildren(line(h,btn("×",outside,t("关闭","Close"))),...children);
@@ -422,7 +423,7 @@
     }
     function choose(tab){
       if(selected===tab)return;
-      stopMotion();focusRect=null;points.clear();
+      endStream();stopMotion();focusRect=null;points.clear();
       selected=tab;revision++;gesture=null;modeKey="";previous=showing="";
       ime.blur();draft=false;awaiting=null;address.blur();picking=false;pick.setAttribute("aria-pressed","false");
       marker.hidden=frame.hidden=true;
@@ -590,10 +591,11 @@
       url:t("请输入有效的网址","Invalid URL"),
       unavailable:t("操作未完成，请检查 Chromium 和页面状态","Check Chromium and the current tab")};
     async function send(action,data={},page=current()){
+      if(action!=="scroll")endStream();
       const original=page?.tab;
       const serial=action==="scroll"?revision:++revision;
       if(["scroll","click","input","key","navigate","back","forward","reload"].includes(action)){
-        moving=Date.now()+320;schedule(0);
+        moving=Date.now()+320;if(!stream)schedule(0);
       }
       try{
         const defaults=action==="open"?{autoShare:true,write:library.write!==false,debug:library.debug!==false,threadId:thread()||"",...viewport()} : {};
@@ -615,7 +617,7 @@
         }
         return r;
       }catch{notify(messages.unavailable);}
-      finally{schedule(0);}
+      finally{if(!stream)schedule(0);}
     }
     let nextPaint=0,queuedFrame,expire,validated=false;
     function dropFrame(){
@@ -645,12 +647,85 @@
         focusRect=null;
       }finally{image.close?.();}
     }
+    let stream,blockedUntil=0;
+    function endStream(){
+      const s=stream;
+      if(!s)return;
+      stream=null;
+      clearTimeout(s.timeout);clearTimeout(s.settle);
+      s.ws.close();
+      schedule(0);
+    }
+    function settleStream(){
+      if(!stream)return;
+      clearTimeout(stream.settle);
+      stream.settle=setTimeout(()=>{
+        if(animation||scrolling||scrollTarget||moving>Date.now())settleStream();
+        else endStream();
+      },Math.max(60,moving-Date.now()));
+    }
+    function startStream(p){
+      if(stream||Date.now()<blockedUntil||!window.WebSocket||!window.createImageBitmap||
+        location.protocol!=="http:"||!Number.isInteger(p.layout))return;
+      let ws;
+      try{ws=new WebSocket("ws://"+location.host+"/ws/browser");}
+      catch{blockedUntil=Date.now()+3000;return;}
+      ws.binaryType="arraybuffer";
+      const serial=++revision,view=epoch;
+      const s=stream={ws};
+      clearTimeout(timer);dropFrame();
+      const valid=()=>active()&&epoch===view&&serial===revision&&popup.hidden&&
+        current()?.version===p.version&&current()?.layout===p.layout;
+      const fail=()=>{
+        if(stream!==s)return;
+        blockedUntil=Date.now()+3000;
+        endStream();
+      };
+      function pull(){
+        clearTimeout(s.timeout);
+        if(!valid())return endStream();
+        s.timeout=setTimeout(fail,1500);
+        ws.send(JSON.stringify({action:"frame",...target(p),layout:p.layout}));
+      }
+      async function decode(data){
+        s.decoding=true;
+        try{
+          const image=await createImageBitmap(new Blob([data],{type:"image/jpeg"}));
+          if(!valid()||stream!==s){image.close();return;}
+          queuedFrame?.image.close?.();
+          queuedFrame={image,valid,version:p.version,layout:p.layout};
+          if(!nextPaint)nextPaint=requestAnimationFrame(present);
+        }catch{fail();}
+        finally{
+          s.decoding=false;
+          if(s.pending&&stream===s){
+            const next=s.pending;s.pending=null;pull();void decode(next);
+          }
+        }
+      }
+      s.timeout=setTimeout(fail,1500);
+      ws.onclose=ws.onerror=fail;
+      // One request can wait in Chromium while the previous frame crosses the socket.
+      ws.onopen=()=>{if(stream===s){pull();pull();}};
+      ws.onmessage=({data})=>{
+        if(stream!==s)return;
+        if(!valid())return endStream();
+        if(data==="idle")return pull();
+        clearTimeout(s.timeout);
+        if(s.decoding){
+          if(s.pending)pull();
+          s.pending=data;return;
+        }
+        pull();void decode(data);
+      };
+      settleStream();
+    }
     function schedule(delay){
       clearTimeout(timer);
-      if(active()&&popup.hidden)timer=setTimeout(pump,delay);
+      if(!stream&&active()&&popup.hidden)timer=setTimeout(pump,delay);
     }
     async function pump(){
-      if(inflight||!active()||!popup.hidden)return;
+      if(stream||inflight||!active()||!popup.hidden)return;
       inflight=true;
       const serial=revision,view=epoch,p=current();
       const capture=p&&p.url!=="about:blank"&&!p.dialog;
@@ -812,7 +887,7 @@
     }
     let fullHeight=0;
     if(window.ResizeObserver)new ResizeObserver(()=>{
-      resizeUntil=Date.now()+120;
+      endStream();resizeUntil=Date.now()+120;
       transform();schedule(0);
     }).observe(screen);
     if(window.ResizeObserver)new ResizeObserver(()=>{
@@ -822,14 +897,14 @@
     }).observe(host);
     const points=new Map();
     const gap=()=>{const [a,b]=[...points.values()];return Math.max(1,Math.hypot(a.x-b.x,a.y-b.y));};
-    let scrolling=false,scrollTarget,scrollTick=0;
+    let scrolling=false,scrollTarget;
     async function flush(){
       if(scrolling)return;
       scrolling=true;
       try{
         while(scrollTarget&&active()) {
           const q=scrollTarget;scrollTarget=null;
-          if(current()?.version!==q.p.version)break;
+          if(current()?.version!==q.p.version||current()?.layout!==q.p.layout)break;
           if(!await send(q.op,q.data,q.p))break;
         }
       }finally{scrolling=false;}
@@ -842,12 +917,12 @@
       if(points.size>1){if(gesture){gesture.pinch=gap();gesture.zoom=zoom;}return;}
       const r=canvas.getBoundingClientRect();
       const stopped=!!animation;
-      if(stopped){revision++;dropFrame();}
+      if(stopped){endStream();revision++;dropFrame();}
       stopMotion();
       gesture={p,x:e.clientX,y:e.clientY,r,stopped,at:performance.now(),vx:0,vy:0,
         anchor:{x:(e.clientX-r.left)*p.width/r.width,y:(e.clientY-r.top)*p.height/r.height}};
       quiet=Date.now()+1600;
-
+      moving=Date.now()+260;startStream(p);
     };
     canvas.onpointermove=e=>{
       const g=gesture;
@@ -876,12 +951,13 @@
         if(Math.abs(dx)+Math.abs(dy)<.5)return;
       }
       const prev=scrollTarget?.p===g.p?scrollTarget.data:{};
-      scrollTarget={op:"scroll",p:g.p,data:{...g.anchor,delta:(prev.delta||0)+dy*g.p.height/g.r.height,horizontal:(prev.horizontal||0)+dx*g.p.width/g.r.width}};
-      if(!scrollTick)scrollTick=requestAnimationFrame(()=>{scrollTick=0;void flush();});
+      scrollTarget={op:"scroll",p:g.p,data:{...g.anchor,stream:true,layout:g.p.layout,delta:(prev.delta||0)+dy*g.p.height/g.r.height,horizontal:(prev.horizontal||0)+dx*g.p.width/g.r.width}};
+      startStream(g.p);
+      void flush();
     };
     function stopMotion(){
       if(animation)cancelAnimationFrame(animation);
-      animation=0;cancelAnimationFrame(scrollTick);scrollTick=0;scrollTarget=null;
+      animation=0;scrollTarget=null;
     }
     function coast(g){
       let last=performance.now();
@@ -918,7 +994,7 @@
       }
     };
     function update(){
-      clearTimeout(timer);clearTimeout(expire);epoch++;
+      endStream();clearTimeout(timer);clearTimeout(expire);epoch++;
       dropFrame();validated=false;canvas.style.pointerEvents="none";
       if(!active()){
         window.__ceClearSelection?.(host);

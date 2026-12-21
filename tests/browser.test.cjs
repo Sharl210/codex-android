@@ -234,3 +234,33 @@ test("browser submits IME, persists bookmarks and UA independently of history an
   press("退出全屏");assert.equal(host.parentElement.classList.contains("ce-browser-full"),false);
   app.visible(false);
 });
+
+test("browser stream overlaps transport with one capture, drops closed or outdated responses",async()=>{
+  const {screenStream}=require("../core/host/browser-host.cjs");
+  const q={tab:"B1",version:"one",layout:7,action:"frame"};
+  const data=obj=>Buffer.from(JSON.stringify(obj));
+  const calls=[],packets=[];
+  let close=0;
+  const host={ui:args=>new Promise(resolve=>calls.push({args,resolve}))};
+  const stream=screenStream(host);
+  const ws={close(){close++;stream.stop();},sendBinary:b=>packets.push(b.toString()),sendText:t=>packets.push(t)};
+  const first=stream.receive(data(q),ws);
+  await stream.receive(data(q),ws);
+  assert.equal(calls.length,1);
+  assert.deepEqual(calls[0].args,{...q,stream:true,motion:true});
+  calls[0].resolve({state:"ready",image:Buffer.from("first").toString("base64")});
+  await sleep(0);
+  assert.equal(calls.length,2);
+  calls[1].resolve({state:"ready"});
+  await first;
+  assert.deepEqual(packets,["first","idle"]);
+  const pending=stream.receive(data(q),ws);
+  await stream.receive(data({...q,layout:8}),ws);
+  assert.equal(close,1);
+  calls[2].resolve({state:"ready",image:Buffer.from("late").toString("base64")});
+  await pending;
+  assert.deepEqual(packets,["first","idle"]);
+  const fresh=screenStream({ui:async()=>({state:"ready",error:"stale"})});
+  await fresh.receive(data(q),ws);
+  assert.equal(close,2);
+});
