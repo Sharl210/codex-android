@@ -92,6 +92,9 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   `);
   await waitFor('packets.some(p=>p.type==="rendered")');
   await run('rows[1][13]="ai";rows[1][14]=1;emit("tabs",rows)');
+  await waitFor('document.querySelector("#workspace").textContent.includes("AI 控制")');
+  assert.equal(await run('document.querySelector(".xterm-helper-textarea").readOnly'),true);
+  await run('rows[1][2]=true;emit("tabs",rows)');
   await waitFor('document.querySelector("#workspace").textContent.includes("AI 操作中")');
   await run('touch("touchstart",200);touch("touchend");document.querySelector("[data-key=up]").click()');
   assert.equal(await run('keyboardFocus===0&&document.querySelector(".xterm-helper-textarea").readOnly'),true);
@@ -176,9 +179,9 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
       }
       return Response.json({state:"ready",tab:tabs.at(-1)?.tab,tabs,active:[],entries:[],projects:[],sessions:[]});
     };
-    let engineState="missing", confirmations=0;
+    let engineState="starting";
     const workbench = __ceMountWorkbench({locale:"zh",workspace:"/demo",pushBack(){},popBack(){},
-      engineStatus:()=>engineState,prepareEngine(){confirmations++;engineState="updating";return true;},
+      engineStatus:()=>engineState,
       remoteFiles:async()=>({hosts:[]}),positionTerminal:()=>true});
     workbench.sync();
     const touch=(type,x,y)=>{
@@ -241,19 +244,12 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     buttons[3].click();
     true;
   `);
-  await waitFor('host.querySelector("[data-engine=missing] button") && panel.getBoundingClientRect().right<=innerWidth+1');
-  assert.equal(await run("confirmations===0 && rail.parentNode.hidden && tabs.length===0"),true);
-  assert.equal(await run('let setup=host.querySelector("[data-engine] button"); setup.offsetHeight>=44 && setup.getBoundingClientRect().right<=innerWidth'), true);
-  await run('press("安装 Chromium")');
-  await waitFor('host.querySelector("[data-engine=updating] progress")');
-  await run('buttons[1].click(); engineState="installing"; buttons[3].click()');
-  await waitFor('host.querySelector("[data-engine=installing] progress")');
-  await run('engineState="install-error"');
-  await waitFor('host.querySelector("[data-engine=install-error] button")');
-  assert.equal(await run('confirmations'),1);
-  await run('press("重试");engineState="ready"');
-  await waitFor('!host.hidden && !rail.parentNode.hidden && !host.querySelector("[data-engine]")');
-  assert.equal(await run('confirmations'),2);
+  await waitFor('host.innerText.includes("正在启动浏览器") && panel.getBoundingClientRect().right<=innerWidth+1');
+  assert.equal(await run("rail.parentNode.hidden && tabs.length===0"),true);
+  await run('buttons[1].click(); engineState="failed"; buttons[3].click()');
+  await waitFor('host.innerText.includes("浏览器启动失败")');
+  await run('buttons[1].click(); engineState="ready"; buttons[3].click()');
+  await waitFor('!host.hidden && !rail.parentNode.hidden && !host.innerText.includes("安装 Chromium")');
   assert.deepEqual(await run('Array.from(buttons,b=>b.textContent)'),["终端","文件","侧边聊天","浏览器"]);
   for(let i=1; i<=4; ++i) {
     await run('press("新建标签")');
@@ -352,6 +348,8 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   await run('buttons[1].click();buttons[3].click()');
   await waitFor('surface.style.pointerEvents===""');
   await run('releaseFrame();Object.assign(resizedPage,{control:"ai",controlRevision:2})');
+  await waitFor('host.querySelector(".ce-b-state").innerText.includes("AI 控制") && host.querySelector("form input").readOnly');
+  await run('resizedPage.active={op:"snapshot",time:Date.now()};');
   await waitFor('host.querySelector(".ce-b-state").innerText.includes("AI 操作中") && host.querySelector("form input").readOnly');
   await run('actions.length=0;surface.onpointerdown({pointerId:1,clientX:100,clientY:170});surface.onpointermove({pointerId:1,clientX:100,clientY:105});surface.onpointerup({pointerId:1});press("刷新")');
   assert.equal(await run('actions.some(a=>["scroll","click","reload","input"].includes(a))'),false);
