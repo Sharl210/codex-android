@@ -9,6 +9,28 @@ const {createBrowserHost}=require("../core/host/browser-host.cjs");
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const release=require("../web/__ce_plugins_catalog.json").plugins.find(p=>p.id==="chrome-devtools-plugin");
 
+test("history buttons reflect Chrome and delayed failures stay in the browser",async t=>{
+  const {window:w}=new JSDOM("<main><section></section></main>",{runScripts:"outside-only",pretendToBeVisual:true});
+  t.after(()=>w.close());
+  const host=w.document.querySelector("section"),notes=[],requests=[];
+  w.eval(fs.readFileSync(path.join(__dirname,"../web/__ce_browser.js"),"utf8"));
+  const tabs=[{tab:"B1",url:"https://example.org",version:"A",grants:[],canBack:true,canForward:false}];
+  const view=w.__ceBrowser({host,panel:host.parentElement,locale:"zh",sessions:()=>[],thread:()=>null,
+    notify:x=>notes.push(x),api:async(_,q)=>q.action==="back"?new Promise(r=>requests.push(r)):{state:"ready",tabs}});
+  view.visible(true);await sleep(40);
+  const [back,forward]=host.querySelectorAll("form button");
+  back.click();await sleep(5);view.visible(false);
+  assert.equal(requests.length,1);requests[0]({error:"unavailable"});await sleep(20);
+  assert.deepEqual(notes,[]);
+  view.visible(true);await sleep(40);
+  assert.equal(forward.disabled,true);assert.equal(back.disabled,false);
+  back.click();await sleep(5);requests[1]({error:"unavailable"});await sleep(20);
+  assert.deepEqual(notes,[]);
+  assert.match(host.textContent,/重新连接/);
+  view.visible(false);
+  assert.equal(host.querySelector(".ce-b-feedback")?.hidden,true);
+});
+
 test("visible panels pull frames one at a time and hidden panels stop",async t=>{
   const {window:w}=new JSDOM("<main><section></section></main>",{runScripts:"outside-only",pretendToBeVisual:true});
   t.after(()=>w.close());
@@ -83,6 +105,7 @@ test("Android host uses verified modules, no Chrome on discovery and no cross-ch
   assert.equal((await browser.ui({action:"list"})).state,"ready");
   const entry=registry.get("android_browser");
   assert.ok(entry.tools.length>0);
+  assert.equal(entry.version,release.version.replace(/-android$/, ''));
   assert.equal(starts,0);
   const url="http://127.0.0.1:"+server.address().port;
   async function openFixture(settings={}){
@@ -318,4 +341,9 @@ test("scroll acknowledgements stay on their own tab and layout",async()=>{
   await s.receive(Buffer.from(JSON.stringify({...q,layout:2})),ws);
   assert.deepEqual(calls,[{...q,stream:true}]);
   assert.deepEqual(out,["ok","closed"]);
+  const responses=[];
+  const channel=screenStream({ui:async q=>({state:"ready",scroll:{id:q.gesture,status:q.phase==="end"?"moved":"pending"}})});
+  for(const phase of ["move","end"])await channel.receive(Buffer.from(JSON.stringify({...q,gesture:11,phase})),
+    {sendText:m=>responses.push(JSON.parse(m)),close:assert.fail});
+  assert.deepEqual(responses,[{id:11,status:"pending"},{id:11,status:"moved"}]);
 });

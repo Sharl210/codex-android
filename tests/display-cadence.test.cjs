@@ -93,6 +93,42 @@ test("240 Hz simulated presentation: distinct browser pixels and terminal positi
   assert.equal(history.input,0);
   assert.ok(history.distinct>0&&history.distinct===history.fixed.sampled);
 
+  for(const delay of [300,0,1000,3000]){
+    await run(`packets.length=0;emit("reset",${delay+2});
+      emit("active",true);emit("tabs",[[${delay+2},true,false,"SSH",true,false,false,"",true,0,true,true,0,"manual",1]]);
+      emit("output",btoa(Array.from({length:80},(_,i)=>"\\x1b[31mline "+i+"\\x1b[0m\\r\\n").join("")))`);
+    await waitFor("packets.some(p=>p.type==='rendered')");
+    const result=await run(`(async()=>{
+      const sc=document.querySelector("#history-scroll"),paper=document.querySelector("#paper");
+      const go=y=>{sc.scrollTop=y;sc.dispatchEvent(new Event("scroll"));};
+      const visible=()=>{
+        const v=sc.getBoundingClientRect();
+        const rows=Array.from(paper.children).filter(row=>{
+          const r=row.getBoundingClientRect();return r.bottom>v.top&&r.top<v.bottom&&row.textContent.trim();
+        });
+        return {count:rows.length,first:rows[0]?.textContent,top:rows[0]?.getBoundingClientRect().top};
+      };
+      const pause=n=>new Promise(r=>setTimeout(r,n));
+      go(sc.scrollTop-90);go(0);
+      await pause(${delay});
+      const waiting=visible(),request=packets.find(p=>p.type==="scrollback")?.request;
+      if(${delay}===1000)go(47);
+      const before=visible();
+      emit("scrollback",{request,offset:0,size:30,pane:"sample",rows:${delay}===3000?[]:Array.from({length:30},(_,i)=>"old "+i)});
+      await pause(70);
+      const after=visible();
+      emit("scrollback",{request:request-1,offset:0,size:50,pane:"stale",rows:["stale"]});
+      await pause(25);
+      if(visible().first!==after.first||paper.textContent.includes("stale"))throw Error("stale history");
+      return {waiting,before,after,request,input:packets.some(p=>p.type==="input"||p.type==="keyboard")};
+    })()`);
+    console.log("SSH",delay,result.waiting.count,result.before.top,result.after.top);
+    assert.ok(result.waiting.count>0&&result.after.count>0&&result.request!=null);
+    assert.equal(result.after.first,result.before.first);
+    assert.ok(Math.abs(result.after.top-result.before.top)<=1);
+    assert.equal(result.input,false);
+  }
+
   const server=require("node:http").createServer((req,res)=>{
     res.setHeader("Content-Type","text/html");
     res.end('<meta name="viewport" content="width=device-width"><style>.ce-b-screen{position:absolute;inset:0;width:375px;height:812px}</style><main><section></section></main>');

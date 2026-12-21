@@ -2,13 +2,13 @@
   "use strict";
 
   const text = {
-    en: { heading: "Terminal", close: "Close terminal", keys: "Terminal keys", interrupt: "Interrupt (Ctrl+C)",
+    en: { heading: "Terminal", keys: "Terminal keys", interrupt: "Interrupt (Ctrl+C)",
       busy: "Input is busy. Wait or paste less text.", rejected: "Input delivery failed.",
       left: "Left arrow", down: "Down arrow", up: "Up arrow", right: "Right arrow" },
-    zh: { heading: "终端", close: "关闭终端", keys: "终端按键", interrupt: "中断（Ctrl+C）",
+    zh: { heading: "终端", keys: "终端按键", interrupt: "中断（Ctrl+C）",
       busy: "输入繁忙，请等待或减少粘贴内容。", rejected: "发送终端输入失败。",
       left: "左方向键", down: "下方向键", up: "上方向键", right: "右方向键" },
-    ar: { heading: "الطرفية", close: "إغلاق الطرفية", keys: "مفاتيح الطرفية", interrupt: "مقاطعة (Ctrl+C)",
+    ar: { heading: "الطرفية", keys: "مفاتيح الطرفية", interrupt: "مقاطعة (Ctrl+C)",
       busy: "الإدخال مشغول. انتظر أو الصق نصًا أقصر.", rejected: "تعذر إرسال الإدخال.",
       left: "السهم الأيسر", down: "السهم لأسفل",
       up: "السهم لأعلى", right: "السهم الأيمن" },
@@ -29,7 +29,6 @@
   const keys = document.getElementById("keys");
   const control = keys.querySelector("[data-control]");
   const status = document.getElementById("status");
-  const close = document.getElementById("close");
   const term = new Terminal({
     fontFamily: "ui-monospace, monospace",
     fontSize: 14,
@@ -42,12 +41,23 @@
   const fit = new FitAddon.FitAddon();
   let tabId;
   const tabs = document.getElementById("tabs");
+  let connectionTimer;
+  function connectingSince(ms,zh){
+    clearInterval(connectionTimer);
+    if(ms==null)return;
+    const start=performance.now()-ms;
+    function tick(){
+      const text=(zh?"正在连接 ":"Connecting ")+Math.floor((performance.now()-start)/1000)+"s";
+      document.getElementById("workspace").textContent=text;
+    }
+    tick();connectionTimer=setInterval(tick,1000);
+  }
   function revealTab() {
     const active = tabs.querySelector("[aria-pressed=true]");
     if (!active) return;
     const box = tabs.getBoundingClientRect(), target = active.getBoundingClientRect();
-    if (target.left < box.left) tabs.scrollLeft += target.left-box.left;
-    else if (target.right > box.right) tabs.scrollLeft += target.right-box.right;
+    if(target.left<box.left||target.right>box.right||tabs.scrollWidth>tabs.clientWidth)
+      tabs.scrollLeft+=target.left-box.left;
   }
   new ResizeObserver(revealTab).observe(tabs);
   for (const name of ["new", "end", "share", "details", "take"]) {
@@ -146,20 +156,25 @@
   function geometry(){
     clearTimeout(fitTimer);
     if(!lastGeometry)return fitNow();
-    fitTimer=setTimeout(fitNow,85);
+    cancelAnimationFrame(frame);
+    fitTimer=setTimeout(fitNow,105);
   }
   function fitNow() {
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
       if (!port || viewport.clientWidth < 24 || viewport.clientHeight < 16) return;
       retain();
-      warm=null;fit.fit();
+      const line=reader&&Math.floor(reader.top),offset=reader&&(reader.top-line)*height();
+      const oldCols=term.cols;
+      fit.fit();
       metrics=null;
       if(reader){
         reader.first=-1;
-        reader.top=Math.min(reader.top,Math.max(0,reader.lines.length-term.rows));
+        reader.top=Math.min(line+offset/height(),Math.max(0,reader.lines.length-term.rows));
+        if(term.cols!==oldCols)clearWait();
       }
-      clearPick();paint();
+      if(!reader)term.scrollToBottom();
+      paint();
       const { cols, rows } = term;
       const signature = cols + "x" + rows;
       if (signature === lastGeometry) return;
@@ -184,7 +199,6 @@
     document.getElementById("selectAll").textContent=zh?"全选":"Select all";
     latest.title=zh?"回到底部":"Jump to bottom";
     fullIcon(false);
-    close.setAttribute("aria-label", copy.close);
     keys.setAttribute("aria-label", copy.keys);
     for (const key of ["interrupt", ...Object.keys(arrows)]) {
       keys.querySelector(`[data-key=${key}]`).setAttribute("aria-label", copy[key]);
@@ -201,13 +215,13 @@
         configure(packet.data);
         break;
       case "reset":
-        generation++;replaying=false;retain();
+        connectingSince(null);generation++;replaying=false;retain();
         if(reader){positions.set(tabId,reader);}
         clearWait();endedTab=false;remoteTab=false;metrics=null;
         reader=positions.get(packet.data)||null;
         positions.delete(packet.data);
         if(reader)reader.first=-1;
-        tmux=false;waiting=false;debt=0;
+        tmux=false;waiting=false;
         tabId = packet.data;watching=false;handoff=0;
         setActive(false);
         stopScroll();clearPick();term.reset();paint();
@@ -266,17 +280,21 @@
               if(reader)reader.more=false;
               setActive(false);
             }
-            document.getElementById("end").disabled=watching&&!ended;
-            document.getElementById("end").textContent=ended?(zh?"关闭":"Close"):(zh?"结束":"End");
+            const cancel=connecting&&remote&&!watching;
+            const end=document.getElementById("end");
+            end.disabled=watching&&!ended;
+            end.onclick=()=>{clearPick();send(cancel?"cancelConnect":"end",{id});};
+            end.textContent=cancel?(zh?"取消":"Cancel"):ended?(zh?"关闭":"Close"):(zh?"结束":"End");
             document.getElementById("details").textContent=ended&&remote?
               (persistent?(zh?"接回":"Reattach"):(zh?"重连":"Reconnect")):(zh?"详情":"Details");
             document.getElementById("share").hidden=!!ended;
             const take=document.getElementById("take");
             take.hidden=!!ended||connecting||!shared;
-            take.textContent=paused?(zh?"交还 AI":"Resume AI"):writer?(zh?"接手":"Take over"):(zh?"允许操作":"Allow control");
+            take.textContent=paused?(zh?"交还 AI":"Resume AI"):watching?(zh?"接手":"Take over"):writer?(zh?"锁定控制":"Lock control"):(zh?"允许操作":"Allow control");
             take.onclick=()=>{clearPick();send(paused?"resume":writer?"take":"share");};
             const input = document.getElementById("workspace");
-            input.textContent = ended?endedLabel:connecting?(zh?"正在连接":"Connecting"):paused?(zh?"已接手":"In control"):watching?(zh?"AI 控制中 · 只读":"AI · View only"):writer?(zh?"手动操作":"Manual"):activity||label;
+            input.textContent = ended?endedLabel:connecting?(zh?"正在连接":"Connecting"):paused?(zh?"我已接手":"In control"):watching?(zh?"AI 操作中":"AI in control"):writer?(zh?"我在操作":"Manual"):activity||label;
+            connectingSince(connecting&&remote?current[15]||0:null,zh);
             input.title = input.textContent;
           }
         }
@@ -326,7 +344,6 @@
     send("ready");
   });
 
-  close.addEventListener("click", () => send("close"));
   const full=document.getElementById("full"),latest=document.getElementById("latest"),selection=document.getElementById("selection");
   function fullIcon(on){
     const zh=document.documentElement.lang.startsWith("zh");
@@ -340,16 +357,15 @@
   layer.id="paper";layer.hidden=true;
   extent.append(layer);scrollport.append(extent);viewport.append(scrollport);
   // The transparent viewport takes native touch and momentum even at the live prompt.
-  // A reserved prefix keeps tmux pagination from shifting the visible rows.
+  // Native scroll coordinates cover only rows available for paint.
   let nativeTop=0,nativeScroll=false,nativeHeight=0;
   function anchor(){
     const h=height(),b=term.buffer.active;
     const lines=reader?Math.max(0,reader.lines.length-term.rows):b.baseY;
-    const reserve=(reader?.more??tmux)?term.rows*5:0;
-    nativeHeight=(lines+reserve)*h;
+    nativeHeight=lines*h;
     const size="calc(100% + "+nativeHeight+"px)";
     if(extent.style.height!==size)extent.style.height=size;
-    const top=((reader?.top??lines)+reserve)*h;
+    const top=(reader?.top??lines)*h;
     if(Math.abs(nativeTop-top)>.6||!reader){
       scrollport.scrollTop=top;
       nativeTop=scrollport.scrollTop;
@@ -366,7 +382,7 @@
   scrollport.addEventListener("click",e=>{e.preventDefault();e.stopPropagation();});
   const followButton=document.createElement("button");
   followButton.id="follow";keys.after(followButton);
-  let finger=null,inertia=0,reader=null,range=null,tmux=false,waiting=false,debt=0;
+  let finger=null,inertia=0,reader=null,range=null,tmux=false,waiting=false;
   let follow=true,quiet=0,seen=null;
   followButton.onclick=()=>{
     follow=!follow;followButton.setAttribute("aria-pressed",String(follow));send("follow",{on:follow});
@@ -382,16 +398,16 @@
     return metrics;
   }
   const height=()=>measure().h;
-  let pageRequest=0,warm;
+  let pageRequest=0,warm,prefetchTimer;
   function warmHistory(){
     if(!tmux||!active||waiting||reader&&!reader.more||(reader?.top??term.buffer.active.baseY)>term.rows*3)return;
-    if(warm&&performance.now()-warm.at<1500)return;
+    if(warm&&performance.now()-warm.at<12000)return;
     warm={request:++pageRequest,at:performance.now(),offset:reader?.loaded||0};
     send("scrollback",{offset:warm.offset,request:warm.request});
   }
   function clearWait(){
-    warm=null;pageRequest++;
-    clearTimeout(waitTimer);waiting=false;debt=0;
+    clearTimeout(prefetchTimer);warm=null;pageRequest++;
+    clearTimeout(waitTimer);waiting=false;
   }
   // Read visible lines immediately. Freeze the rest only before xterm can
   // recycle them on output, resize or tab change.
@@ -436,7 +452,13 @@
     term.write(bytes,()=>{
       if(session!==generation)return;
       replaying=false;
-      if(!reader&&tabId===id)anchor();
+      if(!reader&&tabId===id){
+        anchor();
+        if(tmux&&active){
+          clearTimeout(prefetchTimer);
+          prefetchTimer=setTimeout(warmHistory,180);
+        }
+      }
       send("rendered",{id});
     });
   }
@@ -630,9 +652,14 @@
     if(!reader||!waiting||data?.offset!==undefined&&data.offset!==reader.loaded)return;
     waiting=false;clearTimeout(waitTimer);
     if(!data?.rows?.length||reader.pane&&reader.pane!==data.pane||data.offset!==reader.loaded){
-      debt=0;reader.more=false;anchor();
-      if(!reader.top)showStatus(!data||data.error?"无法读取远程历史":"已到历史开头");
-      if(!reader.loaded&&!reader.top)bottom();
+      reader.more=!!(tmux&&(!data||data.error));
+      if(finger)finger.pull=0;
+      anchor();
+      if(!reader.top){
+        const zh=document.documentElement.lang.startsWith("zh");
+        showStatus(!data||data.error?(zh?"无法读取远程历史":"History unavailable"):(zh?"已到历史开头":"Start of history"));
+        if(reader.lines.length<=term.rows&&!reader.loaded&&!range)bottom();
+      }
       return;
     }
     reader.pane=data.pane;reader.loaded+=data.rows.length;
@@ -640,7 +667,11 @@
     reader.lines.unshift(...data.rows);reader.top+=data.rows.length;reader.first=-1;
     if(range)range=range.map(n=>n+data.rows.length*reader.cols);
     if(finger?.start!=null)finger.start+=data.rows.length*reader.cols;
-    const move=debt;debt=0;scrolled(move);
+    if(finger?.pull&&reader.top===data.rows.length){
+      reader.top=Math.max(0,reader.top-finger.pull/height());
+      finger.pull=0;
+    }
+    paint();
   }
   function scrolled(dy){
     if(!reader){
@@ -650,10 +681,16 @@
       if(!b.baseY&&!tmux){if(!endedTab)showStatus("已到历史开头");return;}
       reader={source:b,lines:new Array(b.length),cols:term.cols,top:b.baseY,loaded:0,more:tmux};
     }
-    const top=reader.top+(dy+debt)/height();
+    if(finger?.pull&&dy>0){
+      const used=Math.min(finger.pull,dy);
+      finger.pull-=used;dy-=used;
+      if(!dy)return;
+    }
+    const top=nativeScroll?nativeTop/height():reader.top+dy/height();
+    if(!nativeScroll&&finger&&top<0&&reader.more)finger.pull=(finger.pull||0)-top*height();
     if(top<Math.max(20,term.rows*1.5)&&reader.more&&active&&tmux&&!waiting){
       waiting=true;
-      const cached=warm?.offset===reader.loaded&&performance.now()-warm.at<1500?warm:null;
+      const cached=warm?.offset===reader.loaded&&performance.now()-warm.at<12000?warm:null;
       warm=null;
       if(cached?.data)loadPage(cached.data);
       else if(!cached)send("scrollback",{offset:reader.loaded,request:++pageRequest});
@@ -662,8 +699,7 @@
         if(reader&&active)showStatus(document.documentElement.lang.startsWith("zh")?"读取历史超时，滑动重试":"Scroll to retry history");
       },12000);
     }
-    debt=waiting&&top<0?top*height():0;
-    if(dy>0&&top>=Math.max(0,reader.lines.length-term.rows)){bottom();return;}
+    if(dy>0&&top*height()>=Math.max(0,reader.lines.length-term.rows)*height()-.6){bottom();return;}
     if(top<0&&endedTab&&remoteTab&&reader.top>0)showStatus(document.documentElement.lang.startsWith("zh")?"已到本机记录开头，重连可读取远程历史":"Start of local history. Reconnect for more.");
     reader.top=Math.max(0,top);paint();
     if(reader.top<term.rows*3)warmHistory();
@@ -699,7 +735,12 @@
     if(!f.moved&&Math.hypot(x-f.x,y-f.y)<4)return;
     if(!f.moved&&(range||term.hasSelection()))clearPick();
     clearTimeout(f.timer);f.moved=true;
-    if(f.native)return;
+    if(f.native){
+      if(y>f.last&&nativeTop<1&&tmux&&active&&(!reader||reader.more))scrolled(f.last-y);
+      if(y<f.last)f.pull=0;
+      f.last=y;
+      return;
+    }
     const now=performance.now(),dy=f.last-y;
     f.velocity=.35*f.velocity+.65*dy/Math.max(8,now-f.time);
     f.last=y;f.time=now;queueScroll(dy);

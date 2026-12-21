@@ -235,7 +235,7 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
       plugin=instance;
       hash=release.sha256;
       activeOwner=accountId();
-      registry.set(service,{tools:[...instance.tools,...extraTools],version:instance.version,call:async(p,c)=>{
+      registry.set(service,{tools:[...instance.tools,...extraTools],version:manifest.version.replace(/-android$/, ''),call:async(p,c)=>{
         if(instance!==plugin||activeOwner!==c.owner)throw Error("Reopen the browser after switching accounts");
         const initial=new Map(handoffs);
         const seen=new Set(),chain=[],parents=[];
@@ -363,11 +363,12 @@ function screenStream(host){
         const {x,y,delta,horizontal}=q;
         if(reading||![x,y,delta,horizontal].every(Number.isFinite))return ws.close();
         reading=true;
-        const result=await host.ui({...page,action:"scroll",controlRevision:q.controlRevision,x,y,delta,horizontal});
+        const motion=q.gesture==null?{}:{gesture:q.gesture,phase:q.phase};
+        const result=await host.ui({...page,action:"scroll",controlRevision:q.controlRevision,x,y,delta,horizontal,...motion});
         reading=false;
         if(!closed){
           if(result.state!=="ready"||result.error)return ws.close();
-          ws.sendText("ok");
+          ws.sendText(result.scroll?JSON.stringify(result.scroll):"ok");
         }
         return;
       }

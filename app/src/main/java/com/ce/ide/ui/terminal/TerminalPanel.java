@@ -317,6 +317,20 @@ public final class TerminalPanel {
                         break;
                     }
                     break;
+                case "cancelConnect":
+                    Tab connecting=current;
+                    if(connecting==null||connecting.id!=packet.optInt("id")||connecting.remote==null||
+                       connecting.active||connecting.established||connecting.ended||"ai".equals(connecting.access.state()))return;
+                    connecting.closed=true;
+                    connecting.owner=null;
+                    connecting.recording.stop();
+                    connecting.stopProcess();
+                    tabs.remove(connecting);
+                    lastViewed.remove(connecting.workspace,connecting);
+                    current=null;
+                    Tab prior=previous();
+                    if(prior==null)finish();else attach(prior);
+                    break;
                 case "end":
                     if (current == null||!current.ended&&"ai".equals(current.access.state())) return;
                     Tab target = current;
@@ -366,9 +380,6 @@ public final class TerminalPanel {
                     break;
                 case "details":
                     if(current!=null)details(current);
-                    break;
-                case "close":
-                    finish();
                     break;
                 default:
                     break;
@@ -452,7 +463,8 @@ public final class TerminalPanel {
             item.put(tab.id).put(tab.access.shared()).put(tab.ai).put(tab.name)
                 .put(!tab.access.writer().isEmpty()).put(tab.ended).put(tab.access.paused())
                 .put(tab.events.peekLast()==null?"":tab.events.peekLast().split("\\n",2)[0]).put(tab.sessionName!=null).put(tab.activity)
-                .put(tab.remote!=null).put(tab.active).put(tab.exit).put(tab.access.state()).put(tab.access.handoff());
+                .put(tab.remote!=null).put(tab.active).put(tab.exit).put(tab.access.state()).put(tab.access.handoff())
+                .put(android.os.SystemClock.elapsedRealtime()-tab.createdAt);
             list.put(item);
         }
         send("tabs", list);
@@ -473,6 +485,8 @@ public final class TerminalPanel {
         final Handler main = new Handler(Looper.getMainLooper());
         final Object processLock = new Object();
         final ArrayBlockingQueue<Input> inputs = new ArrayBlockingQueue<>(2);
+        final long createdAt=android.os.SystemClock.elapsedRealtime();
+        volatile boolean established;
         volatile Size requestedSize;
         volatile Process process;
         volatile boolean closed;
@@ -521,7 +535,7 @@ public final class TerminalPanel {
             cwd=dest==null?workspace.getAbsolutePath():dest.optString("cwd",dest.optString("dir"));
             identity=dest==null?"":dest.optString("identity");
             name=dest==null?(rootMode?"ROOT":tr("本机","Local")):dest.optString("name","SSH");
-            lastStatus=name+" · "+(remote!=null?tr("正在连接…","Connecting…"):tr("正在启动…","Starting…"));
+            lastStatus=remote!=null?"":name+" · "+tr("正在启动…","Starting…");
             requestedSize=new Size(80,24);
         }
         void start(){
@@ -574,11 +588,16 @@ public final class TerminalPanel {
         int inspectOffset;
         Runnable afterInspect;
         long inspectRequest;
+        void historyError(long request){
+            JSONObject result=new JSONObject();
+            try{result.put("request",request).put("error",true);}catch(JSONException ignored){}
+            send("scrollback",result);
+        }
         void inspect(int offset){inspect(offset,0);}
         void inspect(int offset,long request){
             Ssh.Stream stream=remoteStream;
             if(stream==null||sessionName==null||ended||!active){
-                send("scrollback",JSONObject.NULL);
+                historyError(request);
                 return;
             }
             if(inspecting){
@@ -589,14 +608,15 @@ public final class TerminalPanel {
             inspecting=true;
             workers.execute(()->{
                 try{stream.send(6,java.nio.ByteBuffer.allocate(4).putInt(offset).array());}
-                catch(IOException e){main.post(()->{inspecting=false;send("scrollback",JSONObject.NULL);});}
+                catch(IOException e){main.post(()->{inspecting=false;historyError(request);});}
             });
         }
         void runSsh(){
             Thread writer=null;
             try{
+                Size initial=requestedSize;
                 JSONObject req=new JSONObject().put("op","pty").put("host",hostId).put("identity",identity)
-                        .put("cwd",cwd).put("cols",requestedSize.cols).put("rows",requestedSize.rows)
+                        .put("cwd",cwd).put("cols",initial.cols).put("rows",initial.rows)
                         .put("session",sessionName==null?tmuxId:sessionName).put("resume",sessionName!=null);
                 if(requester!=null)Ssh.asAgent(req,requester);
                 if(closed||requester!=null&&!access.shared())return;
@@ -606,6 +626,8 @@ public final class TerminalPanel {
                     for(;;){
                         int kind=stream.next();
                         if(kind==4){
+                            established=true;
+                            if(closed)return;
                             JSONObject reply=new JSONObject(stream.value());
                             identity=reply.getString("identity");
                             cwd=reply.optString("cwd");
@@ -617,7 +639,7 @@ public final class TerminalPanel {
                                 send("status","");send("active",true);
                                 log(tr("SSH 已连接","SSH connected"));
                             });
-                            writer=new Thread(()->writeRemote(stream),"CeRemoteInput");
+                            writer=new Thread(()->writeRemote(stream,initial),"CeRemoteInput");
                             writer.start();
                         }else if(kind==6){
                             JSONObject result=new JSONObject(stream.value());
@@ -645,11 +667,11 @@ public final class TerminalPanel {
                 if(writer!=null)writer.interrupt();
             }
         }
-        private void writeRemote(Ssh.Stream stream){
-            Size applied=null;
+        private void writeRemote(Ssh.Stream stream, Size initial){
+            Size applied=initial;
             try{
                 while(!closed&&remoteStream==stream){
-                    Input item=inputs.poll(250,TimeUnit.MILLISECONDS);
+                    Input item=inputs.poll(60,TimeUnit.MILLISECONDS);
                     if(item!=null&&allowed(item)){
                         stream.send(1,item.data);delivered(item);
                     }
@@ -869,7 +891,7 @@ public final class TerminalPanel {
             main.post(() -> {
                 cancelPending();
                 ended=true;active=false;ai=false;access.log.signal();
-                if(inspecting){inspecting=false;send("scrollback",JSONObject.NULL);}
+                if(inspecting){inspecting=false;historyError(inspectRequest);}
                 log(message);
                 recording.stop();
                 lastStatus = message;

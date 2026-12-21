@@ -54,7 +54,7 @@
     const takeover=btn(t("接手","Take"),async()=>{
       const p=current();
       if(!p?.paused&&!p?.writer)return shareSheet();
-      if(await send(p.paused?"resume":"take"))notify(p.paused?t("已交还 AI","AI control restored"):t("已接手，AI 仅可查看","You have control"));
+      await send(p.paused?"resume":"take");
     });
     const share=btn(t("共享","Share"),()=>shareSheet());
     const details=btn("",()=>{},t("详情","Details"));
@@ -69,7 +69,7 @@
     const visit=btn("→",null,t("访问","Go"));visit.type="submit";
     const refresh=btn("",()=>{
       const p=current();
-      if(p?.loading){awaiting=null;draft=false;void send("stop");}
+      if(p?.loading||navigation){awaiting=null;draft=false;void send("stop");}
       else if(p?.failed)retryPage();
       else if(p)void send("reload");
     },t("刷新","Reload"));
@@ -84,6 +84,8 @@
     address.onblur=()=>{if(!draft)render();};
     [ "M14 6l-6 6 6 6","M10 6l6 6-6 6","M20 5v6h-6M20 11a8 8 0 1 0-1 5","M4 12h16m-6-6 6 6-6 6" ]
       .forEach((d,i)=>symbol(controls.querySelectorAll("button")[i],d));
+    const [backward,forward]=controls.querySelectorAll("button");
+    forward.className="ce-b-forward";
     address.oninput=()=>{draft=true;awaiting=null;};
     address.oncompositionstart=()=>{editing=true;};
     address.oncompositionend=()=>{editing=false;};
@@ -119,7 +121,30 @@
       }
     };
     ime.onblur=()=>{host.classList.remove("ce-b-typing");focusPage=null;composing=false;ime.value="";};
+    const feedback=el("div","ce-b-feedback"),reason=el("span");
+    const recover=btn(t("重新连接","Reconnect"),()=>{clearFeedback();reconnect();});
+    feedback.hidden=true;
+    feedback.setAttribute("role","status");
+    feedback.append(reason,recover);
+    screen.append(feedback);
     host.append(head,controls,stateRow,screen,footer,popup,ime);
+    let hideFeedback,staleTimer,navTimer,navigation,paintNo=0,gestureId=0,actionId=0;
+    function clearFeedback(){
+      delete feedback.dataset.frame;
+      clearTimeout(hideFeedback);feedback.hidden=true;reason.textContent="";
+    }
+    function explain(text,retry=true){
+      if(!active())return;
+      clearTimeout(hideFeedback);
+      delete feedback.dataset.frame;
+      if(reason.textContent!==text)reason.textContent=text;
+      recover.hidden=!retry;feedback.hidden=false;
+      hideFeedback=setTimeout(clearFeedback,retry?5500:1350);
+    }
+    function resetFeedback(){
+      actionId++;gestureId++;clearTimeout(staleTimer);clearTimeout(navTimer);
+      navigation=null;clearFeedback();
+    }
     let selected="", state="", items=[], epoch=0, visible=false, picking=false, follow=true;
     let quiet=0,panX=0,panY=0,modeKey="",previous="",idle=0,moving=0;
     const views=new Map();
@@ -252,7 +277,7 @@
       if(!popup.hidden)return outside();
       sheet(t("浏览器","Browser"),btn(t("历史","History"),()=>collection(false)),
         btn(t("书签","Bookmarks"),()=>collection(true)),btn(t("凭据","Credentials"),credentials),
-        ...(current()?[btn(t("重新连接","Reconnect"),()=>{dismiss();reconnect();})]:[]));
+        ...(current()?[Object.assign(btn(t("前进","Forward"),()=>{dismiss();forward.click();}),{disabled:forward.disabled}),btn(t("重新连接","Reconnect"),()=>{dismiss();reconnect();})]:[]));
     }
     function moreClosed(){dismiss();more();}
     function editBookmark(row,back=dismiss){
@@ -476,6 +501,7 @@
     }
     function choose(tab){
       if(selected===tab)return;
+      resetFeedback();
       cancelFrame();cool();endStream();stopMotion();focusRect=null;points.clear();
       selected=tab;revision++;schedule(0);gesture=null;modeKey="";previous=showing="";
       ime.blur();draft=false;awaiting=null;address.blur();picking=false;pick.setAttribute("aria-pressed","false");
@@ -551,6 +577,9 @@
       }
       ime.readOnly=address.readOnly=locked;
       for(const b of controls.querySelectorAll("button"))b.disabled=locked;
+      backward.disabled=locked||!p?.canBack||!!navigation||!!p?.loading;
+      forward.disabled=locked||!p?.canForward||!!navigation||!!p?.loading;
+      refresh.disabled=locked||!p;
       close.disabled=!p||locked;footer.hidden=!ready&&!panel.classList.contains("ce-browser-full");
       pick.disabled=!p;ua.disabled=!p||locked;bookmark.disabled=!p||!/^https?:/.test(p.url);
       if(awaiting&&p&&(p.version!==awaiting.version||p.url!==awaiting.url)){draft=false;awaiting=null;}
@@ -560,7 +589,7 @@
         bookmark.setAttribute("aria-pressed",String(saved));
         symbol(bookmark,"M6 4Q6 3 7 3H17Q18 3 18 4V21L12 17L6 21Z",saved?"currentColor":"none");
       }
-      const loading=!!p?.loading;
+      const loading=!!p?.loading||!!navigation;
       const busy=loading||!!p&&!p.failed&&!p.dialog&&p.url!=="about:blank"&&(!validated||showing!==p.version||shownLayout!==p.layout);
       controls.classList.toggle("ce-loading",busy);
       controls.setAttribute("aria-busy",String(busy));
@@ -609,13 +638,13 @@
       }
       share.title=groups.join("、")||share.textContent;
       restoreView(p);
-      details.textContent=locked?t("AI 控制中 · 只读","AI · View only"):p.paused?t("已接手","In control"):p.writer?t("手动操作","Manual"):a?t("最近操作","Last action"):t("仅查看","View only");
+      details.textContent=locked?t("AI 操作中","AI in control"):p.paused?t("我已接手","In control"):p.writer?t("我在操作","Manual"):a?t("最近操作","Last action"):t("仅查看","View only");
       details.hidden=!a&&!p.paused&&!p.writer;
       details.disabled=!a;
       details.onclick=()=>sheet(p.active?t("正在操作","Active"):t("最近操作","Last activity"),
         el("p","",identity),el("small","",new Date(a.time).toLocaleTimeString()+" · "+(actions[a.op]||a.op)),
         btn(t("管理共享","Sharing"),shareSheet));
-      takeover.textContent=p.paused?t("交还 AI","Resume AI"):p.writer?t("接手","Take"):groups.length?t("允许操作","Allow control"):t("共享","Share");
+      takeover.textContent=p.paused?t("交还 AI","Resume AI"):locked?t("接手","Take"):p.writer?t("锁定控制","Lock control"):groups.length?t("允许操作","Allow control"):t("共享","Share");
       takeover.setAttribute("aria-label",takeover.textContent);
       takeover.classList.toggle("ce-b-active",locked);
       share.setAttribute("aria-pressed",String(!!p.grants.length));
@@ -654,7 +683,7 @@
         return prior?.controlRevision>tab.controlRevision?prior:tab;
       });
       if(old&&old.controlRevision!==current()?.controlRevision){
-        endStream();canvas.onpointercancel();focusTicket++;ime.blur();
+        resetFeedback();endStream();canvas.onpointercancel();focusTicket++;ime.blur();
       }
       recordVisits();
       if(!current())choose(items[0]?.tab||"");
@@ -675,27 +704,43 @@
       stale:t("页面已变化，请重新选择","Page changed. Select it again."),
       identity:t("打开并登录一个对话后再共享","Open a signed-in chat first"),
       url:t("请输入有效的网址","Invalid URL"),
-      unavailable:t("操作未完成，请检查 Chromium 和页面状态","Check Chromium and the current tab")};
+      unavailable:t("操作结果未确认，请检查页面","Action not confirmed. Check the page")};
     async function send(action,data={},page=current()){
       if(writes.has(action)&&(watching()||page?.controlRevision!==current()?.controlRevision))return;
-      if(action!=="scroll"){cancelFrame();endStream();}
-      const original=page?.tab;
+      if(action!=="scroll"){cancelFrame();endStream();clearTimeout(staleTimer);}
+      const original=page?.tab,view=epoch;
+      const nav=["reload","back","forward","navigate"].includes(action);
+      if(nav&&navigation){schedule(0);return;}
+      const id=action==="scroll"?actionId:++actionId;
+      const live=()=>active()&&view===epoch&&id===actionId&&(!original||selected===original);
+      if(action==="stop"){navigation=null;clearTimeout(navTimer);}
+      if(nav){
+        navigation=id;clearFeedback();render();
+        clearTimeout(navTimer);
+        navTimer=setTimeout(()=>{
+          if(navigation!==id||!active()||selected!==original)return;
+          navigation=null;render();explain(t("页面未响应","Page not responding"));
+        },6500);
+      }
       const serial=action==="scroll"?revision:++revision;
       if(["scroll","click","input","key","navigate","back","forward","reload"].includes(action)){
         moving=Date.now()+320;if(!stream)schedule(0);
       }
       try{
         const defaults=action==="open"?{autoShare:true,write:library.write!==false,debug:library.debug!==false,threadId:thread()||"",...viewport()} : {};
-        const r=await request({...target(page),action,interactive:action==="open"||action==="navigate",...defaults,...data});
+        const r=await bounded(request({...target(page),action,interactive:action==="open"||action==="navigate",...defaults,...data}),nav?6500:action==="open"?30000:5000);
+        if(!live())return;
         if(r.error){
+          if(page?.version!==current()?.version)return;
           if(original&&selected!==original)return;
           if((r.error==="stale"||r.error==="aiControl")&&action!=="pick"){
             const list=await request({action:"list"});
             if(active()&&serial===revision)accept(list);
-          }else notify(messages[r.error]);
+          }else explain(messages[r.error]||messages.unavailable);
           return;
         }
-        if(serial===revision&&active()){
+        if(action!=="scroll")clearFeedback();
+        if(serial===revision&&active()||action==="open"||action==="pick"){
           if(action==="open"){quiet=Date.now()+1600;choose(r.tab);}
           if(action==="pick"&&picking&&selected===original&&page.version===current()?.version&&r.element){
             picking=false;pick.setAttribute("aria-pressed","false");preview(page,r.element);
@@ -703,8 +748,11 @@
           if(action!=="scroll")accept(r);
         }
         return r;
-      }catch{notify(messages.unavailable);}
-      finally{if(!stream)schedule(0);}
+      }catch{if(live())explain(messages.unavailable);}
+      finally{
+        if(nav&&navigation===id){navigation=null;clearTimeout(navTimer);if(active())render();}
+        if(!stream&&active())schedule(0);
+      }
     }
     let nextPaint=0,queuedFrame,expire,validated=false;
     function dropFrame(){
@@ -729,9 +777,11 @@
           frame.style.aspectRatio=width+" / "+height;
         }
         canvas.getContext("2d",{alpha:false,desynchronized:displayHz()>100}).drawImage(image,0,0);
+        paintNo++;
+        if(feedback.dataset.frame==="waiting"){delete feedback.dataset.frame;clearFeedback();}
         paintedUrl=current()?.url;
         showing=version;shownLayout=layout;frame.hidden=false;
-        if(!current()?.loading&&controls.classList.contains("ce-loading")){
+        if(!navigation&&!current()?.loading&&controls.classList.contains("ce-loading")){
           controls.classList.remove("ce-loading");controls.setAttribute("aria-busy","false");
         }
         validated=true;failures=0;canvas.style.pointerEvents="";
@@ -804,7 +854,7 @@
           if(active()&&seq===revision&&view===epoch&&popup.hidden){
             const prev=current();
             const next=reply.tabs?.find(x=>x.tab===selected);
-            if(!next||!prev||prev.loading!==next.loading||prev.failed!==next.failed||prev.dialog?.message!==next.dialog?.message||
+            if(!next||!prev||prev.canBack!==next.canBack||prev.canForward!==next.canForward||prev.loading!==next.loading||prev.failed!==next.failed||prev.dialog?.message!==next.dialog?.message||
                prev.url!==next.url||prev.title!==next.title||prev.controlRevision!==next.controlRevision||prev?.version!==next.version||
                prev?.layout!==next.layout||prev?.last?.time!==next.last?.time||
                reply.tabs?.length!==items.length||next?.active?.time!==prev?.active?.time){
@@ -842,6 +892,21 @@
       for(let i=0;i<bytes.length;i++)if(last[i]!==bytes[i])return false;
       return true;
     }
+    function connectControl(s,socket){
+      if(stream!==s||s.control)return;
+      try{
+        const control=s.control=socket||new WebSocket("ws://"+location.host+"/ws/browser");
+        control.onmessage=e=>{
+          if(s.control!==control)return;
+          try{s.ack?.(e.data==="ok"?true:JSON.parse(e.data));}catch{s.ack?.(false);}
+        };
+        control.onclose=()=>{
+          if(s.control!==control)return;
+          s.control=null;
+          s.ack?.(false);
+        };
+      }catch{s.control=null;}
+    }
     function startStream(p){
       if(stream||Date.now()<blockedUntil||!window.WebSocket||!window.createImageBitmap||
         location.protocol!=="http:"||!Number.isInteger(p.layout))return;
@@ -854,11 +919,7 @@
       const serial=++revision,view=epoch;
       previous="";
       const s=stream={ws};
-      try{
-        const control=s.control=pair?.control?.readyState<=1?pair.control:new WebSocket("ws://"+location.host+"/ws/browser");
-        control.onmessage=e=>s.ack?.(e.data==="ok");
-        control.onclose=()=>{s.control=null;s.ack?.(false);};
-      }catch{s.control=null;}
+      connectControl(s,pair?.control?.readyState<=1?pair.control:null);
       clearTimeout(timer);dropFrame();
       const valid=()=>active()&&epoch===view&&serial===revision&&popup.hidden&&
         current()?.version===p.version&&current()?.layout===p.layout;
@@ -993,7 +1054,8 @@
         if(job!==inflight)return;
         job.abort();previous="";marker.hidden=true;
         failures++;delay=failures<3?150:900;
-        if(failures===2&&p){reconnect();return;}
+        if(failures===2&&p){explain(t("画面同步中","Syncing display"));feedback.dataset.frame="waiting";reconnect();return;}
+        if(failures>2&&p)explain(t("页面未响应","Page not responding"));
         if(!state){state="unavailable";render();}
       }
       finally{
@@ -1124,20 +1186,47 @@
     const points=new Map();
     const gap=()=>{const [a,b]=[...points.values()];return Math.max(1,Math.hypot(a.x-b.x,a.y-b.y));};
     let scrolling=false,scrollTarget;
-    function wheel(q){
+    async function wheel(q){
       const s=stream;
       if(watching()||current()?.controlRevision!==q.p.controlRevision)return false;
-      if(s?.control?.readyState!==1)return send(q.op,q.data,q.p);
+      if(s&&!s.control)connectControl(s);
+      if(s?.control?.readyState!==1){
+        try{
+          const res=await bounded(request({...target(q.p),action:"scroll",...q.data}),2200);
+          return res.error?false:res.scroll||false;
+        }catch{return false;}
+      }
+      const socket=s.control;
       return new Promise(resolve=>{
-        const timer=setTimeout(()=>{s.control?.close();s.ack?.(false);},1200);
-        s.ack=ok=>{
-          clearTimeout(timer);s.ack=null;
-          if(!ok&&stream===s)endStream();
-          resolve(ok);
-        };
-        try{s.control.send(JSON.stringify({action:"scroll",...target(q.p),...q.data}));}
+        const timer=setTimeout(()=>{socket.close();s.ack?.(false);},2200);
+        s.ack=ok=>{clearTimeout(timer);s.ack=null;resolve(ok);};
+        try{socket.send(JSON.stringify({action:"scroll",...target(q.p),...q.data}));}
         catch{s.ack(false);}
       });
+    }
+    function reportMotion(q,result){
+      const g=q.owner,p=current();
+      if(!active()||g.id!==gestureId||g.view!==epoch||p?.tab!==q.p.tab||p?.version!==q.p.version||
+        p.layout!==q.p.layout||p.controlRevision!==q.p.controlRevision||watching())return;
+      if(!result||result.id!==g.id){
+        g.failed=true;stopMotion();
+        explain(t("控制连接中断，操作结果未确认","Control disconnected. Action not confirmed"));
+        if(stream&&!stream.control)connectControl(stream);
+        return;
+      }
+      if(result.status==="pending")return;
+      if(result.status==="boundary")return explain(t("已到页面边缘","Scroll limit reached"),false);
+      if(result.status==="unchanged")return explain(t("网页没有滚动","Page did not scroll"),false);
+      clearFeedback();
+      if(paintNo!==g.startPaint)return;
+      const last=paintNo;
+      clearTimeout(staleTimer);
+      staleTimer=setTimeout(()=>{
+        if(g.id!==gestureId||g.view!==epoch||!active()||!popup.hidden||current()?.version!==q.p.version||
+           current()?.layout!==q.p.layout||paintNo!==last)return;
+        explain(t("画面同步中","Syncing display"));feedback.dataset.frame="waiting";
+        reconnect();
+      },520);
     }
     async function flush(){
       if(scrolling)return;
@@ -1146,7 +1235,9 @@
         while(scrollTarget&&active()) {
           const q=scrollTarget;scrollTarget=null;
           if(current()?.version!==q.p.version||current()?.layout!==q.p.layout)break;
-          if(!await wheel(q)&&!scrollTarget)break;
+          if(q.owner.id!==gestureId||q.owner.failed)continue;
+          const result=await wheel(q);
+          reportMotion(q,result);
         }
       }finally{scrolling=false;}
     }
@@ -1156,12 +1247,13 @@
       measureRate();
       canvas.setPointerCapture(e.pointerId);
       points.set(e.pointerId,{x:e.clientX,y:e.clientY});
-      if(points.size>1){if(gesture){gesture.pinch=gap();gesture.zoom=zoom;}return;}
+      if(points.size>1){if(gesture){if(gesture.sent)scrollByPoint(gesture,0,0,true);gesture.pinch=gap();gesture.zoom=zoom;}return;}
       const r=canvas.getBoundingClientRect();
       const stopped=!!animation;
       if(stopped){endStream();revision++;dropFrame();}
       stopMotion();
-      gesture={p,x:e.clientX,y:e.clientY,r,stopped,at:performance.now(),vx:0,vy:0,
+      clearTimeout(staleTimer);clearFeedback();
+      gesture={p,id:++gestureId,view:epoch,startPaint:paintNo,x:e.clientX,y:e.clientY,r,stopped,at:performance.now(),vx:0,vy:0,
         anchor:{x:(e.clientX-r.left)*p.width/r.width,y:(e.clientY-r.top)*p.height/r.height}};
       quiet=Date.now()+1600;
       if(!watching(p)){moving=Date.now()+260;startStream(p);}
@@ -1189,16 +1281,19 @@
       g.vx=.6*g.vx+.4*dx/dt;g.vy=.6*g.vy+.4*dy/dt;
       scrollByPoint(g,dx,dy);
     };
-    function scrollByPoint(g,dx,dy){
+    function scrollByPoint(g,dx,dy,end=false){
+      if(g.failed||g.id!==gestureId||g.view!==epoch)return;
       moving=Date.now()+260;
-      if(zoom>1){
+      if(!end&&zoom>1){
         const x=panX,y=panY;
         panX-=dx;panY-=dy;transform();dx-=x-panX;dy-=y-panY;
         if(Math.abs(dx)+Math.abs(dy)<.5)return;
       }
-      const pending=scrollTarget?.p===g.p?scrollTarget.data:{};
-      const prev=dy*pending.delta+dx*pending.horizontal<0?{}:pending;
-      scrollTarget={op:"scroll",p:g.p,data:{...g.anchor,stream:true,layout:g.p.layout,delta:(prev.delta||0)+dy*g.p.height/g.r.height,horizontal:(prev.horizontal||0)+dx*g.p.width/g.r.width}};
+      g.sent=true;
+      const prev=scrollTarget?.owner===g?scrollTarget.data:{};
+      scrollTarget={op:"scroll",p:g.p,owner:g,data:{...g.anchor,stream:true,layout:g.p.layout,
+        gesture:g.id,phase:end?"end":"move",delta:(prev.delta||0)+dy*g.p.height/g.r.height,
+        horizontal:(prev.horizontal||0)+dx*g.p.width/g.r.width}};
       startStream(g.p);
       void flush();
     };
@@ -1208,7 +1303,8 @@
     }
     function coast(g){
       let last=performance.now();
-      if(last-g.at>90||Math.hypot(g.vx,g.vy)<.14)return;
+      if(!g.sent||g.failed)return;
+      if(g.p.mode!=="desktop"||last-g.at>90||Math.hypot(g.vx,g.vy)<.14)return scrollByPoint(g,0,0,true);
       function step(now){
         animation=0;
         if(!active()||!popup.hidden||gesture||current()?.version!==g.p.version||current().layout!==g.p.layout)return;
@@ -1216,10 +1312,11 @@
         last=now;g.vx*=decay;g.vy*=decay;
         scrollByPoint(g,dt*g.vx,dt*g.vy);
         if(Math.hypot(g.vx,g.vy)>.04)animation=requestAnimationFrame(step);
+        else scrollByPoint(g,0,0,true);
       }
       animation=requestAnimationFrame(step);
     }
-    canvas.onpointercancel=()=>{points.clear();gesture=null;stopMotion();};
+    canvas.onpointercancel=()=>{gestureId++;points.clear();gesture=null;stopMotion();};
     canvas.onpointerup=e=>{
       points.delete(e.pointerId);
       const g=gesture;
@@ -1242,7 +1339,7 @@
       }
     };
     function update(){
-      cancelAnimationFrame(rateSample);rateSample=0;measuredHz=0;
+      resetFeedback();cancelAnimationFrame(rateSample);rateSample=0;measuredHz=0;
       cancelFrame();cool();endStream();clearTimeout(timer);clearTimeout(expire);epoch++;watch();
       dropFrame();validated=false;canvas.style.pointerEvents="none";
       if(!active()){

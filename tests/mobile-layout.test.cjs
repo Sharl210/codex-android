@@ -92,7 +92,7 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   `);
   await waitFor('packets.some(p=>p.type==="rendered")');
   await run('rows[1][13]="ai";rows[1][14]=1;emit("tabs",rows)');
-  await waitFor('document.querySelector("#workspace").textContent.includes("只读")');
+  await waitFor('document.querySelector("#workspace").textContent.includes("AI 操作中")');
   await run('touch("touchstart",200);touch("touchend");document.querySelector("[data-key=up]").click()');
   assert.equal(await run('keyboardFocus===0&&document.querySelector(".xterm-helper-textarea").readOnly'),true);
   await run('touch("touchstart",200);touch("touchmove",207)');
@@ -150,6 +150,11 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     await resize(width);
     assert.equal(await run('["left","down","up","right"].every(k=>fits(document.querySelector("[data-key="+k+"]"),document.querySelector("#keys")))'),true,"arrows "+width);
   }
+  await run('emit("reset",3);emit("tabs",[[3,false,false,"SSH",false,false,false,"",false,0,true,false,0,"manual",0,4000]])');
+  await waitFor('document.querySelector("#end").textContent==="取消"');
+  assert.equal(await run('!document.querySelector("#close")&&document.querySelector("#workspace").textContent.includes("4s")'),true);
+  await run('document.querySelector("#end").click()');
+  await waitFor('packets.some(p=>p.type==="cancelConnect"&&p.id===3)');
   const html = '<!doctype html><html lang="zh"><meta name="viewport" content="width=device-width,initial-scale=1">'+
     '<style>body{margin:0} [data-ce-header]{display:flex;height:44px} :root{--ce-bg-primary:white;--ce-border:#dedede}'+
     ["automations","workbench","file_explorer"].map(name=>read("__ce_"+name+".css")).join("\n")+
@@ -347,7 +352,7 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   await run('buttons[1].click();buttons[3].click()');
   await waitFor('surface.style.pointerEvents===""');
   await run('releaseFrame();Object.assign(resizedPage,{control:"ai",controlRevision:2})');
-  await waitFor('host.querySelector(".ce-b-state").innerText.includes("只读") && host.querySelector("form input").readOnly');
+  await waitFor('host.querySelector(".ce-b-state").innerText.includes("AI 操作中") && host.querySelector("form input").readOnly');
   await run('actions.length=0;surface.onpointerdown({pointerId:1,clientX:100,clientY:170});surface.onpointermove({pointerId:1,clientX:100,clientY:105});surface.onpointerup({pointerId:1});press("刷新")');
   assert.equal(await run('actions.some(a=>["scroll","click","reload","input"].includes(a))'),false);
   await run('press("选取");surface.onpointerdown({pointerId:1,clientX:100,clientY:170});surface.onpointerup({pointerId:1})');
