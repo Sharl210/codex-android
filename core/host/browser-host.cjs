@@ -357,6 +357,7 @@ function screenStream(host){
         if(typeof tab!=="string"||typeof version!=="string"||!Number.isInteger(layout))return ws.close();
         channel=q.action;
         page={tab,version,layout,stream:true};
+        if(channel==="frame"&&Number.isFinite(q.refreshHz)&&q.refreshHz>0)page.refreshHz=q.refreshHz;
       }
       if(channel!==q.action||page.tab!==q.tab||page.version!==q.version||page.layout!==q.layout)return ws.close();
       if(channel==="scroll"){

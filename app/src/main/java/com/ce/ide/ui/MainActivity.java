@@ -272,6 +272,7 @@ public class MainActivity extends Activity
     public void onPageFinished(String url) {
         Log.i(TAG, "onPageFinished " + com.ce.ide.util.CoreUrl.stripUrlSecrets(url));
         WebView wv = getWebView();
+        syncDisplayRate();
         com.ce.ide.update.AppUpdateManager.getInstance(this).onWebViewPageFinished(wv);
     }
 
@@ -355,9 +356,26 @@ public class MainActivity extends Activity
         handleUpdateNotificationIntent(intent);
     }
 
+    private boolean foreground;
+    private void syncDisplayRate(){
+        float hz=DisplayRate.apply(getWindow(),foreground);
+        WebView page=getWebView();
+        if(page!=null){
+            DisplayRate.request(page,hz);
+            page.evaluateJavascript("window.__ceDisplayHz="+hz+";window.dispatchEvent(new Event('ce:display-rate'));",null);
+        }
+        if(terminalPanel!=null)terminalPanel.refreshRate(hz);
+    }
+    @Override
+    public void onWindowFocusChanged(boolean focus){
+        super.onWindowFocusChanged(focus);
+        if(focus&&foreground)syncDisplayRate();
+    }
+
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        syncDisplayRate();
         if (terminalPanel != null) terminalPanel.refreshTheme();
         com.ce.ide.ui.webview.LocalAssetServer.setHostLocaleHint(
                 com.ce.ide.core.CoreEnvironment.resolveSystemLocaleTag());
@@ -366,6 +384,8 @@ public class MainActivity extends Activity
 
     @Override
     protected void onPause() {
+        foreground=false;
+        syncDisplayRate();
         super.onPause();
         com.ce.ide.update.AppUpdateManager.getInstance(this).onActivityPaused();
         if (appLoaded) {
@@ -389,6 +409,8 @@ public class MainActivity extends Activity
     @Override
     protected void onResume() {
         super.onResume();
+        foreground=true;
+        syncDisplayRate();
         activeActivity = this;
         handler.removeCallbacks(pollServer);
         handler.post(pollServer);

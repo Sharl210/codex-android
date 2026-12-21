@@ -63,12 +63,17 @@ public final class TerminalPanel {
 
     public boolean matches(String value) { return path.equals(value); }
 
+    public void refreshRate(float hz){
+        com.ce.ide.ui.DisplayRate.request(web,hz);
+    }
+
     public void place(FrameLayout.LayoutParams bounds) {
         if (web == null) open();
         if (web == null) return;
         if (web.getParent() == null) parent.addView(web, bounds);
         else web.setLayoutParams(bounds);
         web.setVisibility(android.view.View.VISIBLE);
+        refreshRate(host.getWindow().getAttributes().preferredRefreshRate);
         send("fullscreen",bounds.width>=parent.getWidth()-Math.round(4*host.getResources().getDisplayMetrics().density));
         if(current!=null&&current.owner!=this)attach(current);
     }

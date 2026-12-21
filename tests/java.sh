@@ -20,6 +20,7 @@ echo 'package com.ce.ide; public final class R {public static final class style 
 mapfile -d '' sources < <(find app/src/main/java ssh/src/com/ce/ssh -name '*.java' -print0)
 javac -encoding UTF-8 -cp "$CE_TEST_CP" -d "$out" "$out/BuildConfig.java" "$out/R.java" \
   "${sources[@]}" tests/terminal/*.java tests/ssh/*.java tests/browser/*.java tests/update/*.java
+java -cp "$CE_TEST_CP" com.ce.ide.ui.DisplayRateTest
 java -cp "$CE_TEST_CP" com.ce.ide.ui.terminal.TerminalTest
 java -cp "$CE_TEST_CP" com.ce.ide.core.WakePolicyTest
 java -cp "$CE_TEST_CP" com.ce.ide.ssh.CompatibilityTest

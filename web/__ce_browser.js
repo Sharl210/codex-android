@@ -140,8 +140,26 @@
     let scope="guest",library=loadLibrary(scope),bookRevision=null,bookTimer,bookFailure=false;
     let migration=null;
     const visited=new Map();
+    let measuredHz=0,rateSample=0;
+    const displayHz=()=>Math.min(measuredHz,Number(window.__ceDisplayHz)||0);
+    // Sample actual WebView vsync. A requested display mode may not have been granted.
+    function measureRate(){
+      if(rateSample||!active()||!(window.__ceDisplayHz>100))return;
+      let last=0;
+      const times=[];
+      const tick=now=>{
+        rateSample=0;
+        if(!active())return;
+        if(last&&now>last)times.push(now-last);
+        last=now;
+        if(times.length<8){rateSample=requestAnimationFrame(tick);return;}
+        times.sort((a,b)=>a-b);
+        measuredHz=Math.round(1000/times[3]);
+      };
+      rateSample=requestAnimationFrame(tick);
+    }
     function viewport(){
-      return screen.clientWidth&&screen.clientHeight?{width:Math.max(240,screen.clientWidth),dpr:window.devicePixelRatio||1,height:Math.max(80,screen.clientHeight)}:{};
+      return screen.clientWidth&&screen.clientHeight?{refreshHz:displayHz(),width:Math.max(240,screen.clientWidth),dpr:window.devicePixelRatio||1,height:Math.max(80,screen.clientHeight)}:{};
     }
     function loadLibrary(key){
       const data=key==="guest"?null:JSON.parse(localStorage.getItem("ce.browser."+key));
@@ -708,14 +726,15 @@
           canvas.width=image.width;canvas.height=image.height;
           frame.style.aspectRatio=image.width+" / "+image.height;
         }
-        canvas.getContext("2d",{alpha:false}).drawImage(image,0,0);
+        canvas.getContext("2d",{alpha:false,desynchronized:displayHz()>100}).drawImage(image,0,0);
         paintedUrl=current()?.url;
         showing=version;shownLayout=layout;frame.hidden=false;
         if(!current()?.loading&&controls.classList.contains("ce-loading")){
           controls.classList.remove("ce-loading");controls.setAttribute("aria-busy","false");
         }
         validated=true;failures=0;canvas.style.pointerEvents="";
-        if(!stream&&idle===0&&!watching())preconnect(p);
+        if(!stream&&idle===0)preconnect(p);
+        if(!stream&&displayHz()>100&&moving>Date.now()&&!p.loading&&!p.dialog)startStream(p);
         if(focusRect&&focusPage&&zoom>1){
           const scale=screen.clientWidth*zoom/current().width;
           const top=focusRect.top*scale+panY,bottom=top+focusRect.height*scale;
@@ -792,7 +811,7 @@
     }
     function watch(){
       clearTimeout(health);
-      if(active())health=setTimeout(monitor,320);
+      if(active()){measureRate();health=setTimeout(monitor,320);}
     }
     function endStream(){
       const s=stream;
@@ -808,7 +827,7 @@
       if(!stream)return;
       clearTimeout(stream.settle);
       stream.settle=setTimeout(()=>{
-        if(animation||scrolling||scrollTarget||moving>Date.now())settleStream();
+        if(gesture?.drag||animation||scrolling||scrollTarget||moving>Date.now())settleStream();
         else endStream();
       },Math.max(60,moving-Date.now()));
     }
@@ -840,7 +859,7 @@
         clearTimeout(s.timeout);
         if(!valid())return endStream();
         s.timeout=setTimeout(fail,1500);
-        ws.send(JSON.stringify({action:"frame",...target(p),layout:p.layout}));
+        ws.send(JSON.stringify({action:"frame",...target(p),layout:p.layout,refreshHz:displayHz()}));
       }
       async function decode(data){
         s.decoding=true;
@@ -866,6 +885,10 @@
         if(stream!==s)return;
         if(!valid())return endStream();
         if(data==="idle")return pull();
+        if(displayHz()>100){
+          if(s.size!==data.byteLength)moving=Date.now()+360;
+          s.size=data.byteLength;
+        }
         clearTimeout(s.timeout);
         if(s.decoding){
           if(s.pending)pull();
@@ -927,6 +950,7 @@
           await bounded(image.decode(),1100,job.signal);
         }
         if(!valid()){image.close?.();return;}
+        if(sharp&&same&&previous&&binary&&previous!==r.image.size&&displayHz()>100)moving=Date.now()+360;
         previous=sharp?(binary?r.image.size:r.image):"";
         queuedFrame?.image.close?.();
         queuedFrame={image,valid,version:p.version,layout:p.layout};
@@ -1095,6 +1119,7 @@
     canvas.onpointerdown=e=>{
       const p=current();
       if((watching(p)&&!picking)||!validated||!p||showing!==p.version||shownLayout!==p.layout||!popup.hidden)return;
+      measureRate();
       canvas.setPointerCapture(e.pointerId);
       points.set(e.pointerId,{x:e.clientX,y:e.clientY});
       if(points.size>1){if(gesture){gesture.pinch=gap();gesture.zoom=zoom;}return;}
@@ -1125,7 +1150,7 @@
       let dx=g.x-e.clientX,dy=g.y-e.clientY;
       if(!g.drag&&Math.hypot(dx,dy)<6)return;
       g.drag=true;g.x=e.clientX;g.y=e.clientY;
-      const now=performance.now(),dt=Math.max(8,now-g.at);
+      const now=performance.now(),dt=Math.max(displayHz()>125?1000/displayHz():8,now-g.at);
       g.at=now;
       g.vx=.6*g.vx+.4*dx/dt;g.vy=.6*g.vy+.4*dy/dt;
       scrollByPoint(g,dx,dy);
@@ -1153,7 +1178,7 @@
       function step(now){
         animation=0;
         if(!active()||!popup.hidden||gesture||current()?.version!==g.p.version||current().layout!==g.p.layout)return;
-        const dt=Math.max(1,Math.min(36,now-last)),decay=Math.exp(-dt/240);
+        const dt=Math.max(.1,Math.min(36,now-last)),decay=Math.exp(-dt/240);
         last=now;g.vx*=decay;g.vy*=decay;
         scrollByPoint(g,dt*g.vx,dt*g.vy);
         if(Math.hypot(g.vx,g.vy)>.04)animation=requestAnimationFrame(step);
@@ -1183,6 +1208,7 @@
       }
     };
     function update(){
+      cancelAnimationFrame(rateSample);rateSample=0;measuredHz=0;
       cancelFrame();cool();endStream();clearTimeout(timer);clearTimeout(expire);epoch++;watch();
       dropFrame();validated=false;canvas.style.pointerEvents="none";
       if(!active()){
@@ -1200,6 +1226,7 @@
       render();revealTab();schedule(0);
     }
     document.addEventListener("visibilitychange",update);
+    window.addEventListener("ce:display-rate",measureRate);
     return {visible(value){if(visible!==value){visible=value;update();}},
       back(){
         if(!visible)return false;

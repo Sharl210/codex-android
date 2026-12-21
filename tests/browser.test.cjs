@@ -37,6 +37,31 @@ test("visible panels pull frames one at a time and hidden panels stop",async t=>
   view.visible(true);await sleep(100);
   assert.ok(count>paused);
 });
+test("WebView samples granted vsync before enabling direct frames",async t=>{
+  for(const hz of [60,120,240]){
+    const {window:w}=new JSDOM("<main><section></section></main>",{runScripts:"outside-only",pretendToBeVisual:true});
+    t.after(()=>w.close());
+    const host=w.document.querySelector("section");
+    w.__ceDisplayHz=240;
+    let now=0,seq=0;
+    w.requestAnimationFrame=callback=>{queueMicrotask(()=>callback(now+=1000/hz));return ++seq;};
+    w.eval(fs.readFileSync(path.join(__dirname,"../web/__ce_browser.js"),"utf8"));
+    const screen=()=>host.querySelector(".ce-b-screen");
+    let sampled;
+    const view=w.__ceBrowser({host,panel:host.parentElement,locale:"zh",sessions:()=>[],thread:()=>null,notify:assert.fail,
+      api:async(_,q)=>{
+        if(q.action==="open")sampled=q.refreshHz;
+        return {state:"ready",tabs:[]};
+      }});
+    Object.defineProperties(screen(),{clientWidth:{value:375},clientHeight:{value:812}});
+    view.visible(true);await sleep(25);
+    host.querySelector('[aria-label="新建标签"]').click();
+    await sleep(10);
+    assert.equal(sampled,hz);
+    view.visible(false);w.close();
+  }
+});
+
 test("Android host uses verified modules, no Chrome on discovery and no cross-chat access",
 {skip:!process.env.CE_PLUGIN_TEST||!process.env.CHROME,timeout:40000},async t=>{
   const directory=fs.mkdtempSync(path.join(require("node:os").tmpdir(),"ce-host-"));
@@ -253,7 +278,7 @@ test("browser submits IME, persists bookmarks and UA independently of history an
 
 test("browser stream overlaps transport with one capture, drops closed or outdated responses",async()=>{
   const {screenStream}=require("../core/host/browser-host.cjs");
-  const q={tab:"B1",version:"one",layout:7,action:"frame"};
+  const q={tab:"B1",version:"one",layout:7,refreshHz:240,action:"frame"};
   const data=obj=>Buffer.from(JSON.stringify(obj));
   const calls=[],packets=[];
   let close=0;
