@@ -34,13 +34,8 @@ jobs:
       - name: Workbench and shared browser
         run: |
           npm ci --prefix tests --ignore-scripts --no-audit --no-fund
-          curl -fLsS --retry 3 'https://github.com/Sharl210/antigravity-android-plugins/releases/download/plugins-v2.11.0/chrome-devtools-plugin-2.11.0-android.zip' -o "$RUNNER_TEMP/browser.zip"
-          expected="$(node -p "require('./web/__ce_plugins_catalog.json').plugins.find(x=>x.id==='chrome-devtools-plugin').sha256")"
-          echo "$expected  $RUNNER_TEMP/browser.zip" | sha256sum -c -
-          unzip -q "$RUNNER_TEMP/browser.zip" -d "$RUNNER_TEMP/browser"
-          export CE_PLUGIN_TEST="$(dirname "$(find "$RUNNER_TEMP/browser" -name browser.cjs -print -quit)")"
           export CHROME="$(command -v google-chrome)"
-          test -x "$CHROME" && test -f "$CE_PLUGIN_TEST/plugin.json"
+          test -x "$CHROME"
           # The browser and layout fixtures each launch an isolated Chrome profile.
           node --test --test-concurrency=1 tests/*.test.cjs
       - name: Terminal access, wake policy and local SSH fixtures

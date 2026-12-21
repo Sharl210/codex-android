@@ -113,7 +113,6 @@ Execute **GPT-6 Astra** sessions directly against local Android storage and inst
 | **PeakCut Pro: Live &amp; AI Clipper** | `v1.0.0` | Hot live stream (`Kick`/`Twitch`/`YouTube`) &amp; VOD AI clipper into 9:16 Shorts/TikToks with active-speaker face tracking, bouncy karaoke captions, and offline `sherpa-onnx` ASR. |
 | **CLI-Anything &amp; CLI-Hub** | `v1.0.0` | Build, refine, and validate stateful agent-native Python Click CLIs from any repository + browse/install `103+` pre-built tools from CLI-Hub. |
 | **ARTEX Security Suite (3 Plugins)** | `v1.0.0` | Authorized Dual-Graph security auditing (`artex-audit`), Sigma/Suricata Blue-Team detection &amp; host triage (`artex-defense`), and non-destructive API/SPA surface recon (`artex-recon`). |
-| **Chrome DevTools MCP** | `v1.10.4` | Headless native ARM64 Chromium automation via Chrome DevTools Protocol (DOM snapshots, network inspection, screenshots, and Core Web Vitals auditing). |
 | **Android SDK &amp; CLI + Science Suite** | `v1.3.2` | Official Android architecture, Jetpack Compose &amp; ADB device skills (`android-cli-plugin`), plus scientific computing, bioinformatics &amp; data analysis (`science`). |
 
 ---
@@ -149,6 +148,8 @@ cd codex-android
 chmod +x build.sh
 
 # Build Release APK (com.ce.ide, port 45197):
+
+[原生浏览器维护说明](docs/maintenance.md)
 ./build.sh
 
 # Build Side-by-Side Dev APK (com.ce.dev, port 45198):

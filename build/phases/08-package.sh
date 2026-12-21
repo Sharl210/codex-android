@@ -29,14 +29,11 @@ if [ -f "$STAGE_APK/$PAK_ASSET_REL" ]; then
     HAS_PAK=1
 fi
 
-aapt package -f \
-    --min-sdk-version "$MIN_API" \
-    --target-sdk-version "$TARGET_SDK" \
-    -M "$TARGET_MANIFEST" \
-    -S "$TARGET_RES" \
-    -I "$ANDROID_JAR" \
-    -A "$STAGE_ASSETS" \
-    -F "$BUILD_DIR/unaligned.apk"
+aapt2 link --allow-reserved-package-id --package-id 0x7e \
+    --min-sdk-version "$MIN_API" --target-sdk-version "$TARGET_SDK" \
+    --manifest "$TARGET_MANIFEST" -I "$ANDROID_JAR" -A "$STAGE_ASSETS" \
+    -o "$BUILD_DIR/staging/base.apk" "$BUILD_DIR/staging/app-res.zip"
+"$PYTHON_BIN" "$BUILD_DIR/tools/embed_chromium.py" "$BUILD_DIR/staging/base.apk" "$BUILD_DIR/unaligned.apk"
 
 if [ "$HAS_BOOTSTRAP" -eq 1 ]; then
     mkdir -p "$(dirname "$STAGE_APK/$BOOTSTRAP_ASSET_REL")"

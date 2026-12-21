@@ -76,11 +76,13 @@ public final class TerminalPanel {
         refreshRate(host.getWindow().getAttributes().preferredRefreshRate);
         send("fullscreen",bounds.width>=parent.getWidth()-Math.round(4*host.getResources().getDisplayMetrics().density));
         if(current!=null&&current.owner!=this)attach(current);
+        else if(current!=null){renderTabs();send("active",current.active&&!current.ended);}
     }
 
     public void hide() {
         if (web == null || closed) return;
         if(current!=null&&current.owner==this)current.owner=null;
+        if(web.hasFocus())((android.view.inputmethod.InputMethodManager)host.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(web.getWindowToken(),0);
         web.clearFocus();
         web.setVisibility(android.view.View.INVISIBLE);
     }

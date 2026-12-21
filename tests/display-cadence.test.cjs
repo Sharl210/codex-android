@@ -11,9 +11,9 @@ const read = name => fs.readFileSync(path.join(web, name), "utf8");
 const pause = ms => new Promise(done => setTimeout(done, ms));
 
 test("240 Hz simulated presentation: distinct browser pixels and terminal positions", {
-  skip: !process.env.CHROME || !process.env.CE_PLUGIN_TEST, timeout: 65000
+  skip: !process.env.CHROME, timeout: 65000
 }, async t => {
-  const {launch} = require(path.resolve(process.env.CE_PLUGIN_TEST, "pipe.cjs"));
+  const {launch} = require("./fixtures/pipe.cjs");
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "ce-cadence-"));
   const chrome = launch({chrome:process.env.CHROME, temporary, event() {}, exit() {}});
   t.after(async () => {

@@ -39,13 +39,14 @@ workbench_sources = {
     "web/__ce_plugins_catalog.json": "assets/web/__ce_plugins_catalog.json",
     **{
         f"core/host/{name}": runtime_prefix + "host/" + name
-        for name in ("codex-serve.cjs", "workbench-agents.cjs", "workbench-sessions.cjs", "workbench-tools.cjs", "workbench-automations.cjs", "automation-mcp.cjs", "terminal.cjs", "browser-host.cjs", "process-monitor.cjs", "tool-host.cjs")
+        for name in ("codex-serve.cjs", "workbench-agents.cjs", "workbench-sessions.cjs", "workbench-tools.cjs", "workbench-automations.cjs", "automation-mcp.cjs", "terminal.cjs", "browser-host.cjs", "chromium.cjs", "chromium-transport.cjs", "vendor/ws/lib/websocket.js", "process-monitor.cjs", "tool-host.cjs")
     },
 }
 required = [
     "assets/ssh-licenses.txt",
     "AndroidManifest.xml",
-    "classes.dex",
+    "classes.dex", "classes2.dex", "lib/arm64-v8a/libcontent_shell_content_view.so",
+    "assets/content_shell.pak", "assets/icudtl.dat", "assets/chromium.LICENSE",
     "resources.arsc",
     "assets/core-archive/codex-core.tar.gz",
     "assets/core-archive/webview-bundle.pak",
@@ -184,6 +185,8 @@ with zipfile.ZipFile(apk, "r") as z:
     print("[verify] webview-bundle.pak ok (%.2f MB stored)" % (pak_info.file_size / (1024 * 1024)))
 
     catalog = json.loads(z.read("assets/web/__ce_plugins_catalog.json").decode("utf-8"))
+    if any(p["id"]=="chrome-devtools-plugin" for p in catalog["plugins"]):
+        sys.exit("Deprecated browser plugin in catalog")
     print("[verify] __ce_plugins_catalog.json ok (%d ARM64 plugins)" % len(catalog.get("plugins", [])))
 
     manifest = json.loads(z.read(runtime_manifest))["files"]

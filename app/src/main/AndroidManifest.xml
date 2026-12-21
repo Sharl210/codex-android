@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.ce.ide"
-    android:versionCode="265112301"
-    android:versionName="26.51123.1-r1">
+    android:versionCode="265121529"
+    android:versionName="26.51215.29">
 
     <!-- targetSdk 28 is REQUIRED: Android 10+ (W^X) only allows exec of a binary
          from the app data dir when the app targets API <= 28. The native ARM64
@@ -56,6 +56,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
+        android:name="org.chromium.content_shell_apk.ContentShellApplication"
         android:enableOnBackInvokedCallback="false"
         android:allowBackup="false"
         android:supportsRtl="true"
@@ -167,5 +168,15 @@
             android:authorities="com.ce.ide.updateprovider"
             android:exported="false"
             android:grantUriPermissions="true" />
+        <meta-data android:name="org.chromium.content.browser.NUM_PRIVILEGED_SERVICES" android:value="5" />
+        <service android:name="org.chromium.content.app.SandboxedProcessService0" android:exported="false" android:process=":sandboxed_process0" android:isolatedProcess="true" />
+        <service android:name="org.chromium.content.app.SandboxedProcessService1" android:exported="false" android:process=":sandboxed_process1" android:isolatedProcess="true" />
+        <service android:name="org.chromium.content.app.PrivilegedProcessService0" android:exported="false" android:process=":privileged_process0" />
+        <service android:name="org.chromium.content.app.PrivilegedProcessService1" android:exported="false" android:process=":privileged_process1" />
+        <service android:name="org.chromium.content.app.PrivilegedProcessService2" android:exported="false" android:process=":privileged_process2" />
+        <service android:name="org.chromium.content.app.PrivilegedProcessService3" android:exported="false" android:process=":privileged_process3" />
+        <service android:name="org.chromium.content.app.PrivilegedProcessService4" android:exported="false" android:process=":privileged_process4" />
+        <service android:name="org.chromium.content.app.SandboxedGpuProcessService0" android:exported="false" android:process=":sandboxed_gpu_process0" android:isolatedProcess="true" />
+        <service android:name="org.chromium.content.app.SandboxedGpuProcessService1" android:exported="false" android:process=":sandboxed_gpu_process1" android:isolatedProcess="true" />
     </application>
 </manifest>

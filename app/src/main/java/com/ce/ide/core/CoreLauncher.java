@@ -25,7 +25,7 @@ public final class CoreLauncher {
         runtime.applyEnvironment(pb);
         CoreRuntimeState.configToken=java.util.UUID.randomUUID().toString();
         pb.environment().put("CE_CONFIG_CAP",CoreRuntimeState.configToken);
-        pb.environment().put("CE_BROWSER_RELEASE",com.ce.ide.bridge.PluginRelease.browser(runtime.appContext()));
+        pb.environment().put("CE_CHROMIUM_SOCKET",com.ce.ide.ui.ChromiumPanel.SOCKET);
         return pb.start();
     }
 }

@@ -202,8 +202,7 @@
     const browserBody = element("div","ce-browser");
     const browser = window.__ceBrowser?.({
       host:browserBody, panel:right.outer, locale, notify, api, sessions:()=>sessions, thread:()=>threadId,
-      engineStatus:options.engineStatus, prepareEngine:options.prepareEngine,
-      openPlugins(){ closeDrawer("right"); options.openPlugins(); },
+      engineStatus:options.engineStatus, positionBrowser:options.positionBrowser,
       finish(){ if(!wide.matches)closeDrawer("right"); }
     });
     const toolButtons = {
@@ -1281,7 +1280,7 @@
       };
       const report = e => {
         const code=Number.isInteger(e?.code)?e.code:null;
-        console.warn("side-chat",stage,e?.name||"Error",code);
+        console.warn("side-chat",stage,e?.name||"Error",code,{parent:!!parentId,boundary:!!snapshot?.lastTurnId,child:!!chat.id,retries});
         const msg = String(e?.message || e || "");
         status.textContent = /^[\u4e00-\u9fff]/.test(msg) && !msg.includes("/") ? msg
           : saving ? trSide("另存失败，临时会话已保留，请重试。","Could not save. The side chat is still here.","تعذر الحفظ.")
@@ -1366,6 +1365,7 @@
           const stale=!chat.id&&stage==="fork"&&staleTurn(e);
           const resync=stale&&!refresh;
           if(stale){stage="boundary";refresh=true;}
+          if(!chat.id&&stage==="fork"&&!stale&&/history|not loaded|not ready|not initialized/i.test(String(e?.message||e))){stage="history";refresh=true;}
           header.hidden=!chat.id;
           const retry=()=>connect(window.__ceNativeSide?.get(parentId));
           if(resync||((stage==="history"||stage==="connect"||stage==="context"||stage==="sync")&&retries<2)){

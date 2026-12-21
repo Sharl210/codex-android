@@ -7,7 +7,7 @@ const version="2026-07-28";
 const supported=["2025-11-25","2025-06-18","2025-03-26"];
 const ID=/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const envName="CE_TOOL_HOST_TOKEN";
-const services={android_terminal:"terminal.cjs",android_automations:"automation-mcp.cjs",android_browser:null};
+const services={android_terminal:"terminal.cjs",android_automations:"automation-mcp.cjs",android_browser:"chromium.cjs"};
 function section(name,port) {
   return "[mcp_servers."+name+"]\nurl = "+JSON.stringify("http://127.0.0.1:"+port+"/ce-tools/"+name)+
     '\nbearer_token_env_var = "'+envName+'"\n';

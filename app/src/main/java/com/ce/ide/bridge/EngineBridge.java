@@ -110,7 +110,7 @@ public final class EngineBridge {
     private static void upsertOrRemoveCodexTomlMcp(File tomlFile, String serverName, JSONObject entry) {
         if (tomlFile == null || serverName == null) return;
         String safeId = serverName.replaceAll("[^A-Za-z0-9_-]", "");
-        if (safeId.isEmpty()) return;
+        if (safeId.isEmpty() || PluginRelease.SERVICE.equals(safeId)) return;
         try {
             File parent = tomlFile.getParentFile();
             if (parent != null && !parent.isDirectory()) parent.mkdirs();
@@ -122,13 +122,6 @@ public final class EngineBridge {
             }
             String blockPattern = "\\n?\\[mcp_servers\\." + java.util.regex.Pattern.quote(safeId)
                     + "(?:\\.(?:env|http_headers))?\\][\\s\\S]*?(?=\\n\\[|$)";
-            if(PluginRelease.SERVICE.equals(safeId)) {
-                java.util.regex.Matcher existing=java.util.regex.Pattern.compile(blockPattern).matcher(txt);
-                if(existing.find()&&!existing.group().trim().matches("\\[mcp_servers\\.android_browser\\]\\s+url = \"http://127\\.0\\.0\\.1:\\d+/ce-tools/android_browser\"\\s+bearer_token_env_var = \"CE_TOOL_HOST_TOKEN\"")) {
-                    if(entry==null)return;
-                    throw new SecurityException("同名的自定义服务已保留，请先更改名称");
-                }
-            }
             txt = txt.replaceAll(blockPattern, "").replaceAll("\\s+$", "");
 
             if (entry != null) {
@@ -137,7 +130,6 @@ public final class EngineBridge {
                 String url = entry.optString("url", "");
                 if (!url.isEmpty()) {
                     sb.append("url = ").append(tomlQuote(url)).append("\n");
-                    if(PluginRelease.SERVICE.equals(safeId)) sb.append("bearer_token_env_var = \"CE_TOOL_HOST_TOKEN\"\n");
                     JSONObject hdrs = entry.optJSONObject("headers");
                     if (hdrs != null && hdrs.length() > 0) {
                         sb.append("[mcp_servers.").append(safeId).append(".http_headers]\n");
@@ -191,25 +183,6 @@ public final class EngineBridge {
         if(contents(file).equals(text))return;
         AtomicFileWriter.writeText(file,text);
         if(!contents(file).equals(text))throw new java.io.IOException("Cannot save "+file.getName());
-    }
-
-    private JSONObject browserEntry() throws Exception {
-        return new JSONObject().put("url","http://127.0.0.1:"+getPort()+"/ce-tools/android_browser");
-    }
-
-    private void clearBrowserEntries(JSONObject old) throws Exception {
-        File file=getCodexTomlFile();
-        JSONObject saved=old!=null?old.optJSONObject("serverConfigs"):null;
-        for(String key:new String[]{"chrome-devtools","live-browser",PluginRelease.BROWSER}) {
-            java.util.regex.Matcher match=java.util.regex.Pattern.compile("(?m)^\\[mcp_servers\\."+key+"\\]\\s*\\n([\\s\\S]*?)(?=^\\[|\\z)").matcher(contents(file));
-            if(!match.find())continue;
-            String section=match.group(1);
-            String base=new File(getPluginHubDir(),PluginRelease.BROWSER).getAbsolutePath()+"/";
-            if(!section.contains(base))continue;
-            if(saved!=null&&saved.has(key) && section.contains("start-mcp.sh") ||
-               PluginRelease.BROWSER.equals(key)&&section.contains("/mcp/bin/start-mcp.sh"))
-                upsertOrRemoveCodexTomlMcp(file,key,null);
-        }
     }
 
     private static void downloadPluginZipVerified(String initialUrl, File destZip, String expectedSha256) throws Exception {
@@ -301,6 +274,7 @@ public final class EngineBridge {
                 for (File d : dirs) {
                     if (!d.isDirectory() || d.getName().startsWith(".")) continue;
                     String name = d.getName();
+                    if (PluginRelease.BROWSER.equals(name)) continue;
                     JSONObject meta = installed.optJSONObject(name);
                     JSONObject item = new JSONObject();
                     boolean enabled = meta == null || meta.optBoolean("enabled", true);
@@ -331,7 +305,7 @@ public final class EngineBridge {
         JSONObject res = new JSONObject();
         File hubDir = getPluginHubDir();
         String safeName = sanitizeName(pluginName);
-        if (safeName.isEmpty() || ".".equals(safeName) || "..".equals(safeName)) {
+        if (PluginRelease.BROWSER.equals(safeName) || safeName.isEmpty() || ".".equals(safeName) || "..".equals(safeName)) {
             try {
                 res.put("ok", false);
                 res.put("error", "Invalid plugin name");
@@ -349,7 +323,7 @@ public final class EngineBridge {
 
         String beforeToml=null,beforeState=null;
         try {
-            JSONObject release=PluginRelease.resolve(runtime.appContext(),safeName,version,archiveUrl,expectedSha256);
+            PluginRelease.resolve(runtime.appContext(),safeName,version,archiveUrl,expectedSha256);
             downloadPluginZipVerified(archiveUrl, tmpZip, expectedSha256);
 
             deleteRecursive(stagingDir);
@@ -428,7 +402,6 @@ public final class EngineBridge {
             JSONObject hookRes = runPostInstallAndWireCodex(
                     safeName, targetDir, version != null && !version.isEmpty() ? version : "1.0.0");
 
-            if(PluginRelease.BROWSER.equals(safeName))PluginRelease.pin(runtime.appContext(),release);
             deleteRecursive(backupDir);
 
             res.put("ok", true);
@@ -476,6 +449,7 @@ public final class EngineBridge {
         JSONObject res = new JSONObject();
         try {
             String safeName = sanitizeName(pluginName);
+            if (PluginRelease.BROWSER.equals(safeName)) throw new IllegalArgumentException("Built-in browser");
             File stateFile = getHubStateFile();
             JSONObject state = readJsonObject(stateFile);
             JSONObject plugins = state.optJSONObject("plugins");
@@ -498,7 +472,7 @@ public final class EngineBridge {
                         String k = keys.next();
                         JSONObject cfg = savedConfigs.optJSONObject(k);
                         if (cfg != null) {
-                            if(PluginRelease.SERVICE.equals(k))cfg=browserEntry();
+                            if(PluginRelease.SERVICE.equals(k))continue;
                             upsertOrRemoveCodexTomlMcp(tomlFile, k, cfg);
                         }
                     }
@@ -546,7 +520,7 @@ public final class EngineBridge {
     private boolean uninstall(String pluginName) {
         try {
             String safeName = sanitizeName(pluginName);
-            if (safeName.isEmpty()) return false;
+            if (safeName.isEmpty() || PluginRelease.BROWSER.equals(safeName)) return false;
 
             File stateFile = getHubStateFile();
             JSONObject state = readJsonObject(stateFile);
@@ -597,7 +571,7 @@ public final class EngineBridge {
                 conn.setRequestProperty("X-CE-Token", tok);
             }
             conn.setRequestProperty("X-CE-Config",CoreRuntimeState.configToken);
-            byte[] payload = PluginRelease.browser(runtime.appContext()).getBytes(StandardCharsets.UTF_8);
+            byte[] payload = "{}".getBytes(StandardCharsets.UTF_8);
             conn.setFixedLengthStreamingMode(payload.length);
             try (java.io.OutputStream os = conn.getOutputStream()) {
                 os.write(payload);
@@ -715,7 +689,6 @@ public final class EngineBridge {
         JSONObject previous=readJsonObject(getHubStateFile()).optJSONObject("plugins");
         JSONObject old=previous!=null?previous.optJSONObject(safeName):null;
         boolean enabled=old==null||old.optBoolean("enabled",true);
-        if(PluginRelease.BROWSER.equals(safeName))clearBrowserEntries(old);
         JSONArray syncedSkills = enabled?syncSkillsAndRules(safeName, targetDir):new JSONArray();
 
         // Convert mcp_config.json / .mcp.json -> ~/.codex/config.toml ([mcp_servers.<id>])
@@ -840,13 +813,6 @@ public final class EngineBridge {
 
             File tomlFile = getCodexTomlFile();
 
-            if(PluginRelease.BROWSER.equals(safeName)&&new File(targetDir,"browser.cjs").isFile()) {
-                JSONObject entry=browserEntry();
-                configs.put(PluginRelease.SERVICE,entry);
-                names.put(PluginRelease.SERVICE);
-                upsertOrRemoveCodexTomlMcp(tomlFile,PluginRelease.SERVICE,enabled?entry:null);
-                return result;
-            }
             File mcpFile = new File(targetDir, "mcp_config.json");
             if (!mcpFile.isFile()) {
                 mcpFile = new File(targetDir, ".mcp.json");

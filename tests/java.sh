@@ -25,6 +25,6 @@ java -cp "$CE_TEST_CP" com.ce.ide.ui.terminal.TerminalTest
 java -cp "$CE_TEST_CP" com.ce.ide.core.WakePolicyTest
 java -cp "$CE_TEST_CP" com.ce.ide.ssh.CompatibilityTest
 java -cp "$CE_TEST_CP" com.ce.ide.update.UpdateTest
-java -cp "$CE_TEST_CP" com.ce.ide.bridge.ChromiumSetupTest
+java -cp "$CE_TEST_CP" com.ce.ide.bridge.ChromiumPanelTest
 "$python" tests/ssh/fixture.py
 java -cp "$CE_TEST_CP" com.ce.ssh.SessionTest

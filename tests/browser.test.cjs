@@ -7,7 +7,6 @@ const {once}=require("node:events");
 const {JSDOM}=require("jsdom");
 const {createBrowserHost}=require("../core/host/browser-host.cjs");
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const release=require("../web/__ce_plugins_catalog.json").plugins.find(p=>p.id==="chrome-devtools-plugin");
 
 test("history buttons reflect Chrome and delayed failures stay in the browser",async t=>{
   const {window:w}=new JSDOM("<main><section></section></main>",{runScripts:"outside-only",pretendToBeVisual:true});
@@ -84,28 +83,22 @@ test("WebView samples granted vsync before enabling direct frames",async t=>{
   }
 });
 
-test("Android host uses verified modules, no Chrome on discovery and no cross-chat access",
-{skip:!process.env.CE_PLUGIN_TEST||!process.env.CHROME,timeout:40000},async t=>{
+test("Android host uses bundled modules, no Chrome on discovery and no cross-chat access",
+{skip:!process.env.CHROME,timeout:40000},async t=>{
   const directory=fs.mkdtempSync(path.join(require("node:os").tmpdir(),"ce-host-"));
-  const dir=path.join(directory,"plugins-hub",release.id);
-  fs.cpSync(process.env.CE_PLUGIN_TEST,dir,{recursive:true});
-  const state=enabled=>fs.writeFileSync(path.join(directory,"android-plugins.json"),JSON.stringify({plugins:{
-    [release.id]:{enabled,servers:["android_browser"],version:release.version}
-  }}));
-  state(true);
   let starts=0;
   const registry=new Map();
   const server=require("node:http").createServer((q,r)=>r.end("<html><title>fixture</title><p>Shared</p></html>"));
   server.listen(0,"127.0.0.1");
   await once(server,"listening");
-  const cfg={directory,registry,chrome:process.env.CHROME,temporary:path.join(directory,"temp"),release,accountId:()=>"owner",
+  const cfg={directory,registry,chrome:process.env.CHROME,temporary:path.join(directory,"temp"),launch:require("./fixtures/pipe.cjs").launch,accountId:()=>"owner",
     observe:()=>starts++,session:async id=>id==="A"?{workspace:directory,title:"Parent"}:id==="child"?{workspace:directory,parentThreadId:"A",agentNickname:"Reader"}:null};
   const browser=createBrowserHost(cfg);
   t.after(async()=>{await browser.ui({action:"clear"});server.close();fs.rmSync(directory,{recursive:true,force:true,maxRetries:8});});
   assert.equal((await browser.ui({action:"list"})).state,"ready");
   const entry=registry.get("android_browser");
   assert.ok(entry.tools.length>0);
-  assert.equal(entry.version,release.version.replace(/-android$/, ''));
+  assert.equal(entry.version,require("../core/host/chromium.cjs").create({}).version);
   assert.equal(starts,0);
   const url="http://127.0.0.1:"+server.address().port;
   async function openFixture(settings={}){
@@ -221,11 +214,10 @@ test("Android host uses verified modules, no Chrome on discovery and no cross-ch
   assert.deepEqual((await restart.ui({action:"list"})).books,again.books);
   const other=createBrowserHost({...cfg,registry:new Map(),accountId:()=>"other"});
   assert.deepEqual((await other.ui({action:"list"})).books,[]);
-  state(false);browser.refresh();
-  assert.equal(registry.size,0);
-  fs.appendFileSync(path.join(dir,"pipe.cjs"),"\n");
-  state(true);browser.refresh();
-  assert.equal((await browser.ui({action:"list"})).state,"invalid");
+  fs.writeFileSync(path.join(directory,"android-plugins.json"),JSON.stringify({plugins:{"chrome-devtools-plugin":{enabled:false}}}));
+  const upgraded=new Map();
+  assert.equal((await createBrowserHost({...cfg,registry:upgraded}).ui({action:"list"})).state,"ready");
+  assert.ok(upgraded.has("android_browser"));
 });
 
 test("browser submits IME, persists bookmarks and UA independently of history and keeps exit after last tab",async t=>{

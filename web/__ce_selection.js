@@ -12,7 +12,7 @@
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = label;
-    button.style.cssText = "background:transparent;color:inherit;border:0;font:500 14px/20px system-ui;white-space:nowrap;padding:10px 14px;border-radius:8px;margin:0";
+    button.style.cssText = "background:transparent;color:inherit;border:0;font:500 14px/20px system-ui;white-space:nowrap;min-height:44px;min-width:44px;padding:10px 16px;border-radius:8px;margin:0";
     button.onclick = fn;
     bar.append(button);
     return button;
@@ -60,6 +60,10 @@
       if (getSelection()?.toString() === detail.text) getSelection().removeAllRanges();
     } catch { failure(copy, zh ? "复制失败" : "Copy failed"); }
   });
+  const divider=document.createElement("span");
+  divider.setAttribute("aria-hidden","true");
+  divider.style.cssText="flex:0 0 1px;height:16px;background:currentColor;opacity:.19";
+  copy.before(divider);
   bar.onpointerdown = bar.onmousedown = e => e.preventDefault();
   document.body.append(bar);
   const css = document.createElement("style");
@@ -81,7 +85,7 @@
     bar.style.background = dark ? "#303033" : "#fff";
     bar.style.color = dark ? "#f6f6f7" : "#191919";
     add.style.display = message ? "block" : "none";
-    copy.style.borderInlineStart = message ? "1px solid #8884" : "0";
+    divider.style.display = message ? "block" : "none";
     bar.style.display = "flex";
     const {width,height} = bar.getBoundingClientRect();
     const y = rect.top - height - 12;

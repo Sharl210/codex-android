@@ -10,41 +10,6 @@ import org.json.*;
 public final class PluginRelease {
     public static final String BROWSER="chrome-devtools-plugin";
     static final String SERVICE="android_browser";
-    private static final String PIN="browser-pin-1";
-
-    public static String browser(Context context) {
-        try {
-            String saved=context.getSharedPreferences(PIN,0).getString("release","");
-            if(!saved.isEmpty()) {
-                JSONObject record=new JSONObject(saved);
-                String data=record.getString("data");
-                if(compare(new JSONObject(data).getString("version"),"2.11.0-android")>=0&&MessageDigest.isEqual(mac(data),android.util.Base64.decode(record.getString("mac"),2)))
-                    return data;
-            }
-        }catch(Exception ignored){}
-        try {
-            return lookup(new JSONObject(bundled(context)).getJSONArray("plugins"),BROWSER).toString();
-        }catch(Exception ignored){return "{}";}
-    }
-    static void pin(Context context,JSONObject release)throws Exception {
-        String text=release.toString();
-        String record=new JSONObject().put("data",text).put("mac",android.util.Base64.encodeToString(mac(text),2)).toString();
-        if(!context.getSharedPreferences(PIN,0).edit().putString("release",record).commit())
-            throw new IOException("Cannot save plugin information");
-    }
-    private static synchronized byte[] mac(String data)throws Exception {
-        java.security.KeyStore store=java.security.KeyStore.getInstance("AndroidKeyStore");
-        store.load(null);
-        if(!store.containsAlias(PIN)) {
-            javax.crypto.KeyGenerator generator=javax.crypto.KeyGenerator.getInstance("HmacSHA256","AndroidKeyStore");
-            generator.init(new android.security.keystore.KeyGenParameterSpec.Builder(PIN,
-                android.security.keystore.KeyProperties.PURPOSE_SIGN | android.security.keystore.KeyProperties.PURPOSE_VERIFY).build());
-            generator.generateKey();
-        }
-        javax.crypto.Mac mac=javax.crypto.Mac.getInstance("HmacSHA256");
-        mac.init(store.getKey(PIN,null));
-        return mac.doFinal(data.getBytes("UTF-8"));
-    }
     private static final String REPO = "Sharl210/antigravity-android-plugins";
     private static final String BASE = "https://github.com/" + REPO + "/releases/download/";
     private static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";

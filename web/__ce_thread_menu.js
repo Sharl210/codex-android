@@ -497,13 +497,13 @@
       rows.set(line,row);
       line.classList.add("ce-movable");
       line.addEventListener("pointerdown",e=>{
-        if (!e.isPrimary || e.button!==0 || e.target.closest(".ce-wb-icon:not(.ce-grip)")) return;
+        if (e.isPrimary===false || e.button!==0 || e.target.closest(".ce-wb-icon:not(.ce-grip)")) return;
         cancelPress();
         trace("down");released=null;
-        const p=press={...row,line,menu,x:e.clientX,y:e.clientY,pointer:e.pointerId,
+        const p=press={...row,line,menu,started:performance.now(),x:e.clientX,y:e.clientY,pointer:e.pointerId,
           grip:!!e.target.closest(".ce-grip"),scroll:line.closest(".ce-wb-scroll")};
         if (e.target.closest(".ce-grip")) hold(p);
-        else p.timer=setTimeout(()=>hold(p),host.holdTime||460);
+        else p.timer=setTimeout(()=>hold(p),Math.min(390,host.holdTime||390));
       });
       line.addEventListener("contextmenu",e=>{
         e.preventDefault();
@@ -584,6 +584,7 @@
     },true);
     document.addEventListener("pointercancel",e=>{
       if(press?.pointer!==e.pointerId)return;
+      if(!press.held&&performance.now()-press.started>=350)hold(press);
       if(press.held){
         swallow=true;trace("pointer-cancel");
         const line=released=press.line;setTimeout(()=>{if(released===line)released=null;},650);

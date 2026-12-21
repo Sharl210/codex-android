@@ -56,9 +56,9 @@ const HOST_AUTH_TOKEN =
 delete process.env.CE_AUTH_TOKEN;
 const configCap=process.env.CE_CONFIG_CAP;
 if(configCap)process.stdout.write("[ce-host-pid] "+process.pid+"\n");
-const browserRelease=JSON.parse(process.env.CE_BROWSER_RELEASE||"{}");
+const chromiumSocket=process.env.CE_CHROMIUM_SOCKET;
 delete process.env.CE_CONFIG_CAP;
-delete process.env.CE_BROWSER_RELEASE;
+delete process.env.CE_CHROMIUM_SOCKET;
 const HOST_AUTH_BUF = Buffer.from(HOST_AUTH_TOKEN, "utf8");
 
 const EXTENSION_DIR = __dirname;
@@ -723,8 +723,7 @@ const toolRegistry = new Map([
   ["android_terminal",require("./terminal.cjs")({auth:configCap,session:async id=>await workbenchSessions.get(id)||workbenchAgents.lookup(id)})],
 ]);
 const browserHost=require("./browser-host.cjs").createBrowserHost({
-  directory:CODEX_DIR,chrome:path.join(RUNTIME_DIR,"bin","chrome"),temporary:path.join(HOME_DIR,"cache","ce-browser"),
-  registry:toolRegistry,observe:(child,name)=>processMonitor.own(child,name),release:browserRelease,
+  directory:CODEX_DIR,registry:toolRegistry,socket:chromiumSocket,
   session:async id=>await workbenchSessions.get(id)||workbenchAgents.lookup(id),accountId
 });
 const toolHost = require("./tool-host.cjs").createToolHost({
@@ -2011,7 +2010,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === "/api/plugins/reload" && req.method === "POST") {
       if(!configCap||req.headers["x-ce-config"]!==configCap||req.headers.origin)return sendJson(res,403,{ok:false});
-      browserHost.refresh(await readJsonBody(req));
+      await readJsonBody(req);
       const result = await reloadCodexMcpServers();
       return sendJson(res, result.ok ? 200 : 503, {
         ...result,

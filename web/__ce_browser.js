@@ -1,6 +1,6 @@
 (() => {
   "use strict";
-  window.__ceBrowser=({host,panel,locale,notify,api,sessions,thread,openPlugins,finish,engineStatus,prepareEngine})=>{
+  window.__ceBrowser=({host,panel,locale,notify,api,sessions,thread,finish,engineStatus,positionBrowser})=>{
     const t=(zh,en)=>locale==="zh"?zh:en;
     const el=(tag,cls="",text="")=>Object.assign(document.createElement(tag),{className:cls,textContent:text});
     const btn=(text,action,title=text)=>{
@@ -50,7 +50,7 @@
       symbol(fullscreen,full?"M3 9h6V3m6 0v6h6M3 15h6v6m6 0v-6h6":"M9 3H3v6m12-6h6v6M3 15v6h6m6 0h6v-6");
     }
     setFull(false);
-    const pick=btn(t("选取","Pick"),()=>{picking=!picking;pick.setAttribute("aria-pressed",String(picking));});
+    const pick=btn(t("选取","Pick"),()=>{picking=!picking;mount();pick.setAttribute("aria-pressed",String(picking));});
     const takeover=btn(t("接手","Take"),async()=>{
       const p=current();
       if(!p?.paused&&!p?.writer)return shareSheet();
@@ -486,7 +486,7 @@
       dirty=false;returnTo=null;shield.hidden=true;
       window.__ceClearSelection?.(popup);
       clearTimeout(bookTimer);
-      popup.hidden=true;popup.replaceChildren();marker.hidden=true;
+      popup.hidden=true;popup.replaceChildren();marker.hidden=true;reposition();
       schedule(0);
     }
     function sheet(title,...children){
@@ -497,7 +497,7 @@
       shield.hidden=false;dirty=false;returnTo=null;
       popup.replaceChildren(line(h,btn("×",outside,t("关闭","Close"))),...children);
       for(const f of popup.querySelectorAll("input,textarea"))f.defaultValue=f.value;
-      popup.hidden=false;popup.scrollTop=0;
+      popup.hidden=false;popup.scrollTop=0;mount();
     }
     function choose(tab){
       if(selected===tab)return;
@@ -517,36 +517,38 @@
       else if(target.right>box.right)tabs.scrollLeft+=target.right-box.right;
     }
     if(window.ResizeObserver)new ResizeObserver(revealTab).observe(tabs);
-    function preparation(stage){
-      if(hint.dataset.engine===stage)return;
-      hint.dataset.engine=stage;
-      hint.setAttribute("role","status");
-      const updating=stage==="updating",busy=updating||stage==="installing";
-      const texts={
-        missing:t("首次使用需要安装浏览器引擎。仅在此设备下载一次。","Install the browser engine once on this device."),
-        updating:t("正在更新软件源…","Updating package lists…"),
-        installing:t("正在下载并安装 Chromium 及依赖…","Downloading and installing Chromium and its dependencies…"),
-        "index-error":t("无法更新软件源，请检查网络后重试。","Could not update package lists. Check your connection."),
-        "install-error":t("安装失败，请检查网络、可用空间和 X11 软件源。","Install failed. Check the network, free storage and X11 repository."),
-        incomplete:t("未找到可运行的 Chromium，请检查应用内的软件包。","No executable Chromium found. Check your packages."),
-        unavailable:t("请重新打开应用后再试。","Reopen the app and try again.")
+    let mounted="",placementFrame;
+    function mount(){
+      if(!positionBrowser)return;
+      const p=current(),rect=screen.getBoundingClientRect();
+      const show=active()&&popup.hidden&&hint.hidden&&p?.surface&&rect.width&&rect.height&&!panel.inert;
+      const fraction=(v,n)=>Math.round(10000*Math.min(1,Math.max(0,v/n)));
+      const x=fraction(rect.left,innerWidth),y=fraction(rect.top,innerHeight);
+      const args=show?[p.surface,watching(),picking,x,y,fraction(rect.right,innerWidth)-x,fraction(rect.bottom,innerHeight)-y]:["",true,false,0,0,0,0];
+      const key=JSON.stringify(args);
+      if(key!==mounted&&positionBrowser(...args))mounted=key;
+    }
+    function reposition(){
+      if(!positionBrowser)return;
+      cancelAnimationFrame(placementFrame);
+      placementFrame=requestAnimationFrame(mount);
+    }
+    if(positionBrowser){
+      window.__ceNativePick=value=>{
+        const [,surface,x,y]=value.split(":");
+        if(picking&&active()&&current()?.surface===surface)send("pick",{x:Number(x),y:Number(y),relative:true});
       };
-      hint.replaceChildren(el("strong","",t("浏览器引擎","Browser engine")),
-        el("p","",texts[stage]||texts.unavailable));
-      if(busy){
-        const progress=el("progress");
-        progress.setAttribute("aria-label",texts[stage]);
-        hint.append(progress,el("p","",t("可以切换工具，安装会继续。","You can switch tools during installation.")));
-      }else if(stage!=="unavailable"){
-        hint.append(btn(stage==="missing"?t("安装 Chromium","Install Chromium"):t("重试","Retry"),()=>{
-          if(!prepareEngine?.())notify(texts.unavailable);
-          schedule(0);
-        }));
-      }
+      panel.addEventListener("transitionend",reposition);
+      window.addEventListener("resize",reposition);
+      window.addEventListener("pagehide",()=>{positionBrowser("",true,false,0,0,0,0);mounted="";});
+    }
+    function preparation(stage){
+      const failed=stage==="unavailable"||stage==="failed";
+      hint.replaceChildren(el("strong","",failed?t("浏览器启动失败","Browser unavailable"):t("正在启动浏览器…","Starting browser…")));
     }
     function render(){
       const p=current();
-      const engine=state==="ready"&&!items.length&&engineStatus ? engineStatus() : "ready";
+      const engine=active()&&engineStatus ? engineStatus() : "ready";
       const ready=state==="ready"&&engine==="ready";
       const structure=JSON.stringify(items.map(v=>[v.tab,v.title,v.writer,v.grants.length]));
       const changed=tabs.dataset.active!==selected;
@@ -590,7 +592,7 @@
         symbol(bookmark,"M6 4Q6 3 7 3H17Q18 3 18 4V21L12 17L6 21Z",saved?"currentColor":"none");
       }
       const loading=!!p?.loading||!!navigation;
-      const busy=loading||!!p&&!p.failed&&!p.dialog&&p.url!=="about:blank"&&(!validated||showing!==p.version||shownLayout!==p.layout);
+      const busy=loading||!positionBrowser&&!!p&&!p.failed&&!p.dialog&&p.url!=="about:blank"&&(!validated||showing!==p.version||shownLayout!==p.layout);
       controls.classList.toggle("ce-loading",busy);
       controls.setAttribute("aria-busy",String(busy));
       const label=loading?t("停止加载","Stop loading"):p?.failed?t("重试","Retry"):t("刷新","Reload");
@@ -611,22 +613,17 @@
         delete hint.dataset.engine;
         hint.removeAttribute("role");
         const states={
-          missing:t("尚未安装浏览器插件","Browser plugin not installed"),
-          disabled:t("浏览器插件已停用","Browser plugin disabled"),
-          upgrade:t("更新浏览器插件后即可使用","Update the browser plugin"),
-          invalid:t("插件未通过校验，请重新安装","Plugin verification failed. Reinstall it."),
           unavailable:t("暂时无法连接浏览器","Browser unavailable"),
           ready:persistent?t("浏览器","Browser"):t("临时浏览","Temporary browsing")
         };
         hint.replaceChildren(el("strong","",states[state]||t("正在连接…","Connecting…")));
-        if(!ready&&state)hint.append(btn(t("管理插件","Manage plugins"),openPlugins));
-        if(ready)hint.append(el("p","",persistent?t("此账号保留网站登录状态，仅访问可信网站。","Sign-ins stay with this account. Visit trusted sites only."):t("未登录账号，关闭后清除数据。","Temporary browsing while signed out.")));
+        if(ready)hint.append(el("p","",t("网站数据保存在此设备上。","Site data is stored on this device.")));
         if(loading)hint.replaceChildren(el("strong","",t("正在加载…","Loading…")));
         else if(p?.failed)hint.replaceChildren(el("strong","",t("网页加载失败","Page failed to load")),el("div",""),btn(t("重试","Retry"),retryPage));
         if(p?.dialog)hint.replaceChildren(el("p","",p.dialog.message),line(
           btn(t("取消","Cancel"),()=>send("dialog",{accept:false})),btn(t("确定","OK"),()=>send("dialog",{accept:true}))));
       }
-      stateRow.hidden=!p;
+      stateRow.hidden=!p;reposition();
       if(!p)return;
       const a=p.active||p.last;
       const identity=a?.chain?.join(" → ")||who(a?.threadId);
@@ -638,13 +635,14 @@
       }
       share.title=groups.join("、")||share.textContent;
       restoreView(p);
-      details.textContent=locked?t("AI 操作中","AI in control"):p.paused?t("我已接手","In control"):p.writer?t("我在操作","Manual"):a?t("最近操作","Last action"):t("仅查看","View only");
+      details.textContent=locked?(p.active?t("AI 操作中","AI active"):t("AI 控制","AI control")):p.paused?t("我已接手","In control"):p.writer?t("我在操作","Manual"):a?t("最近操作","Last action"):t("仅查看","View only");
       details.hidden=!a&&!p.paused&&!p.writer;
       details.disabled=!a;
       details.onclick=()=>sheet(p.active?t("正在操作","Active"):t("最近操作","Last activity"),
         el("p","",identity),el("small","",new Date(a.time).toLocaleTimeString()+" · "+(actions[a.op]||a.op)),
         btn(t("管理共享","Sharing"),shareSheet));
-      takeover.textContent=p.paused?t("交还 AI","Resume AI"):locked?t("接手","Take"):p.writer?t("锁定控制","Lock control"):groups.length?t("允许操作","Allow control"):t("共享","Share");
+      takeover.textContent=p.paused?t("交还 AI","Resume AI"):locked?t("接手","Take"):p.writer?t("接手","Take"):groups.length?t("允许操作","Allow control"):t("共享","Share");
+      takeover.hidden=!p.writer&&!p.paused;
       takeover.setAttribute("aria-label",takeover.textContent);
       takeover.classList.toggle("ce-b-active",locked);
       share.setAttribute("aria-pressed",String(!!p.grants.length));
@@ -743,7 +741,7 @@
         if(serial===revision&&active()||action==="open"||action==="pick"){
           if(action==="open"){quiet=Date.now()+1600;choose(r.tab);}
           if(action==="pick"&&picking&&selected===original&&page.version===current()?.version&&r.element){
-            picking=false;pick.setAttribute("aria-pressed","false");preview(page,r.element);
+            picking=false;pick.setAttribute("aria-pressed","false");preview(page,r.element,r.crop);
           }
           if(action!=="scroll")accept(r);
         }
@@ -867,7 +865,7 @@
     }
     function watch(){
       clearTimeout(health);
-      if(active()){measureRate();health=setTimeout(monitor,320);}
+      if(active()&&!positionBrowser){measureRate();health=setTimeout(monitor,320);}
     }
     function endStream(){
       const s=stream;
@@ -995,6 +993,16 @@
       if(!stream&&active()&&popup.hidden)timer=setTimeout(pump,delay);
     }
     async function pump(){
+      if(positionBrowser){
+        if(!active()||!popup.hidden)return;
+        const serial=revision,view=epoch;
+        try{
+          const reply=await bounded(request({action:"list"}),3500);
+          if(active()&&serial===revision&&view===epoch&&popup.hidden)accept(reply);
+        }catch{if(!current()){state="unavailable";render();}}
+        finally{if(active()&&view===epoch&&serial===revision)schedule(current()?.loading?140:current()?.writer?220:550);}
+        return;
+      }
       if(stream||inflight||!active()||!popup.hidden)return;
       const job=inflight=new AbortController();
       const fetchFrame=data=>bounded(request(data,job.signal),data.action==="frame"?2800:1800,job.signal);
@@ -1115,7 +1123,7 @@
       const activeGrants=p.grants.map(g=>line(el("span","",(g.project?g.label:labelFor(g))+(g.threadId&&!g.all?" · "+g.threadId.slice(-6):"")+(g.write?t(" · 可操作"," · Control"):t(" · 只读"," · Read"))+
         (g.debug?t(" · 调试"," · Debug"):"")),btn(t("撤回","Revoke"),async()=>{if(await send("revoke",{key:g.key},p))shareSheet();})));
       const reset=btn(t("清除浏览数据","Clear site data"),()=>{
-        sheet(t("关闭全部标签并清除登录状态？","Clear tabs and sign-ins?"),
+        sheet(t("关闭全部标签，清除 Cookie、缓存和已打开网站的数据？","Clear tabs and sign-ins?"),
           btn(t("取消","Cancel"),shareSheet),btn(t("确认清除","Clear"),async()=>{if(await send("clear")){persist({sites:[]});dismiss();}}));
       });
       sheet(p.tab+" · "+t("共享","Sharing"),...activeGrants,
@@ -1123,13 +1131,25 @@
         line(btn(t("选择项目","Project"),()=>chooseScope(true)),btn(t("选择对话","Chat"),()=>chooseScope(false))),
         track.label,...(p.grants.length?[btn(t("停止共享此标签","Stop sharing"),async()=>{await send("revoke",{},p);dismiss();})]:[]),reset);
     }
-    function preview(p,e){
+    function preview(p,e,crop){
       if(!e)return notify(t("请选择可见文字或控件","Select visible text or a control"));
       const x=Math.max(0,e.left),y=Math.max(0,e.top),w=Math.min(p.width,e.left+e.width)-x,h=Math.min(p.height,e.top+e.height)-y;
       mark(p,x,y,w,h);
       const text=el("textarea");
       const id=thread();
       text.value=[p.tab,p.title,e.role||e.tag,e.type,e.name,e.text].filter(Boolean).join(" · ");
+      if(positionBrowser&&crop){
+        const source=new Image();
+        source.onload=()=>{
+          if(current()?.version!==p.version||!active())return;
+          canvas.width=source.width;canvas.height=source.height;
+          canvas.getContext("2d").drawImage(source,0,0);
+          preview(p,e);
+        };
+        source.onerror=()=>preview(p,e);
+        source.src="data:image/png;base64,"+crop;
+        return;
+      }
       const image=el("canvas","ce-b-crop"),s=canvas.width/p.width;
       image.width=Math.max(1,w*s);image.height=Math.max(1,h*s);
       image.getContext("2d").drawImage(canvas,x*s,y*s,w*s,h*s,0,0,image.width,image.height);
@@ -1173,6 +1193,7 @@
     }
     let fullHeight=0;
     if(window.ResizeObserver)new ResizeObserver(()=>{
+      if(positionBrowser){reposition();return;}
       cancelFrame();endStream();dropFrame();canvas.onpointercancel();epoch++;watch();
       marker.hidden=true;validated=false;canvas.style.pointerEvents="none";
       resizeUntil=Date.now()+90;
@@ -1343,6 +1364,7 @@
       cancelFrame();cool();endStream();clearTimeout(timer);clearTimeout(expire);epoch++;watch();
       dropFrame();validated=false;canvas.style.pointerEvents="none";
       if(!active()){
+        mount();
         window.__ceClearSelection?.(host);
         canvas.onpointercancel();
         // Keep just this tab's last surface during a short round trip. Never accept stale input.
@@ -1354,7 +1376,7 @@
         ime.blur();
         dismiss();return;
       }
-      render();revealTab();schedule(0);
+      mounted="";render();revealTab();schedule(0);
     }
     document.addEventListener("visibilitychange",update);
     window.addEventListener("ce:display-rate",measureRate);

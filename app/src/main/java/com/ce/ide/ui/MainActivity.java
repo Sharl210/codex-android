@@ -115,6 +115,32 @@ public class MainActivity extends Activity
     }
     public final com.ce.ide.ssh.FileBridge fileBridge=new com.ce.ide.ssh.FileBridge(this);
     private TerminalPanel terminalPanel;
+    private ChromiumPanel browser;
+    public volatile String browserStatus="cold";
+    public void startBrowser(){
+        if(browser!=null||isFinishing()||isDestroyed())return;
+        browserStatus="starting";
+        browser=new ChromiumPanel(this, value->{
+            if(value.startsWith("pick:")){
+                android.webkit.WebView page=webViewHost.getWebView();
+                if(page!=null)page.evaluateJavascript("window.__ceNativePick?.("+org.json.JSONObject.quote(value)+")",null);
+            }else browserStatus=value;
+        });
+        rootLayout.addView(browser,new FrameLayout.LayoutParams(-1,-1));
+    }
+    public void positionBrowser(String id,boolean locked,boolean pick,int x,int y,int width,int height){
+        if(browser==null)return;
+        android.webkit.WebView view=webViewHost==null?null:webViewHost.getWebView();
+        if(view==null||id.isEmpty()){browser.place("",true,null);return;}
+        FrameLayout.LayoutParams bounds=new FrameLayout.LayoutParams(
+            Math.round(width*view.getWidth()/10000f),Math.round(height*view.getHeight()/10000f));
+        bounds.gravity=android.view.Gravity.TOP|android.view.Gravity.LEFT;
+        bounds.leftMargin=view.getLeft()+Math.round(x*view.getWidth()/10000f);
+        bounds.topMargin=view.getTop()+Math.round(y*view.getHeight()/10000f);
+        browser.pick=pick;
+        browser.place(id,locked||pick,bounds);
+        DisplayRate.request(browser,getWindow().getAttributes().preferredRefreshRate);
+    }
     private final BackNavigator backNavigator = new BackNavigator();
 
     public void positionTerminal(String path, int x, int y, int width, int height, String thread, String target) {
@@ -311,6 +337,7 @@ public class MainActivity extends Activity
 
     @Override
     protected void onDestroy() {
+        if(browser!=null){browser.dispose();browser=null;}
         clearTerminal();
         if (activeActivity == this) {
             activeActivity = null;
@@ -687,6 +714,7 @@ public class MainActivity extends Activity
             finishOption(true);
             return;
         }
+        if(browser!=null)browser.result(requestCode,resultCode,data);
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQUEST_FILE_CHOOSER) {
             if (filePathCallback != null) {

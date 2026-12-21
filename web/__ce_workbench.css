@@ -539,7 +539,9 @@ dialog.ce-retry-edit {margin:auto;max-width:90vw;border:1px solid var(--ce-borde
 
 .ce-b-frame {transform-origin:0 0;will-change:transform}
 .ce-browser form.ce-b-row:focus-within button:not([type=submit]) {display:none;}
-.ce-browser .ce-b-state button:last-child {color:var(--ce-fg-primary);font-weight:550;}
+.ce-browser .ce-b-state button:last-child {font-weight:550;min-width:72px;}
+.ce-browser .ce-b-state button:last-child:not(.ce-b-active) {color:var(--ce-fg-primary);}
+.ce-browser .ce-b-state button:focus-visible {outline:2px solid currentColor;outline-offset:-3px;}
 .ce-browser .ce-b-state button:disabled {opacity:1;}
 .ce-b-sheet small {overflow-wrap:anywhere}
 .ce-side-heading[hidden] {display:none}

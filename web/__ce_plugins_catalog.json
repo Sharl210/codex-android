@@ -288,30 +288,6 @@
       "localOnly": true
     },
     {
-      "id": "chrome-devtools-plugin",
-      "name": "chrome-devtools-plugin",
-      "title": "Chrome DevTools · Live Browser",
-      "version": "2.11.0-android",
-      "icon": "globe",
-      "shortEs": "Automatización Chromium headless ARM64, inspección DOM/red y capturas",
-      "shortEn": "Browse, inspect and share individual Chromium tabs with chats.",
-      "shortAr": "أتمتة متصفح Chromium بدون واجهة على ARM64 وفحص DOM والشبكة واللقطات",
-      "descriptionEs": "Automatización nativa de Chromium headless en Android ARM64, inspección de DOM y red, capturas de pantalla y auditoría Web Vitals mediante Chrome DevTools Protocol.",
-      "description": "Account browsing profiles, element references, tab sharing and diagnostics.",
-      "descriptionAr": "أتمتة متصفح Chromium الأصلي على أندرويد ARM64 وفحص عناصر الصفحة وطلبات الشبكة والتقاط الشاشة وتدقيق الأداء عبر بروتوكول CDP.",
-      "license": "Apache-2.0",
-      "source": "source",
-      "minAppVersion": "26.51215.28",
-      "archiveUrl": "https://github.com/Sharl210/antigravity-android-plugins/releases/download/plugins-v2.11.0/chrome-devtools-plugin-2.11.0-android.zip",
-      "sha256": "c2e4a3fe52686bda3877b579e4405db2c6a014f019e03e1feff24da82ccea24c",
-      "modules": {
-        "browser.cjs": "46201cb1096026872bf38f46bced14e6c1d8e14fd0e8bb025ffaada67dc27b3a",
-        "pipe.cjs": "1c054ec93a060fc22525d4b652f4be50f87bb4209848ef5f26f30ed9fe94ff35"
-      },
-      "shortZh": "在右栏打开 Chromium 标签，选取元素或共享给对话",
-      "descriptionZh": "按账号保留网站登录状态，支持切换设备、引用网页元素，按对话、项目或当前账号共享标签。点击接手可暂停 AI 操作。"
-    },
-    {
       "id": "android-cli-plugin",
       "name": "android-cli-plugin",
       "title": "Android SDK & CLI Skills",

@@ -2,28 +2,7 @@
 const fs=require("node:fs");
 const crypto=require("node:crypto");
 const path=require("node:path");
-const vm=require("node:vm");
-const id="chrome-devtools-plugin";
 const service="android_browser";
-
-function load(dir,release){
-  const exportsByFile=new Map();
-  for(const file of ["pipe.cjs","browser.cjs"]) {
-    const name=path.join(dir,file);
-    const bytes=fs.readFileSync(name);
-    if(crypto.createHash("sha256").update(bytes).digest("hex")!==release.modules[file])throw Error("Plugin mismatch");
-    const mod={exports:{}};
-    // Compile the verified bytes directly. Node's filename cache can outlive a plugin update.
-    const run=vm.compileFunction(bytes.toString("utf8"),["require","module"],{filename:name});
-    run(key=>{
-      if(key==="./pipe.cjs")return exportsByFile.get("pipe.cjs");
-      if(key.startsWith("node:"))return require(key);
-      throw Error("Missing plugin dependency");
-    },mod);
-    exportsByFile.set(file,mod.exports);
-  }
-  return exportsByFile.get("browser.cjs");
-}
 
 const field={type:"string",minLength:1};
 const urlField={...field,description:"Full HTTP(S) URL"};
@@ -53,9 +32,9 @@ function bookmarkURL(value){
   if(!["http:","https:"].includes(u.protocol)||u.username||u.password)throw Error("Use a web address without inline credentials");
   return u.href;
 }
-function createBrowserHost({directory,chrome,temporary,observe,registry,session,accountId,release}) {
-  const dir=path.join(directory,"plugins-hub",id);
-  let state="missing", plugin, hash, activeOwner;
+function createBrowserHost({directory,chrome,temporary,observe,registry,session,accountId,launch,socket}) {
+  const state="ready";
+  let activeOwner=accountId();
   const profiles=path.join(directory,"browser-profiles");
   const profile=()=>activeOwner?path.join(profiles,crypto.createHash("sha256").update(activeOwner).digest("hex")):undefined;
   const scopeOf=owner=>owner?crypto.createHash("sha256").update(owner).digest("hex"):"guest";
@@ -205,37 +184,9 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
     if(fs.realpathSync(target)!==path.resolve(target))throw Error("Invalid profile directory");
     await fs.promises.rm(target,{force:true,recursive:true,maxRetries:6});
   }
-  const json=file=>JSON.parse(fs.readFileSync(file,"utf8"));
-  function refresh(updated) {
-    if(updated)release=updated;
-    let current;
-    try{current=json(path.join(directory,"android-plugins.json")).plugins?.[id];}catch{}
-    let next="missing";
-    if(current&&fs.existsSync(dir)) {
-      if(!current.enabled)next="disabled";
-      else if(!current.servers?.includes(service)||current.version!==release?.version)next="upgrade";
-      else next="ready";
-    }
-    if(next==="ready" && state==="ready" && hash===release.sha256)return;
-    if(plugin){
-      const old=plugin;
-      registry.delete(service);
-      plugin=null;
-      recent.clear();cache=null;
-      void old.stop().catch(()=>{});
-    }
-    state=next;
-    if(state!=="ready")return;
-    try {
-      const manifest=json(path.join(dir,"plugin.json"));
-      if(manifest.apiVersion!==1||manifest.name!==id||manifest.version!==current.version||
-         release.id!==id||!release.sha256)throw Error();
-      const api=load(dir,release);
-      const instance=api.create({chrome,temporary,observe,profile,clear});
-      plugin=instance;
-      hash=release.sha256;
-      activeOwner=accountId();
-      registry.set(service,{tools:[...instance.tools,...extraTools],version:manifest.version.replace(/-android$/, ''),call:async(p,c)=>{
+  const plugin=require("./chromium.cjs").create({chrome,temporary,observe,profile,clear,launch,socket});
+  const instance=plugin;
+  registry.set(service,{tools:[...instance.tools,...extraTools],version:instance.version,call:async(p,c)=>{
         if(instance!==plugin||activeOwner!==c.owner)throw Error("Reopen the browser after switching accounts");
         const initial=new Map(handoffs);
         const seen=new Set(),chain=[],parents=[];
@@ -259,8 +210,6 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
         }
         return instance.call(p,ctx);
       }});
-    }catch{state="invalid";}
-  }
   async function handle(body) {
     if(!plugin)return {state,tabs:[]};
     const instance=plugin;
@@ -328,7 +277,6 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
     queue=run.catch(()=>{});
     return run;
   }
-  refresh();
   function localCookie(body){
     const instance=plugin,owner=accountId();
     const valid=()=>instance&&instance===plugin&&owner===activeOwner&&owner===accountId()&&body.scope===scopeOf(owner);
@@ -342,7 +290,7 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
     queue=run.catch(()=>{});
     return run;
   }
-  return {ui,refresh,localCookie};
+  return {ui,localCookie};
 }
 // One binary reply per pull. The client sends the next pull before decoding.
 function screenStream(host){

@@ -1394,7 +1394,7 @@
         if(update){
           var change=document.createElement("p");
           change.textContent=(pl.services?.length?pl.services.join(" · ")+" → ":"")+
-            (id==="chrome-devtools-plugin"?"android_browser · ":"")+"v"+pl.version;
+            "v"+pl.version;
           detail.appendChild(change);
           var apply=document.createElement("button");
           apply.className="ce-btn";
@@ -2289,7 +2289,7 @@
           }
         }),
         engineStatus: ()=>getBridge()?.browserEngineStatus?.(BRIDGE_TOKEN) || "unavailable",
-        prepareEngine: ()=>getBridge()?.requestBrowserEngine?.(BRIDGE_TOKEN,isZh),
+        positionBrowser: (...args)=>getBridge()?.positionBrowser?.(BRIDGE_TOKEN,...args),
         manageSsh: (thread,busy)=>getBridge()?.manageSsh?.(BRIDGE_TOKEN,thread,busy),
         share: (title,text) => getBridge()?.shareChatAuth?.(BRIDGE_TOKEN,title,text),
         locale: currentLocale,

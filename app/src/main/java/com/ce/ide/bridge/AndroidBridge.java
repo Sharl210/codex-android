@@ -183,17 +183,20 @@ public final class AndroidBridge {
 
     @JavascriptInterface
     public String browserEngineStatus(String token) {
-        return isAuthorized(token) ? ChromiumSetup.status(appContext) : "unavailable";
-    }
-
-    @JavascriptInterface
-    public boolean requestBrowserEngine(String token,boolean zh) {
-        if (!isAuthorized(token)) return false;
         MainActivity host=MainActivity.activeActivity;
-        if (host==null) return false;
+        if(!isAuthorized(token)||host==null||android.os.Build.VERSION.SDK_INT<29)return "unavailable";
+        if("cold".equals(host.browserStatus))mainHandler.post(()->{
+            if(isAuthorized(token)&&host==MainActivity.activeActivity)host.startBrowser();
+        });
+        return host.browserStatus;
+    }
+    @JavascriptInterface
+    public boolean positionBrowser(String token,String id,boolean locked,boolean pick,int x,int y,int w,int h){
+        MainActivity host=MainActivity.activeActivity;
+        if(host==null||!isAuthorized(token)||id==null||!id.isEmpty()&&!id.matches("ce-[a-f0-9-]{36}")||
+            Math.min(Math.min(x,y),Math.min(w,h))<0||(long)x+w>10000||(long)y+h>10000)return false;
         mainHandler.post(()->{
-            if (isAuthorized(token) && host==MainActivity.activeActivity && host.hasWindowFocus()
-                    && !host.isFinishing() && !host.isDestroyed()) ChromiumSetup.prompt(host,zh);
+            if(isAuthorized(token)&&host==MainActivity.activeActivity)host.positionBrowser(id,locked,pick,x,y,w,h);
         });
         return true;
     }
