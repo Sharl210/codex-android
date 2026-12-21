@@ -56,7 +56,8 @@ const HOST_AUTH_TOKEN =
 delete process.env.CE_AUTH_TOKEN;
 const configCap=process.env.CE_CONFIG_CAP;
 if(configCap)process.stdout.write("[ce-host-pid] "+process.pid+"\n");
-const chromiumSocket=process.env.CE_CHROMIUM_SOCKET;
+const chromiumSocket=process.env.CE_CHROMIUM_SOCKET, surfaceCache=process.env.CE_SURFACE_CACHE;
+delete process.env.CE_SURFACE_CACHE;
 delete process.env.CE_CONFIG_CAP;
 delete process.env.CE_CHROMIUM_SOCKET;
 const HOST_AUTH_BUF = Buffer.from(HOST_AUTH_TOKEN, "utf8");
@@ -723,7 +724,7 @@ const toolRegistry = new Map([
   ["android_terminal",require("./terminal.cjs")({auth:configCap,session:async id=>await workbenchSessions.get(id)||workbenchAgents.lookup(id)})],
 ]);
 const browserHost=require("./browser-host.cjs").createBrowserHost({
-  directory:CODEX_DIR,registry:toolRegistry,socket:chromiumSocket,
+  directory:CODEX_DIR,registry:toolRegistry,socket:chromiumSocket,surfaceCache,
   session:async id=>await workbenchSessions.get(id)||workbenchAgents.lookup(id),accountId
 });
 const toolHost = require("./tool-host.cjs").createToolHost({

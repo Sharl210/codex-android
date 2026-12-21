@@ -120,10 +120,16 @@ public final class ChromiumPanel extends FrameLayout {
                 return;
             }
             String key=url.substring(url.indexOf('#')+1);
+            if(tabs.get(key)==shell)return;
             if(tabs.containsKey(key)){call(shell,"close");return;}
             tabs.put(key,shell);
             shell.findViewById(0x7f010232).setVisibility(GONE);
-            call(contents,"evaluateJavaScript","globalThis.__ceSurfaceReady=true",null);
+            // A new Shell can expose its pending URL before its renderer can run
+            // JavaScript. WebContents.evaluateJavaScript would abort the process.
+            // Acknowledge only this UUID, out of band and outside the document.
+            java.io.File ack = new java.io.File(activity.getCacheDir(), key);
+            if (!ack.createNewFile()) throw new java.io.IOException("Duplicate browser surface");
+            postDelayed(ack::delete, 15000);
             select();
         }catch(Exception e){fail(e);}
     }
@@ -160,6 +166,7 @@ public final class ChromiumPanel extends FrameLayout {
     }
     public void place(String surface,boolean locked,LayoutParams bounds){
         if(disposed)return;
+        if(surface==null)surface="";
         if((locked&&!blocked)||!surface.equals(wanted)){
             if(hasFocus()){
                 ((android.view.inputmethod.InputMethodManager)activity.getSystemService(

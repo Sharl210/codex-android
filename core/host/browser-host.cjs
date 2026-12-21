@@ -32,7 +32,7 @@ function bookmarkURL(value){
   if(!["http:","https:"].includes(u.protocol)||u.username||u.password)throw Error("Use a web address without inline credentials");
   return u.href;
 }
-function createBrowserHost({directory,chrome,temporary,observe,registry,session,accountId,launch,socket}) {
+function createBrowserHost({directory,chrome,temporary,observe,registry,session,accountId,launch,socket,surfaceCache}) {
   const state="ready";
   let activeOwner=accountId();
   const profiles=path.join(directory,"browser-profiles");
@@ -184,7 +184,7 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
     if(fs.realpathSync(target)!==path.resolve(target))throw Error("Invalid profile directory");
     await fs.promises.rm(target,{force:true,recursive:true,maxRetries:6});
   }
-  const plugin=require("./chromium.cjs").create({chrome,temporary,observe,profile,clear,launch,socket});
+  const plugin=require("./chromium.cjs").create({chrome,temporary,observe,profile,clear,launch,socket,surfaceCache});
   const instance=plugin;
   registry.set(service,{tools:[...instance.tools,...extraTools],version:instance.version,call:async(p,c)=>{
         if(instance!==plugin||activeOwner!==c.owner)throw Error("Reopen the browser after switching accounts");
@@ -204,7 +204,7 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
           return collaborate(instance,p,ctx);
         }
         const tab=p.arguments?.tab;
-        if(tab&&initial.get(tab)!==handoffs.get(tab)&&!["browser_snapshot","browser_screenshot","browser_debug","browser_element"].includes(p.name)){
+        if(tab&&initial.get(tab)!==handoffs.get(tab)&&!instance.tools.find(tool=>tool.name===p.name)?.annotations.readOnlyHint){
           const {tabs}=await instance.call({name:"browser_tabs"},ctx);
           if(tabs.some(t=>t.tab===tab&&(t.write||t.held)))return takeover();
         }

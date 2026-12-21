@@ -26,6 +26,7 @@ public final class CoreLauncher {
         CoreRuntimeState.configToken=java.util.UUID.randomUUID().toString();
         pb.environment().put("CE_CONFIG_CAP",CoreRuntimeState.configToken);
         pb.environment().put("CE_CHROMIUM_SOCKET",com.ce.ide.ui.ChromiumPanel.SOCKET);
+        pb.environment().put("CE_SURFACE_CACHE",runtime.appContext().getCacheDir().getAbsolutePath());
         return pb.start();
     }
 }

@@ -130,3 +130,96 @@ test("procfs excludes foreign UIDs, redacts argv and notices reused PIDs",async 
   const next=await sample();
   assert.deepEqual(next.added,["1-1900"]);assert.deepEqual(next.gone,["1-1700"]);
 });
+
+test("every automation tool against a temporary scheduler and cancellable local worker",{skip:process.platform!=="linux"},async t=>{
+  const storage=fs.mkdtempSync(path.join(require("node:os").tmpdir(),"ce-schedule-"));
+  t.after(()=>fs.rmSync(storage,{recursive:true,force:true}));
+  const binary=path.join(storage,"worker");
+  fs.writeFileSync(binary,"#!/bin/sh\nexec sleep 20\n",{mode:0o700});
+  const handler=require("../core/host/workbench-automations.cjs")({
+    storage,binary,workspace:()=>storage,allowed:dir=>dir===storage,projects:()=>[storage],
+    allSessions:async()=>({sessions:[{id:"main",workspace:storage,title:"example"}]})
+  });
+  const agent=require("../core/host/automation-mcp.cjs")(handler),seen=new Set();
+  async function invoke(action,args={}){
+    const name="automation_"+action;
+    const result=await agent.call({name,arguments:args});
+    assert.equal(result.error,undefined,action+" "+result.error);
+    seen.add(name);
+    return result;
+  }
+  assert.equal((await invoke("sessions")).sessions[0].threadId,"main");
+  const {id}=await invoke("create",{name:"fixture",prompt:"local test",target:"project",minutes:30});
+  assert.ok(id);
+  assert.equal((await invoke("update",{id,name:"changed"})).name,"changed");
+  assert.equal((await invoke("pause",{id})).enabled,false);
+  assert.equal((await invoke("resume",{id})).enabled,true);
+  assert.equal((await invoke("run",{id})).state,"running");
+  await invoke("cancel",{id});
+  for(let i=0;i<40&&(await invoke("view",{id})).state==="running";i++)
+    await new Promise(r=>setTimeout(r,25));
+  assert.equal((await invoke("delete",{id})).removed,id);
+  assert.deepEqual((await invoke("list")).tasks,[]);
+  assert.deepEqual(seen,new Set(agent.tools.map(t=>t.name)));
+});
+
+test("terminal tool adapter: persistent local PTY and one-shot job contract",{skip:process.platform!=="linux",timeout:15000},async t=>{
+  const {spawn,execFile}=require("node:child_process");
+  const {once}=require("node:events");
+  const {promisify}=require("node:util");
+  const context={threadId:"A",owner:"fixture",workspace:"/tmp",validate:()=>true};
+  let child,output="",job;
+  t.after(()=>{if(child&&child.exitCode==null)child.kill();});
+  // Substitute the Android socket with an isolated local receiver. Real SSH
+  // transport and host verification run separately in tests/ssh/fixture.py.
+  const agent=require("../core/host/terminal.cjs")({session:async()=>null,send:async request=>{
+    const {verb,args}=request;
+    assert.equal(request.thread,"A");
+    if(verb==="list")return {tabs:child?[1]:[]};
+    if(verb==="open"){
+      child=spawn("script",["-qefc","/bin/sh","/dev/null"],{cwd:context.workspace,env:{PATH:"/usr/bin:/bin",PS1:"$ "}});
+      child.stdout.setEncoding("utf8").on("data",s=>output+=s);
+      return {tab:1};
+    }
+    if(verb==="exec"){
+      assert.equal(args.host,"fixture");
+      assert.equal(args.command,"test-output");
+      job=promisify(execFile)("/bin/sh",["-c","printf ordinary; printf diagnostic >&2"]);
+      return {job:"test"};
+    }
+    if(verb==="result"){assert.equal(args.job,"test");return job;}
+    assert.equal(args.tab,1);
+    if(verb==="wait"||verb==="read"){
+      if(verb==="wait")for(let i=0;i<80&&!output.includes("hello-42");i++)await new Promise(r=>setTimeout(r,25));
+      return {text:output.slice(Number(args.cursor||0)),cursor:String(output.length)};
+    }
+    if(verb==="close"){
+      const closed=once(child,"close");
+      child.stdin.end("exit\n");
+      return (await closed)[0];
+    }
+    const input={input:args.text,run:args.command+"\n",key:args.key==="enter"?"\r":null}[verb];
+    assert.ok(input);
+    child.stdin.write(input);
+    return true;
+  }});
+  const seen=new Set();
+  async function call(action,args={}){
+    const name="terminal_"+action;
+    const result=await agent.call({name,arguments:args},context);
+    seen.add(name);
+    return result;
+  }
+  const {tab}=await call("open");
+  assert.deepEqual((await call("list")).tabs,[tab]);
+  await call("run",{tab,command:"n=42"});
+  await call("input",{tab,text:'echo hello-$n'});
+  await call("key",{tab,key:"enter"});
+  const {text,cursor}=await call("wait",{tab,seconds:2});
+  assert.match(text,/hello-42/);
+  assert.doesNotMatch((await call("read",{tab,cursor})).text,/hello-42/);
+  assert.equal(await call("close",{tab}),0);
+  const j=await call("exec",{host:"fixture",command:"test-output"});
+  assert.deepEqual(await call("result",j),{stdout:"ordinary",stderr:"diagnostic"});
+  assert.deepEqual(seen,new Set(agent.tools.map(t=>t.name)));
+});

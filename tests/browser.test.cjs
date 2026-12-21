@@ -285,7 +285,7 @@ test("browser submits IME, persists bookmarks and UA independently of history an
   assert.equal(host.querySelector('[aria-label="书签"]').getAttribute("aria-pressed"),"false");
   address.value="搜索词";address.dispatchEvent(new w.KeyboardEvent("keydown",{key:"Enter",cancelable:true}));
   await sleep(25);assert.equal(new URL(ops.find(q=>q.action==="navigate").url).searchParams.get("q"),"搜索词");
-  press("全屏");press("关闭标签");await sleep(25);
+  press("全屏");host.querySelector(".ce-b-tab[aria-pressed=true] button:last-child").click();await sleep(25);
   assert.equal(host.querySelector(".ce-b-footer").hidden,false);
   press("退出全屏");assert.equal(host.parentElement.classList.contains("ce-browser-full"),false);
   app.visible(false);
@@ -338,4 +338,78 @@ test("scroll acknowledgements stay on their own tab and layout",async()=>{
   for(const phase of ["move","end"])await channel.receive(Buffer.from(JSON.stringify({...q,gesture:11,phase})),
     {sendText:m=>responses.push(JSON.parse(m)),close:assert.fail});
   assert.deepEqual(responses,[{id:11,status:"pending"},{id:11,status:"moved"}]);
+});
+
+test("Live Chromium checks every shared document tool and verifies effects",
+{skip:!process.env.CHROME,timeout:40000},async t=>{
+  const directory=fs.mkdtempSync(path.join(require("node:os").tmpdir(),"ce-host-"));
+  let starts=0;
+  const registry=new Map();
+  const server=require("node:http").createServer((q,r)=>r.end("<!doctype html><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>fixture</title><body style=\"height:3800px\"><input id=\"entry\" aria-label=\"Search\" style=\"height:50px;width:160px\"><button>OK</button><p>Shared</p>"));
+  server.listen(0,"127.0.0.1");
+  await once(server,"listening");
+  const cfg={directory,registry,chrome:process.env.CHROME,temporary:path.join(directory,"temp"),launch:require("./fixtures/pipe.cjs").launch,accountId:()=>"owner",
+    observe:()=>starts++,session:async id=>id==="A"?{workspace:directory,title:"Parent"}:id==="child"?{workspace:directory,parentThreadId:"A",agentNickname:"Reader"}:null};
+  const browser=createBrowserHost(cfg);
+  t.after(async()=>{await browser.ui({action:"clear"});server.close();fs.rmSync(directory,{recursive:true,force:true,maxRetries:8});});
+  assert.equal((await browser.ui({action:"list"})).state,"ready");
+  const entry=registry.get("android_browser");
+  assert.ok(entry.tools.length>0);
+  assert.equal(entry.version,require("../core/host/chromium.cjs").create({}).version);
+  assert.equal(starts,0);
+  const url="http://127.0.0.1:"+server.address().port;
+  async function openFixture(settings={}){
+    const opened=await browser.ui({action:"open",url,interactive:true,...settings});
+    assert.equal(opened.error,undefined);
+    for(let n=0;n<80;n++){
+      const tab=(await browser.ui({action:"list"})).tabs.find(t=>t.tab===opened.tab);
+      if(tab?.url===url+"/"&&!tab.loading&&tab.title==="fixture")return opened;
+      await sleep(50);
+    }
+    assert.fail("Fixture navigation did not finish on "+opened.tab);
+  }
+  await openFixture();
+  const p=(await browser.ui({action:"list"})).tabs[0];
+  const info={tab:p.tab,version:p.version};
+  await browser.ui({...info,action:"share",threadId:"A",write:true,debug:true});
+  const invoke=(threadId,name,args={})=>entry.call({name:"browser_"+name,arguments:args},
+    {threadId,owner:"owner",workspace:directory,validate:()=>true});
+  const seen=new Set();
+  const runTool=async(name,args={})=>{
+    const result=await invoke("A",name,{...info,...args});
+    seen.add("browser_"+name);
+    return result;
+  };
+  const selector="#entry";
+  const snap=await runTool("snapshot");
+  const input=snap.content.controls.find(c=>c.tag==="INPUT");
+  assert.ok(input);
+  const point={x:Math.round(input.x),y:Math.round(input.y)};
+  const picked=await browser.ui({...info,action:"pick",...point});
+  assert.equal((await runTool("element",{ref:picked.element.ref})).element.tag,"input");
+  assert.ok((await runTool("screenshot")).content[0].data.length>100);
+  assert.equal((await runTool("click",point)).status,"confirmed");
+  assert.equal((await runTool("input",{text:"中文测试"})).status,"confirmed");
+  assert.equal((await runTool("evaluate",{expression:"Promise.resolve(document.querySelector('#entry').value)"})).value,"中文测试");
+  await runTool("key",{key:"Backspace"});
+  assert.equal((await runTool("evaluate",{expression:"document.querySelector('#entry').value"})).value,"中文测");
+  const style=await runTool("styles",{selector});
+  assert.ok(style.rect.width>0&&style.value.display);
+  const ax=await runTool("accessibility",{selector});
+  assert.equal(ax.nodes[0].role,"textbox");
+  await runTool("evaluate",{expression:"console.warn('fixture');fetch('/echo').then(r=>r.status)"});
+  const debug=await runTool("debug");
+  assert.ok(debug.diagnostics.metrics.length>0&&debug.diagnostics.viewport.clientWidth>0);
+  assert.ok(debug.diagnostics.events.some(v=>v.status===200)&&debug.diagnostics.events.some(v=>v.console==="warning"));
+  const scroll=await runTool("scroll",{delta:210});
+  assert.ok(scroll.delta>0,JSON.stringify(scroll));
+  const held=(await browser.ui({action:"take",...info})).tabs.find(v=>v.tab===info.tab);
+  assert.equal((await runTool("input",{text:"blocked"})).executed,false);
+  assert.ok((await runTool("styles",{selector})).rect.width);
+  await browser.ui({action:"resume",...info,controlRevision:held.controlRevision});
+  const nav=await runTool("navigate",{url:url+"/next"});
+  assert.equal(nav.status,"confirmed");
+  assert.ok((await invoke("A","tabs")).tabs.length>0);
+  seen.add("browser_tabs");
+  assert.deepEqual(seen,new Set(require("../core/host/chromium.cjs").create({}).tools.map(v=>v.name)));
 });

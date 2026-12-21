@@ -145,10 +145,14 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   await run('document.querySelector("#take").click();rows[1][6]=true;rows[1][13]="user";rows[1][14]=2;emit("tabs",rows)');
   await waitFor('document.querySelector("#take").textContent==="交还 AI"');
   assert.equal(await run('!document.querySelector(".xterm-helper-textarea").readOnly&&packets.some(p=>p.type==="take")'),true);
-  await run('touch("touchstart",230);touch("touchend");rows[1][5]=true;rows[1][10]=true;rows[1][11]=false;rows[1][12]=-1;emit("tabs",rows);emit("active",false);emit("status","断线")');
+  await run('touch("touchstart",230);touch("touchend")');
+  await waitFor('keyboardFocus===1&&packets.some(p=>p.type==="keyboard"&&p.handoff===2)&&paper.hidden');
+  await run('touch("touchstart",150);touch("touchmove",260);touch("touchend")');
+  await waitFor('!paper.hidden');
+  await run('rows[1][5]=true;rows[1][10]=true;rows[1][11]=false;rows[1][12]=-1;emit("tabs",rows);emit("active",false);emit("status","断线")');
   await waitFor('document.querySelector("#workspace").textContent==="已断开"');
-  assert.equal(await run('document.querySelector("#details").textContent==="接回" && document.querySelector("#take").hidden && document.querySelector("#end").textContent==="关闭"'),true);
-  assert.equal(await run('paper.textContent.includes("retained output")&&document.querySelector("#status").getBoundingClientRect().top>=document.querySelector("#terminal").getBoundingClientRect().bottom'),true);
+  assert.equal(await run('document.querySelector("#detailLabel").textContent==="接回" && document.querySelector("#take").hidden && document.querySelector("#end").textContent==="关闭"'),true);
+  assert.equal(await run('paper.textContent.includes("live rows")&&document.querySelector("#status").getBoundingClientRect().top>=document.querySelector("#terminal").getBoundingClientRect().bottom'),true);
   for(const width of [240,288,320,375,768]){
     await resize(width);
     assert.equal(await run('["left","down","up","right"].every(k=>fits(document.querySelector("[data-key="+k+"]"),document.querySelector("#keys")))'),true,"arrows "+width);
@@ -173,6 +177,7 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     const tabs = [];
     window.fetch = async (url,req={})=>{
       const input=JSON.parse(req.body||"{}");
+      if(input.action==="close")tabs.splice(tabs.findIndex(t=>t.tab===input.tab),1);
       if(input.action==="open") {
         const id="B"+(tabs.length+1);
         tabs.push({tab:id,version:id,url:"about:blank",grants:[],title:"很长的网页标题，测试横向标签定位 "+id});
@@ -259,7 +264,10 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     await resize(width);
     assert.equal(await run(`(()=>{
       const tab=selected().getBoundingClientRect(), box=rail.getBoundingClientRect();
-      return tab.width>0 && tab.left>=box.left-1 && tab.right<=box.right+1 &&
+      const forward=host.querySelector(".ce-b-forward");
+      return selected().firstChild.offsetWidth>=34 && forward.offsetWidth>0 && forward.previousElementSibling.offsetWidth>0 &&
+        rail.querySelectorAll(".ce-b-tab>button:last-child").length===4 &&
+        host.querySelector(".ce-b-state").parentNode===rail.parentNode && tab.width>0 && tab.left>=box.left-1 && tab.right<=box.right+1 &&
         host.scrollWidth<=host.clientWidth && [...buttons].every(b=>b.offsetWidth>=44 && b.offsetHeight>=44) &&
         [...host.querySelectorAll(".ce-b-row>button")].every(b=>b.getBoundingClientRect().right<=innerWidth+1);
     })()`),true,"browser "+width);
@@ -334,7 +342,7 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   `);
   await waitFor('surface.width===360&&surface.style.pointerEvents===""');
   assert.equal(await run('surface.getContext("2d").getImageData(0,0,1,1).data[1]'),102);
-  assert.equal(await run('host.querySelector(".ce-b-state").innerText.split("可操作").length'),2);
+  assert.equal(await run('host.querySelector(".ce-b-footer").innerText.split("可操作").length'),2);
   for(const height of [420,812,420,812]){
     const before=await run("resizedPage.layout");
     await call("Emulation.setDeviceMetricsOverride",{width:375,height,deviceScaleFactor:1,mobile:true});
@@ -359,6 +367,9 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   await waitFor('host.querySelector(".ce-b-state").innerText.includes("交还 AI")&&!host.querySelector("form input").readOnly');
   await run('press("交还 AI")');
   await waitFor('host.querySelector("form input").readOnly');
+  assert.equal(await run('rail.children[3].lastChild.disabled'),true);
+  await run('rail.children[1].lastChild.click()');
+  await waitFor('rail.children.length===3&&selected().dataset.tab==="B4"&&!tabs.some(t=>t.tab==="B2")');
   await run('blocked=true;buttons[1].click();buttons[3].click()');
   assert.equal(await run('surface.width===360&&surface.style.pointerEvents==="none"'),true);
   await waitFor('surface.style.pointerEvents===""');

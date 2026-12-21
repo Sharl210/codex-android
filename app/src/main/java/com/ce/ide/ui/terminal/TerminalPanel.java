@@ -81,7 +81,10 @@ public final class TerminalPanel {
 
     public void hide() {
         if (web == null || closed) return;
-        if(current!=null&&current.owner==this)current.owner=null;
+        if(current!=null&&current.owner==this){
+            synchronized(current){current.owner=null; current.suspended=this;}
+            send("active",false);
+        }
         if(web.hasFocus())((android.view.inputmethod.InputMethodManager)host.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(web.getWindowToken(),0);
         web.clearFocus();
         web.setVisibility(android.view.View.INVISIBLE);
@@ -267,6 +270,11 @@ public final class TerminalPanel {
         web.loadUrl(INDEX);
     }
 
+    private boolean acceptsKeyboard(Tab tab, long stamp) {
+        return !closed && web != null && web.isShown() && current == tab && tab != null
+                && tab.owner == this && tab.active && !tab.ended && tab.access.manualWritable(stamp);
+    }
+
     private void receive(String raw) {
         if(raw==null||raw.length()>INPUT_LIMIT+128&&!raw.startsWith("{\"type\":\"copy\""))return;
         try {
@@ -300,6 +308,21 @@ public final class TerminalPanel {
                     geometryReady = true;
                     startWhenReady();
                     break;
+                case "keyboard": {
+                    Tab target = current;
+                    long stamp = packet.optLong("handoff", -1);
+                    if (!acceptsKeyboard(target, stamp) || packet.optInt("id") != target.id) break;
+                    web.setFocusableInTouchMode(true);
+                    web.requestFocus();
+                    web.post(() -> {
+                        if (acceptsKeyboard(target, stamp) && web.hasFocus()) {
+                            android.view.inputmethod.InputMethodManager ime =
+                                host.getSystemService(android.view.inputmethod.InputMethodManager.class);
+                            if (ime != null) ime.showSoftInput(web, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+                        }
+                    });
+                    break;
+                }
                 case "input":
                     if (current == null || packet.optInt("id") != current.id || !current.active) return;
                     byte[] data = packet.optString("data").getBytes(StandardCharsets.UTF_8);
@@ -371,11 +394,15 @@ public final class TerminalPanel {
                     if(current!=null)permissions(current);
                     break;
                 case "take":
-                    if(current!=null&&current.id==packet.optInt("id"))current.take(false);
+                    if(current!=null&&current.id==packet.optInt("id")&&!current.ended
+                            &&packet.optLong("handoff",-1)==current.access.handoff())current.take(false);
+                    renderTabs();
                     break;
                 case "resume":
-                    if(current!=null&&current.id==packet.optInt("id")&&!current.ended&&current.access.resume())
+                    if(current!=null&&current.id==packet.optInt("id")&&!current.ended
+                            &&packet.optLong("handoff",-1)==current.access.handoff()&&current.access.resume())
                         current.log(tr("已交还 AI","AI control restored"));
+                    renderTabs();
                     break;
                 case "scrollback":
                     if(current!=null&&current.id==packet.optInt("id"))current.inspect(packet.optInt("offset"),packet.optLong("request"));
@@ -441,18 +468,33 @@ public final class TerminalPanel {
                 }catch(Exception e){main.post(()->{if(!tab.closed)tab.log(tr("未找到共享对话","No matching chat"));});}
             });
         }
-        if (current != null) current.owner = null;
+        // Reopening the same WebView keeps xterm's screen, input modes and scroll position.
+        boolean resume;
+        synchronized(tab){
+            resume = current == tab && tab.suspended == this && tab.owner == null && tab.cursor >= tab.first;
+            tab.suspended = null;
+            tab.owner = this;
+            if(resume){
+                tab.pending.clear();
+                long next = tab.first;
+                for(byte[] part : tab.history) if(next++ >= tab.cursor) tab.pending.add(part);
+            }
+        }
+        if (current != null && current != tab) current.owner = null;
         current = tab;
         lastViewed.put(tab.workspace,tab);
         tabs.remove(tab);
         tabs.add(tab);
-        tab.owner = this;
         tab.requestedSize = geometry;
-        send("reset", tab.id);
+        if(!resume)send("reset", tab.id);
         send("follow",host.getSharedPreferences("terminal",0).getBoolean("follow",true));
         renderTabs();
         send("status", tab.lastStatus);
-        send("active", tab.active);
+        send("active", tab.active&&!tab.ended);
+        if(resume){
+            synchronized(tab){if(!tab.inFlight)tab.pump();}
+            return;
+        }
         synchronized (tab) { tab.pending.clear(); tab.pending.addAll(tab.history); tab.cursor = tab.first; tab.replayEnd = tab.first + tab.history.size(); tab.inFlight = false; }
         tab.pump();
         tab.start();
@@ -504,6 +546,7 @@ public final class TerminalPanel {
         final java.util.ArrayDeque<byte[]> history = new java.util.ArrayDeque<>();
         final java.util.ArrayDeque<byte[]> pending = new java.util.ArrayDeque<>();
         int bytes;
+        TerminalPanel suspended;
         long first, cursor, replayEnd;
         boolean inFlight, scheduled;
 
@@ -700,7 +743,7 @@ public final class TerminalPanel {
             while (bytes > 512 * 1024) {
                 bytes -= history.remove().length;
                 first++;
-                if(cursor<first){pending.poll();cursor=first;}
+                if(cursor<first){suspended=null;pending.poll();cursor=first;}
             }
             if (owner!=null && !scheduled && !inFlight) {
                 scheduled = true;
@@ -1363,6 +1406,7 @@ public final class TerminalPanel {
         closed = true;
         main.removeCallbacksAndMessages(null);
         if (current != null && current.owner == this) current.owner = null;
+        for(Tab tab:tabs)if(tab.suspended==this)tab.suspended=null;
         if (channel != null) {
             try {
                 channel.close();

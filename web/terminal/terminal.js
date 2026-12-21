@@ -41,7 +41,8 @@
   const fit = new FitAddon.FitAddon();
   let tabId;
   const tabs = document.getElementById("tabs");
-  let connectionTimer;
+  const keyboard=document.getElementById("keyboard");
+  let connectionTimer,stripKey;
   function connectingSince(ms,zh){
     clearInterval(connectionTimer);
     if(ms==null)return;
@@ -91,7 +92,8 @@
     term.textarea.readOnly=!value;
     term.textarea.inputMode=value?"text":"none";
     term.options.disableStdin = !value;
-    keys.querySelectorAll("button").forEach(button => { button.disabled = !value; });
+    keyboard.disabled=!value;
+    keys.querySelectorAll("[data-key],[data-control]").forEach(button => { button.disabled = !value; });
     if (!value) {
       setCtrl(false);
       resetInput();
@@ -197,6 +199,7 @@
     const zh=language.startsWith("zh");
     document.getElementById("copy").textContent=zh?"复制":"Copy";
     document.getElementById("selectAll").textContent=zh?"全选":"Select all";
+    keyboard.setAttribute("aria-label",zh?"打开键盘":"Show keyboard");
     latest.title=zh?"回到底部":"Jump to bottom";
     fullIcon(false);
     keys.setAttribute("aria-label", copy.keys);
@@ -215,7 +218,7 @@
         configure(packet.data);
         break;
       case "reset":
-        connectingSince(null);generation++;replaying=false;retain();
+        connectingSince(null);stripKey=null;generation++;replaying=false;retain();
         if(reader){positions.set(tabId,reader);}
         clearWait();endedTab=false;remoteTab=false;metrics=null;
         reader=positions.get(packet.data)||null;
@@ -250,7 +253,7 @@
         const zh = document.documentElement.lang.startsWith("zh");
         const buttons = [];
         const current=packet.data.find(row=>row[0]===tabId);
-        const locked=current?.[13]==="ai";
+        const locked=current?.[13]==="ai"&&!current[5];
         if(locked!==watching||handoff!==(current?.[14]||0)){
           watching=locked;handoff=current?.[14]||0;
           resetInput();setActive(active);
@@ -261,6 +264,9 @@
           !document.hidden&&document.activeElement!==term.textarea&&performance.now()>quiet)send("select",{id:next[0]});
         seen=Math.max(seen||0,...packet.data.map(row=>row[9]||0));
         for(const id of positions.keys())if(!packet.data.some(row=>row[0]===id))positions.delete(id);
+        const signature=JSON.stringify(packet.data.map(row=>row.slice(0,15)));
+        if(!switched&&signature===stripKey)break;
+        stripKey=signature;
         for (const [id, shared, busy, label, writer, ended, paused, activity, persistent, , remote, connected, exit, owner] of packet.data.sort((a,b) => a[0]-b[0])) {
           const btn = document.createElement("button");
           const endedLabel=remote&&exit<0?(zh?"已断开":"Disconnected"):(zh?"已结束":"Ended");
@@ -285,15 +291,16 @@
             end.disabled=watching&&!ended;
             end.onclick=()=>{clearPick();send(cancel?"cancelConnect":"end",{id});};
             end.textContent=cancel?(zh?"取消":"Cancel"):ended?(zh?"关闭":"Close"):(zh?"结束":"End");
-            document.getElementById("details").textContent=ended&&remote?
+            document.getElementById("detailLabel").textContent=ended&&remote?
               (persistent?(zh?"接回":"Reattach"):(zh?"重连":"Reconnect")):(zh?"详情":"Details");
             document.getElementById("share").hidden=!!ended;
             const take=document.getElementById("take");
             take.hidden=!!ended||connecting||!shared||(!writer&&!paused);
-            take.textContent=paused?(zh?"交还 AI":"Resume AI"):(zh?"接手":"Take over");
-            take.onclick=()=>{clearPick();send(paused?"resume":writer?"take":"share");};
+            take.textContent=paused?(zh?"交还 AI":"Resume AI"):watching?(zh?"接手":"Take over"):(zh?"锁定":"Lock");
+            take.title=paused?(zh?"允许 AI 操作":"Allow AI input"):(zh?"仅我可以输入，AI 仍可查看":"Keep AI in read-only mode");
+            take.onclick=()=>{clearPick();send(paused?"resume":writer?"take":"share",{handoff});};
             const input = document.getElementById("workspace");
-            input.textContent = ended?endedLabel:connecting?(zh?"正在连接":"Connecting"):paused?(zh?"我已接手":"In control"):watching?(busy?(zh?"AI 操作中":"AI active"):(zh?"AI 控制":"AI control")):writer?(zh?"我在操作":"Manual"):activity||label;
+            input.textContent = ended?endedLabel:connecting?(zh?"正在连接":"Connecting"):paused?(zh?"我已接手":"In control"):watching?(busy?(zh?"AI 操作中":"AI active"):(zh?"AI 控制":"AI control")):writer?(zh?"可输入":"Manual"):(zh?"手动":"Manual");
             connectingSince(connecting&&remote?current[15]||0:null,zh);
             input.title = input.textContent;
           }
@@ -358,7 +365,7 @@
   extent.append(layer);scrollport.append(extent);viewport.append(scrollport);
   // The transparent viewport takes native touch and momentum even at the live prompt.
   // Native scroll coordinates cover only rows available for paint.
-  let nativeTop=0,nativeScroll=false,nativeHeight=0;
+  let nativeTop=0,nativeScroll=false,nativeHeight=0,lastMotion=-Infinity;
   function anchor(){
     const h=height(),b=term.buffer.active;
     const lines=reader?Math.max(0,reader.lines.length-term.rows):b.baseY;
@@ -366,7 +373,7 @@
     const size="calc(100% + "+nativeHeight+"px)";
     if(extent.style.height!==size)extent.style.height=size;
     const top=(reader?.top??lines)*h;
-    if(Math.abs(nativeTop-top)>.6||!reader){
+    if(Math.abs(nativeTop-top)>.6){
       scrollport.scrollTop=top;
       nativeTop=scrollport.scrollTop;
     }
@@ -374,14 +381,15 @@
   scrollport.addEventListener("scroll",()=>{
     const pos=scrollport.scrollTop,dy=pos-nativeTop;
     nativeTop=pos;
-    if(!dy)return;
+    if(Math.abs(dy)<.6)return;
+    lastMotion=performance.now();
     if(finger){clearTimeout(finger.timer);finger.moved=true;}
     nativeScroll=true;
     try{scrolled(dy);}finally{nativeScroll=false;}
   },{passive:true});
   scrollport.addEventListener("click",e=>{e.preventDefault();e.stopPropagation();});
   const followButton=document.createElement("button");
-  followButton.id="follow";keys.after(followButton);
+  followButton.id="follow";keys.append(followButton);
   let finger=null,inertia=0,reader=null,range=null,tmux=false,waiting=false;
   let follow=true,quiet=0,seen=null;
   followButton.onclick=()=>{
@@ -475,21 +483,31 @@
     stopScroll();clearWait();reader=null;clearPick();term.scrollToBottom();
   }
   latest.onclick=bottom;
+  function openKeyboard(){
+    if(!active||watching||endedTab)return;
+    if(reader)bottom();
+    term.focus();
+    send("keyboard",{handoff});
+  }
+  keyboard.onclick=openKeyboard;
   let adjusting=false;
   const handles=[0,1].map(index=>{
     const handle=document.createElement("button");
     handle.className="ce-handle"+(index?"":" ce-start");handle.hidden=true;
     handle.setAttribute("aria-label",index?"选区终点":"选区起点");
     selection.after(handle);
+    let dx,dy;
     handle.onpointerdown=e=>{
       e.preventDefault();e.stopPropagation();stopScroll();adjusting=true;
+      dx=handle.anchorX-e.clientX;
+      dy=handle.anchorY-e.clientY;
       handle.setPointerCapture(e.pointerId);selection.hidden=true;
     };
     handle.onpointermove=e=>{
       if(!reader||!range||!handle.hasPointerCapture(e.pointerId))return;
-      const at=cell(e.clientX,e.clientY+(index?-12:12));
+      const at=cell(e.clientX+dx,e.clientY+dy);
       range=index?[range[0],Math.max(range[0]+1,at+1)]:[Math.min(range[1]-1,at),range[1]];
-      paint();
+      queuePick();
     };
     handle.onlostpointercapture=()=>{adjusting=false;locateSelection();};
     return handle;
@@ -505,7 +523,9 @@
     handles.forEach((v,i)=>{
       const point=i?b:a;
       v.hidden=point.y<boxRect.top-2||point.y>boxRect.bottom+2;
-      v.style.left=Math.max(0,Math.min(innerWidth-44,point.x-22))+"px";
+      v.anchorX=point.x+(i?-1:1);
+      v.anchorY=point.y+(i?-h/2:h/2);
+      v.style.left=Math.max(12,Math.min(innerWidth-56,point.x-22))+"px";
       v.style.top=Math.max(0,Math.min(innerHeight-44,point.y-(i?10:34)))+"px";
     });
     selection.hidden=adjusting||b.y<boxRect.top||a.y>boxRect.bottom;
@@ -516,7 +536,15 @@
     selection.style.top=top+"px";
     selection.style.left=Math.max(6,Math.min(innerWidth-width-6,(a.x+b.x-width)/2))+"px";
   }
-  function clearPick(){term.clearSelection();range=null;selection.hidden=true;adjusting=false;paint();}
+  let pickFrame=0;
+  function queuePick(){
+    if(!pickFrame)pickFrame=requestAnimationFrame(()=>{pickFrame=0;paint();});
+  }
+  function clearPick(){
+    const redraw=range||!reader&&!layer.hidden;
+    term.clearSelection();range=null;selection.hidden=true;adjusting=false;
+    if(redraw)paint();
+  }
   selection.onpointerdown=e=>e.preventDefault();
   term.onSelectionChange(()=>{if(!range)selection.hidden=!term.hasSelection();});
   function slice(line,start,end){
@@ -553,11 +581,19 @@
     const r=box(),cols=reader?.cols||term.cols;
     const row=Math.min((reader?.lines.length||term.rows)-1,Math.max(0,Math.floor((y-r.top)/height()+(reader?.top||0))));
     const col=Math.min(cols-1,Math.max(0,Math.floor((x-r.left)*term.cols/r.width)));
-    return row*cols+col;
+    if(!reader)return row*cols+col;
+    const line=readLine(row);
+    let xCell=Math.min(col,Math.max(0,lineWidth(line)-1));
+    if(xCell&&line.getCell?.(xCell)?.getWidth()===0)xCell--;
+    return row*cols+xCell;
+  }
+  function lineWidth(line){
+    if(typeof line==="string")return Array.from(line.trimEnd()).length;
+    return line.getTrimmedLength?.()??line._line?.getTrimmedLength?.()??line.length;
   }
   function select(start,count){
     if(!reader)term.select(start%term.cols,Math.floor(start/term.cols),count);
-    else{range=[start,start+count];paint();}
+    else{range=[start,start+count];if(adjusting)queuePick();else paint();}
     selection.hidden=adjusting;
   }
   function stopScroll(){
@@ -596,7 +632,8 @@
   function drawRow(line,i,h,unit){
     const div=document.createElement("div");
     div.style.height=h+"px";
-    const [a,b]=range?bounds(i):[0,0];
+    const [a,endCell]=range?bounds(i):[0,0];
+    const b=range?Math.min(endCell,lineWidth(line)):0;
     let fg,bg,marked,span,start=0,content="";
     const scratch=term.buffer.active.getNullCell();
     const finish=end=>{
@@ -645,21 +682,35 @@
     if(!nativeScroll)anchor();
     const {h,unit}=measure(),top=Math.floor(reader.top);
     const limit=reader.lines.length,bottom=Math.min(limit,top+term.rows+1);
-    const reset=reader.first==null||reader.first<0||reader.pick!==range||
+    const reset=reader.first==null||reader.first<0||
       reader.h!==h||reader.unit!==unit||reader.rows!==term.rows;
     if(reset){
       layer.replaceChildren();
       Object.assign(reader,{first:top,end:top,pick:range,h,unit,rows:term.rows,origin:top});
       layer.style.lineHeight=h+"px";
     }
-    if(layer.hidden){viewport.classList.add("reading");layer.hidden=latest.hidden=false;}
+    if(reader.pick!==range){
+      const old=reader.pick;
+      reader.pick=range;
+      for(let i=reader.first;i<reader.end;i++){
+        const row=i*reader.cols;
+        const from=r=>r?Math.max(0,r[0]-row):0,to=r=>r?Math.min(reader.cols,r[1]-row):0;
+        if((from(old)>=to(old)&&from(range)>=to(range))||
+            (from(old)===from(range)&&to(old)===to(range)))continue;
+        const div=drawRow(readLine(i),i,h,unit);
+        div.style.top=(i-reader.origin)*h+"px";
+        layer.children[i-reader.first].replaceWith(div);
+      }
+    }
+    if(layer.hidden){viewport.classList.add("reading");layer.hidden=false;}
+    latest.hidden=reader.top>=Math.max(0,limit-term.rows)-.01&&!reader.loaded;
     // Position the virtual slice in document space. The compositor moves it between paints.
     if(reset||!nativeScroll){
       layer.style.top=nativeTop+"px";
       layer.style.transform="translate3d(0,"+((reader.origin-reader.top)*h)+"px,0)";
     }
     if(!reset&&(reader.first===0||top>=reader.first+2)&&(reader.end===limit||bottom<=reader.end-2))return;
-    const pad=Math.min(14,Math.ceil(term.rows/3));
+    const pad=Math.min(28,Math.ceil(term.rows*.65));
     const start=Math.max(0,top-pad),end=Math.min(limit,bottom+pad);
     while(reader.first<start&&reader.first<reader.end){
       layer.firstChild.remove();reader.first++;
@@ -740,12 +791,13 @@
       waiting=true;
       const cached=warm?.offset===reader.loaded&&performance.now()-warm.at<12000?warm:null;
       warm=null;
-      if(cached?.data)loadPage(cached.data);
-      else if(!cached)send("scrollback",{offset:reader.loaded,request:++pageRequest});
+      // Pending warm requests already carry the active pageRequest.
       waitTimer=setTimeout(()=>{
         clearWait();
         if(reader&&active)showStatus(document.documentElement.lang.startsWith("zh")?"读取历史超时，滑动重试":"Scroll to retry history");
       },12000);
+      if(!cached)send("scrollback",{offset:reader.loaded,request:++pageRequest});
+      else if(cached.data)queueMicrotask(()=>loadPage(cached.data));
     }
     if(dy>0&&top*height()>=Math.max(0,reader.lines.length-term.rows)*height()-.6){bottom();return;}
     if(top<0&&endedTab&&remoteTab&&reader.top>0)showStatus(document.documentElement.lang.startsWith("zh")?"已到本机记录开头，重连可读取远程历史":"Start of local history. Reconnect for more.");
@@ -754,7 +806,7 @@
   }
   viewport.addEventListener("contextmenu",e=>e.preventDefault(),true);
   viewport.addEventListener("touchstart",e=>{
-    const stopped=!!inertia||!!reader;
+    const stopped=!!inertia||!!range||term.hasSelection()||performance.now()-lastMotion<70;
     stopScroll();
     e.stopImmediatePropagation();
     if(!e.isTrusted&&e.cancelable)e.preventDefault();
@@ -792,7 +844,7 @@
       select(start,Math.abs(end-f.start)+1);
       return;
     }
-    if(!f.moved&&Math.hypot(x-f.x,y-f.y)<4)return;
+    if(!f.moved&&Math.hypot(x-f.x,y-f.y)<7)return;
     if(!f.moved&&(range||term.hasSelection()))clearPick();
     clearTimeout(f.timer);f.moved=true;
     if(f.native){
@@ -812,9 +864,9 @@
     if(f.start!=null){adjusting=false;locateSelection();return;}
     if(f.start==null&&!f.moved){
       const end=e.changedTouches?.[0];
-      const tap=!end||Math.hypot(end.clientX-f.x,end.clientY-f.y)<4;
+      const tap=!end||Math.hypot(end.clientX-f.x,end.clientY-f.y)<7;
       clearPick();
-      if(active&&!watching&&!endedTab&&tap&&!f.stopped&&!reader&&performance.now()-f.time<420)term.focus();
+      if(tap&&!f.stopped&&performance.now()-f.time<420)openKeyboard();
       return;
     }
     if(f.native||!reader||f.start!=null||performance.now()-f.time>100)return;
@@ -841,6 +893,8 @@
   keys.addEventListener("click", event => {
     const button = event.target.closest("button");
     if (!active || watching || !button) return;
+    if(!button.dataset.key&&!button.dataset.control)return;
+    if(reader)bottom();
     const name = button.dataset.key;
     if (button.dataset.control) setCtrl(!ctrl);
     else if (arrows[name]) input((term.modes.applicationCursorKeysMode ? "\x1bO" : "\x1b[") + arrows[name]);
