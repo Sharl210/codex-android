@@ -203,6 +203,9 @@ test("press opens before release, reorder makes a full gap, cancel leaves the li
     await wait(1);
     assert(opened?.items.length);
     assert.equal(menu,opened);
+    assert.equal(opened.allowClose(),false);
+    pointer(doc.body,"down",360);
+    assert.equal(opened.allowClose(),true);
     w.__ceCloseThreadActions();
   }
   pointer(row,"down",70);
@@ -470,4 +473,39 @@ test("temporary side chat reuses child across a failed sync and injects only onc
   start();start();
   await wait(500);
   assert.deepEqual([forks,sync,mount,injected],[1,2,1,1]);
+});
+
+test("side chat recovery in manager without a DOM uses the captured turn boundary",async ()=>{
+  const recovery={};
+  const src=read("web/__ce_recover_fork.js").replaceAll("window.__ce","ceRecovery.__ce");
+  require("node:vm").runInNewContext(src,{ceRecovery:recovery,TextEncoder});
+  const sent=[];
+  const result=await recovery.__ceRecoverFork({threadId:"parent",ephemeral:true,threadSource:"side_chat"},async(method,params)=>{
+    sent.push(method);
+    if(method==="thread/start")return {thread:{id:"temporary",ephemeral:true}};
+    assert.equal(params.threadId,"temporary");
+  },{prefix:[{type:"message",role:"user",content:[{type:"input_text",text:"current"}]}]});
+  assert.equal(result.thread.id,"temporary");
+  assert.deepEqual(sent,["thread/start","thread/inject_items"]);
+});
+
+test("side chat bridge works without desktop configuration and rejects a replaced route",async ()=>{
+  const src=fragment(read("build/tools/patch_workbench_webview.py"),"async create({lastTurnId}","history: async");
+  const parent="parent",routes=new Map(),seen=[];
+  const scope={get(){return null;},value:{pathname:"/local/parent"}};
+  const modules={V0vl:{},GaA7:{},ybHr:{I:()=>"side instructions"},HScd:{y:async(s,host,p)=>{
+    assert.equal(host,"local");assert.equal(s,scope);seen.push(p);
+    return {conversationId:"child",ephemeral:true,synchronization:{status:"complete"}};
+  }}};
+  const bridge=Function("scope","parent","routes","n","l","const bridge={"+src+"}; return bridge;")(
+    scope,parent,routes,k=>modules[k],{});
+  routes.set(parent,bridge);
+  const result=await bridge.create({lastTurnId:"turn"},{cwd:"/demo",model:"fixture"});
+  assert.equal(result.persistent,false);
+  assert.equal(seen[0].lastTurnId,"turn");
+  assert.deepEqual(seen[0].workspaceRoots,["/demo"]);
+  assert.equal(seen[0].developerInstructions,"side instructions");
+  routes.delete(parent);
+  await assert.rejects(bridge.create({},{cwd:"/demo"}),{ceStage:"context"});
+  assert.equal(seen.length,1);
 });

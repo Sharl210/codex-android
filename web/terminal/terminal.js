@@ -137,17 +137,23 @@
   }
 
   function geometry() {
-    clearTimeout(frame);
-    frame = setTimeout(() => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
       if (!port || viewport.clientWidth < 24 || viewport.clientHeight < 16) return;
+      retain();
       fit.fit();
-      clearPick();paint();
+      metrics=null;
+      if(reader){
+        reader.first=-1;
+        reader.top=Math.min(reader.top,Math.max(0,reader.lines.length-term.rows));
+      }
+      clearPick();
       const { cols, rows } = term;
       const signature = cols + "x" + rows;
       if (signature === lastGeometry) return;
       lastGeometry = signature;
       send("resize", { cols, rows });
-    },lastGeometry?110:0);
+    });
   }
 
   function configure(data) {
@@ -183,7 +189,9 @@
         configure(packet.data);
         break;
       case "reset":
+        retain();
         if(reader){reader.nodes=null;positions.set(tabId,reader);}
+        clearWait();endedTab=false;remoteTab=false;metrics=null;
         reader=positions.get(packet.data)||null;
         positions.delete(packet.data);
         if(reader)reader.first=-1;
@@ -196,7 +204,7 @@
         follow=!!packet.data;followButton.setAttribute("aria-pressed",String(follow));
         break;
       case "scrollback":
-        loadPage(packet.data);
+        if(waiting&&reader)loadPage(packet.data);
         break;
       case "fullscreen":fullIcon(packet.data);break;
       case "tabs": {
@@ -212,31 +220,40 @@
           !document.hidden&&document.activeElement!==term.textarea&&performance.now()>quiet)send("select",{id:next[0]});
         seen=Math.max(seen||0,...packet.data.map(row=>row[9]||0));
         for(const id of positions.keys())if(!packet.data.some(row=>row[0]===id))positions.delete(id);
-        for (const [id, shared, busy, label, writer, ended, paused, activity, persistent] of packet.data.sort((a,b) => a[0]-b[0])) {
+        for (const [id, shared, busy, label, writer, ended, paused, activity, persistent, , remote, connected, exit] of packet.data.sort((a,b) => a[0]-b[0])) {
           const btn = document.createElement("button");
-          btn.textContent = "#" + id + (ended ? (zh?" · 已结束":" · Ended") : writer ? " · AI" : "") + " · " + label;
+          const endedLabel=remote&&exit<0?(zh?"已断开":"Disconnected"):(zh?"已结束":"Ended");
+          btn.textContent = "#" + id + (ended ? " · "+endedLabel : writer ? " · AI" : "") + " · " + label;
           btn.title = btn.textContent;
-          btn.classList.toggle("busy", busy);
+          btn.classList.toggle("busy", busy&&!ended);
           btn.setAttribute("aria-pressed", String(tabId === id));
           btn.onclick = () => send("select", {id});
           buttons.push(btn);
           if (id === tabId) {
             document.getElementById("share").setAttribute("aria-pressed", String(shared));
             document.getElementById("share").textContent = shared ? (zh?"已共享":"Shared") : (zh?"共享":"Share");
-            tmux=persistent;
+            endedTab=!!ended;remoteTab=!!remote;tmux=!!persistent&&!ended;
+            const connecting=!ended&&connected===false;
+            if(ended){
+              clearWait();
+              if(reader)reader.more=false;
+              setActive(false);
+            }
+            document.getElementById("end").textContent=ended?(zh?"关闭":"Close"):(zh?"结束":"End");
+            document.getElementById("details").textContent=ended&&remote?
+              (persistent?(zh?"接回":"Reattach"):(zh?"重连":"Reconnect")):(zh?"详情":"Details");
+            document.getElementById("share").hidden=!!ended;
             const take=document.getElementById("take");
-            take.hidden=!!ended||!shared;
+            take.hidden=!!ended||connecting||!shared;
             take.textContent=paused?(zh?"交还 AI":"Resume AI"):writer?(zh?"接手":"Take over"):(zh?"允许操作":"Allow control");
             take.onclick=()=>{clearPick();send(paused?"resume":writer?"take":"share");};
             const input = document.getElementById("workspace");
-            input.textContent = paused?(zh?"我在操作":"Manual"):writer&&!busy?(zh?"AI 可操作":"AI control"):activity||label;
+            input.textContent = ended?endedLabel:connecting?(zh?"正在连接":"Connecting"):paused?(zh?"我在操作":"Manual"):writer&&!busy?(zh?"AI 可操作":"AI control"):activity||label;
             input.title = input.textContent;
           }
         }
         followButton.textContent=zh?"跟随 AI":"Follow AI";
-        document.getElementById("details").textContent = zh ? "详情" : "Details";
         document.getElementById("new").setAttribute("aria-label",zh ? "新建终端" : "New terminal");
-        document.getElementById("end").textContent = zh ? "结束" : "End";
         tabs.replaceChildren(...buttons);
         tabs.scrollLeft = offset;
         if (switched) revealTab();
@@ -246,6 +263,7 @@
         const id = tabId;
         const raw = atob(packet.data);
         const bytes = Uint8Array.from(raw, char => char.charCodeAt(0));
+        retain();
         term.write(bytes, () => {send("rendered", {id});});
         break;
       }
@@ -254,7 +272,7 @@
         status.textContent = statusText;
         break;
       case "active":
-        setActive(packet.data);
+        setActive(packet.data&&!endedTab);
         break;
       case "theme":
         setTheme(packet.data);
@@ -300,9 +318,39 @@
   };
   document.addEventListener("pointerdown",()=>quiet=performance.now()+1800,true);
   const box=()=>viewport.querySelector(".xterm-screen").getBoundingClientRect();
-  const height=()=>Math.max(1,box().height/term.rows);
+  let metrics,endedTab=false,remoteTab=false,waitTimer,scrollFrame=0,delta=0;
+  function measure(){
+    if(!metrics){
+      const rect=box();
+      metrics={h:Math.max(1,rect.height/term.rows),unit:rect.width/term.cols};
+    }
+    return metrics;
+  }
+  const height=()=>measure().h;
+  function clearWait(){
+    clearTimeout(waitTimer);waiting=false;debt=0;
+  }
+  // Read visible lines immediately. Freeze the rest only before xterm can
+  // recycle them on output, resize or tab change.
+  function readLine(i){
+    return reader.lines[i]??=freeze(reader.source.getLine(i-reader.loaded));
+  }
+  function retain(){
+    if(!reader?.source)return;
+    for(let i=reader.loaded;i<reader.lines.length;i++)readLine(i);
+    reader.source=null;
+  }
+  function commitScroll(){
+    cancelAnimationFrame(scrollFrame);scrollFrame=0;
+    const move=delta;delta=0;
+    if(move)scrolled(move);
+  }
+  function queueScroll(dy){
+    delta+=dy;
+    if(!scrollFrame)scrollFrame=requestAnimationFrame(commitScroll);
+  }
   function bottom(){
-    stopScroll();reader=null;debt=0;clearPick();term.scrollToBottom();paint();
+    stopScroll();clearWait();reader=null;clearPick();term.scrollToBottom();
   }
   latest.onclick=bottom;
   function clearPick(){term.clearSelection();range=null;selection.hidden=true;paint();}
@@ -321,9 +369,9 @@
     if(range&&reader){
       const lines=[];
       for(let i=Math.floor(range[0]/reader.cols);i<Math.ceil(range[1]/reader.cols);i++)
-        if(i>Math.floor(range[0]/reader.cols)&&reader.lines[i].isWrapped)
-          lines[lines.length-1]+=slice(reader.lines[i],...bounds(i));
-        else lines.push(slice(reader.lines[i],...bounds(i)));
+        if(i>Math.floor(range[0]/reader.cols)&&readLine(i).isWrapped)
+          lines[lines.length-1]+=slice(readLine(i),...bounds(i));
+        else lines.push(slice(readLine(i),...bounds(i)));
       text=lines.join("\n");
     }
     if(text)send("copy",{text});
@@ -344,6 +392,7 @@
     selection.hidden=false;
   }
   function stopScroll(){
+    cancelAnimationFrame(scrollFrame);scrollFrame=0;delta=0;
     clearTimeout(finger?.timer);finger=null;cancelAnimationFrame(inertia);inertia=0;
   }
   function freeze(line){
@@ -396,7 +445,7 @@
     if(!reader){layer.replaceChildren();return;}
     const h=height(),start=Math.max(0,Math.floor(reader.top)-4);
     layer.style.transform="translate3d(0,"+((start-reader.top)*h)+"px,0)";
-    const unit=box().width/term.cols;
+    const unit=measure().unit;
     if(reader.first===start&&reader.pick===range&&reader.h===h&&reader.rows===term.rows&&reader.unit===unit)return;
     const cache=reader.pick===range&&reader.h===h&&reader.unit===unit?reader.nodes:null;
     const nodes=new Map();
@@ -404,7 +453,7 @@
     layer.style.lineHeight=h+"px";
     const end=Math.min(reader.lines.length,start+term.rows+10);
     for(let i=start;i<end;i++){
-      const line=reader.lines[i];
+      const line=readLine(i);
       const div=cache?.get(line)||drawRow(line,i,h,unit);
       nodes.set(line,div);
     }
@@ -431,17 +480,17 @@
     });
   }
   function appendPage(data){
-    waiting=false;
-    if(!reader||data?.offset!==undefined&&data.offset!==reader.loaded)return;
+    if(!reader||!waiting||data?.offset!==undefined&&data.offset!==reader.loaded)return;
+    waiting=false;clearTimeout(waitTimer);
     if(!data?.rows?.length||reader.pane&&reader.pane!==data.pane||data.offset!==reader.loaded){
       reader.more=false;
-      if(!reader.top)showStatus(data?.error?"无法读取远程历史":"已到历史开头");
+      if(!reader.top)showStatus(!data||data.error?"无法读取远程历史":"已到历史开头");
       if(!reader.loaded&&!reader.top)bottom();
       return;
     }
     reader.pane=data.pane;reader.loaded+=data.rows.length;
     reader.more=reader.loaded<data.size;
-    reader.lines.unshift(...data.rows);reader.top+=data.rows.length;
+    reader.lines.unshift(...data.rows);reader.top+=data.rows.length;reader.first=-1;
     if(range)range=range.map(n=>n+data.rows.length*reader.cols);
     if(finger?.start!=null)finger.start+=data.rows.length*reader.cols;
     const move=debt;debt=0;scrolled(move);
@@ -450,16 +499,21 @@
     if(!reader){
       if(dy>=0)return;
       const b=term.buffer.active;
-      if(!b.baseY&&!tmux){showStatus("已到历史开头");return;}
-      const lines=Array.from({length:b.length},(_,i)=>freeze(b.getLine(i)));
-      reader={lines,cols:term.cols,top:b.baseY,loaded:0,more:tmux,limit:b.baseY};
+      if(!active&&!endedTab)return;
+      if(!b.baseY&&!tmux){if(!endedTab)showStatus("已到历史开头");return;}
+      reader={source:b,lines:new Array(b.length),cols:term.cols,top:b.baseY,loaded:0,more:tmux};
     }
     const top=reader.top+dy/height();
-    if(top<16&&reader.more&&!waiting){
+    if(top<16&&reader.more&&active&&tmux&&!waiting){
       waiting=true;send("scrollback",{offset:reader.loaded});
+      waitTimer=setTimeout(()=>{
+        clearWait();
+        if(reader&&active)showStatus(document.documentElement.lang.startsWith("zh")?"读取历史超时，滑动重试":"Scroll to retry history");
+      },12000);
     }
     debt=waiting?Math.min(0,top*height()):0;
-    if(dy>0&&top>=reader.limit+reader.loaded){bottom();return;}
+    if(dy>0&&top>=Math.max(0,reader.lines.length-term.rows)){bottom();return;}
+    if(top<0&&endedTab&&remoteTab&&reader.top>0)showStatus(document.documentElement.lang.startsWith("zh")?"已到本机记录开头，重连可读取远程历史":"Start of local history. Reconnect for more.");
     reader.top=Math.max(0,top);paint();
   }
   viewport.addEventListener("contextmenu",e=>e.preventDefault(),true);
@@ -492,17 +546,17 @@
     if(!f.moved)clearPick();clearTimeout(f.timer);f.moved=true;
     const now=performance.now(),dy=f.last-y;
     f.velocity=.35*f.velocity+.65*dy/Math.max(8,now-f.time);
-    f.last=y;f.time=now;scrolled(dy);
+    f.last=y;f.time=now;queueScroll(dy);
   },{capture:true,passive:false});
   viewport.addEventListener("touchend",e=>{
     const f=finger;if(!f)return;
-    stopScroll();
+    commitScroll();stopScroll();
     e.stopImmediatePropagation();if(e.cancelable)e.preventDefault();
     if(f.start==null&&!f.moved){
       const end=e.changedTouches?.[0];
       const tap=!end||Math.hypot(end.clientX-f.x,end.clientY-f.y)<4;
       clearPick();
-      if(active&&tap&&!f.stopped&&!reader&&performance.now()-f.time<420)term.focus();
+      if(active&&!endedTab&&tap&&!f.stopped&&!reader&&performance.now()-f.time<420)term.focus();
       return;
     }
     if(f.start!=null||performance.now()-f.time>100)return;

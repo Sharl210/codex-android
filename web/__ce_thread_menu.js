@@ -70,23 +70,34 @@
       return true;
     };
     window.__ceCloseThreadActions = close;
-    let origin, dismiss;
+    let origin, dismiss, interaction=0;
+    document.addEventListener("keydown",()=>{interaction++;},true);
     document.addEventListener("pointerdown",event=>{
+      interaction++;
       dismiss=active && origin?.contains(event.target) ? origin : null;
     },true);
     async function popup(anchor,build,point) {
-      const toggle=active && origin===anchor || dismiss===anchor;
+      const held=!!press?.held || !!point;
+      if(held&&active&&origin===anchor)return;
+      const toggle=!held&&(active && origin===anchor || dismiss===anchor);
       dismiss=null;
       if (toggle) return close();
       origin=anchor;
       close();
-      const index=ticket, rect=anchor.getBoundingClientRect();
+      const index=ticket, started=interaction, rect=anchor.getBoundingClientRect();
       active=true;
       try {
         const items = await build();
         if (index!==ticket) return;
         trace("open");
         window.__ceCodexMenu.open({key:index,items,
+          allowClose(){
+            // A touch can generate contextmenu, pointercancel and a compatibility
+            // click. None of those is a second user interaction.
+            const ok=!held||started!==interaction;
+            trace(ok?"dismiss":"same-gesture");
+            return ok;
+          },
           x:Math.max(4,rect.left),y:Math.max(0,rect.top-6),
           width:Math.max(1,Math.min(innerWidth-8,rect.width)),
           height:Math.min(rect.height+12,innerHeight),
@@ -468,7 +479,7 @@
       p.line.classList.add("ce-held");
       host.haptic?.();
       trace("hold");
-      if (!p.grip) p.menu();
+      if (!p.grip) p.menu({hold:true});
     }
     function movable(line,row,menu) {
       rows.set(line,row);
@@ -568,7 +579,7 @@
     document.addEventListener("pointercancel",e=>{
       if(press?.pointer!==e.pointerId)return;
       if(press.held){
-        released=press.line;setTimeout(()=>{released=null;},650);
+        const line=released=press.line;setTimeout(()=>{if(released===line)released=null;},650);
       }
       cancelPress();
     },true);

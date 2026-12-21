@@ -81,6 +81,13 @@
       body: JSON.stringify(data)
     });
     if (!response.ok) throw new Error("HTTP " + response.status);
+    if(data?.binary&&response.headers?.has("X-Frame-Meta")){
+      const split=Number(response.headers.get("X-Frame-Meta"));
+      const blob=await response.blob();
+      if(!Number.isSafeInteger(split)||split<=0||split>=blob.size)throw Error("Invalid frame");
+      const meta=JSON.parse(await blob.slice(0,split).text());
+      return {...meta,image:blob.slice(split,blob.size,meta.mime)};
+    }
     return response.json();
   }
   const api = (route, body) => request("/api/workbench/" + route, body);
@@ -1233,16 +1240,20 @@
       const stages={
         connect:["主对话连接失败","Connection unavailable"],history:["无法读取主对话历史","History unavailable"],
         create:["无法创建临时会话","Cannot start a side chat"],inject:["无法载入当前轮次","Cannot load the current turn"],
+        context:["主对话的工作区尚未就绪","Workspace not ready"],
+        instructions:["未能加载当前项目的对话指令","Project instructions unavailable"],
+        fork:["无法从当前轮次创建侧聊，请等待主对话加载完成后重试","Could not fork this turn. Wait for the main chat to load and retry."],
         invalid:["临时会话信息不完整","Incomplete side chat response"],
         sync:["临时会话同步失败，重试将继续使用此会话","Side chat sync failed. Retry to reconnect."],
         mount:["侧聊界面加载失败","Side chat view unavailable"]
       };
       const report = e => {
-        console.warn("side-chat",stage,e?.name||"Error");
+        const code=Number.isInteger(e?.code)?e.code:null;
+        console.warn("side-chat",stage,e?.name||"Error",code);
         const msg = String(e?.message || e || "");
         status.textContent = /^[\u4e00-\u9fff]/.test(msg) && !msg.includes("/") ? msg
           : saving ? trSide("另存失败，临时会话已保留，请重试。","Could not save. The side chat is still here.","تعذر الحفظ.")
-          : trSide(...stages[stage],"تعذر تحميل المحادثة، حاول مجدداً.");
+          : trSide(...stages[stage],"تعذر تحميل المحادثة، حاول مجدداً.")+(code===null?"":" ("+code+")");
       };
       const retryButton = action => button(trSide("重试","Retry","إعادة المحاولة"), action, null, "side-action");
       const chat = {parentId, view, slot, loading, connect, id:null, attempt:0, report(e) {
@@ -1284,7 +1295,9 @@
           if (!current()) return;
           stage="create";
           if(!chat.id){
-            const child=await bridge.create(snapshot);
+            const parent=await source;
+            if(!current())return;
+            const child=await bridge.create(snapshot,parent);
             stage="invalid";
             if(!child?.conversationId||child.conversationId===parentId||
               child.hostId!=="local"||child.persistent!==false)throw Error("Invalid child");
@@ -1314,10 +1327,13 @@
           header.hidden=false;save.disabled=false;ready=true;
         } catch (e) {
           if (!current()) return;
-          if(!chat.id)snapshot=null;
+          if(!chat.id){
+            if(Object.hasOwn(stages,e?.ceStage))stage=e.ceStage;
+            snapshot=source=null;
+          }
           header.hidden=!chat.id;
           const retry=()=>connect(window.__ceNativeSide?.get(parentId));
-          if((stage==="history"||stage==="connect"||stage==="sync")&&retries++<2){
+          if((stage==="history"||stage==="connect"||stage==="context"||stage==="sync")&&retries++<2){
             waitTimer=setTimeout(()=>{if(current())retry();},350*retries);
             return;
           }

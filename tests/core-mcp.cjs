@@ -105,6 +105,30 @@ async function main(deferStart) {
     console.log(status.data.map(s=>[s.name,Object.keys(s.tools||{}).length]));
     await rpc("turn/start",{threadId:thread.id,input:[{type:"text",text:"List attached terminals.",text_elements:[]}]});
     await done;
+    const parent=thread.id;
+    const latest=(await rpc("thread/turns/list",{threadId:parent,limit:1,sortDirection:"desc",itemsView:"full"})).data[0];
+    const opts={threadId:parent,cwd:home,runtimeWorkspaceRoots:[home],threadSource:"side_chat",
+      lastTurnId:latest.id,excludeTurns:true,ephemeral:true};
+    const side=(await rpc("thread/fork",opts)).thread;
+    assert.notEqual(side.id,parent);
+    assert.equal(side.ephemeral,true);
+    const boundary={type:"message",role:"user",content:[{type:"input_text",text:"Side chat"}]};
+    await rpc("thread/inject_items",{threadId:side.id,items:[boundary]});
+    const answer=new Promise(resolve=>{finished=resolve;});
+    await rpc("turn/start",{threadId:side.id,input:[{type:"text",text:"Check side chat.",text_elements:[]}]});
+    await answer;
+    assert.equal(notifications.at(-1)[1],"agentMessage");
+    const saved=(await rpc("thread/fork",{...opts,threadSource:"user",ephemeral:false})).thread;
+    assert.equal(saved.ephemeral,false);
+    assert.notEqual(saved.id,side.id);
+    await rpc("thread/inject_items",{threadId:saved.id,items:[boundary,
+      {type:"message",role:"assistant",content:[{type:"output_text",text:"done"}]}]});
+    await rpc("thread/unsubscribe",{threadId:side.id});
+    const reopened=(await rpc("thread/fork",opts)).thread;
+    assert.notEqual(reopened.id,side.id);
+    await rpc("thread/unsubscribe",{threadId:reopened.id});
+    assert.equal((await rpc("thread/turns/list",{threadId:parent,limit:1,sortDirection:"desc",itemsView:"full"})).data[0].id,latest.id);
+    console.log("side chat verified: open, answer, save, release and reopen");
     await rpc("config/mcpServer/reload");
     assert(status.data.some(s=>s.name==="android_terminal"&&Object.keys(s.tools||{}).length===10));
     assert.equal(acted.length,1);

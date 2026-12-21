@@ -1738,7 +1738,19 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res,200,{scope:require("node:crypto").createHash("sha256").update(key).digest("hex")});
       }
       if (route==="browser"&&req.method==="POST") {
-        return sendJson(res,200,await browserHost.ui(await readJsonBody(req)));
+        const input=await readJsonBody(req);
+        const result=await browserHost.ui(input);
+        if(input.action==="frame"&&input.binary===true&&result.image){
+          const {image,...meta}=result;
+          const data=Buffer.from(image,"base64");
+          const header=Buffer.from(JSON.stringify(meta));
+          res.writeHead(200,{"Content-Type":"application/octet-stream","Cache-Control":"no-store",
+            "X-Content-Type-Options":"nosniff","X-Frame-Meta":String(header.length),
+            "Content-Length":header.length+data.length});
+          res.write(header);
+          return res.end(data);
+        }
+        return sendJson(res,200,result);
       }
       if (route === "idle" && req.method === "GET") {
         const id=parsed.searchParams.get("id");

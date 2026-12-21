@@ -92,11 +92,12 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   `);
   await waitFor('packets.some(p=>p.type==="rendered")');
   await run('touch("touchstart",200);touch("touchmove",207)');
+  await waitFor('!paper.hidden&&paper.childElementCount>0');
   assert.equal(await run('!paper.hidden && Math.abs(new DOMMatrix(getComputedStyle(paper).transform).m42 % 1)<0.1 && paper.style.transform.includes("px")'),true);
   assert.equal(await run('keyboardFocus'),0);
   assert.equal(await run('getComputedStyle(paper.querySelector("span")).color'),"rgb(39, 90, 161)");
   const pos=await run('paper.style.transform');
-  await run('touch("touchmove",209)');
+  await run('touch("touchmove",209);new Promise(r=>requestAnimationFrame(()=>r(true)))');
   assert.notEqual(await run('paper.style.transform'),pos);
   await run('touch("touchend");latest.click();emit("output",btoa("\\x1b[?1049h\\x1b[?1000h"))');
   await waitFor('packets.filter(p=>p.type==="rendered").length===2');
@@ -110,6 +111,14 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   assert.equal(await run('keyboardFocus'),0);
   assert.equal(await run('getComputedStyle(paper.querySelector("span")).color'),"rgb(168, 40, 50)");
 
+  await run('touch("touchstart",230);touch("touchend");rows[1][5]=true;rows[1][10]=true;rows[1][11]=false;rows[1][12]=-1;emit("tabs",rows);emit("active",false);emit("status","断线")');
+  await waitFor('document.querySelector("#workspace").textContent==="已断开"');
+  assert.equal(await run('document.querySelector("#details").textContent==="接回" && document.querySelector("#take").hidden && document.querySelector("#end").textContent==="关闭"'),true);
+  assert.equal(await run('paper.textContent.includes("retained output")&&document.querySelector("#status").getBoundingClientRect().top>=document.querySelector("#terminal").getBoundingClientRect().bottom'),true);
+  for(const width of [240,288,320,375,768]){
+    await resize(width);
+    assert.equal(await run('["left","down","up","right"].every(k=>fits(document.querySelector("[data-key="+k+"]"),document.querySelector("#keys")))'),true,"arrows "+width);
+  }
   const html = '<!doctype html><html lang="zh"><meta name="viewport" content="width=device-width,initial-scale=1">'+
     '<style>body{margin:0} [data-ce-header]{display:flex;height:44px} :root{--ce-bg-primary:white;--ce-border:#dedede}'+
     ["automations","workbench","file_explorer"].map(name=>read("__ce_"+name+".css")).join("\n")+
@@ -258,4 +267,30 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   await waitFor('!panel.querySelector(".ce-terminal-slot").hidden');
   await run('buttons[3].click()');
   await waitFor('!host.hidden && selected()?.dataset.tab==="B4" && rail.scrollLeft>0');
+  await run(`
+    const previousFetch=window.fetch, surface=host.querySelector(".ce-b-frame canvas");
+    const thumb=document.createElement("canvas");
+    thumb.width=360;thumb.height=800;
+    const ink=thumb.getContext("2d");
+    ink.fillStyle="#236642";ink.fillRect(0,0,360,800);
+    const bytes=Uint8Array.from(atob(thumb.toDataURL().split(',')[1]),c=>c.charCodeAt(0));
+    let blocked=false;
+    tabs[3].url="https://example.org/";
+    tabs[3].grants=[{all:true,write:true}];tabs[3].writer="all";
+    window.fetch=async(url,req={})=>{
+      const q=JSON.parse(req.body||"{}");
+      if(q.action!=="frame")return previousFetch(url,req);
+      if(blocked)await new Promise(r=>setTimeout(r,250));
+      if(!q.binary)throw Error("binary required");
+      const meta=new TextEncoder().encode(JSON.stringify({state:"ready",mime:"image/png",tabs}));
+      return new Response(new Blob([meta,bytes]),{headers:{"X-Frame-Meta":meta.length}});
+    };
+    true;
+  `);
+  await waitFor('surface.width===360&&surface.style.pointerEvents===""');
+  assert.equal(await run('surface.getContext("2d").getImageData(0,0,1,1).data[1]'),102);
+  assert.equal(await run('host.querySelector(".ce-b-state").innerText.split("可操作").length'),2);
+  await run('blocked=true;buttons[1].click();buttons[3].click()');
+  assert.equal(await run('surface.width===360&&surface.style.pointerEvents==="none"'),true);
+  await waitFor('surface.style.pointerEvents===""');
 });

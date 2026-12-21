@@ -315,7 +315,8 @@ public final class TerminalPanel {
                 case "end":
                     if (current == null) return;
                     Tab target = current;
-                    com.ce.ide.theme.AppDialogs.builder(host).setMessage(tr("结束终端 #", "End terminal #") + target.id + "?\n"+
+                    com.ce.ide.theme.AppDialogs.builder(host).setMessage(target.ended?tr("关闭终端标签 #","Close terminal tab #")+target.id+"?":
+                        tr("结束终端 #", "End terminal #") + target.id + "?\n"+
                         (target.sessionName!=null?tr("只断开连接，服务器上的 tmux 程序可能仍会继续。","Detach only. Remote tmux jobs may continue."):
                         tr("运行中的程序可能会中断。","Running tasks may be interrupted.")))
                         .setNegativeButton(android.R.string.cancel, null)
@@ -444,7 +445,8 @@ public final class TerminalPanel {
             org.json.JSONArray item = new org.json.JSONArray();
             item.put(tab.id).put(tab.access.shared()).put(tab.ai).put(tab.name)
                 .put(!tab.access.writer().isEmpty()).put(tab.ended).put(tab.access.paused())
-                .put(tab.events.peekLast()==null?"":tab.events.peekLast().split("\\n",2)[0]).put(tab.sessionName!=null).put(tab.activity);
+                .put(tab.events.peekLast()==null?"":tab.events.peekLast().split("\\n",2)[0]).put(tab.sessionName!=null).put(tab.activity)
+                .put(tab.remote!=null).put(tab.active).put(tab.exit);
             list.put(item);
         }
         send("tabs", list);
@@ -553,10 +555,19 @@ public final class TerminalPanel {
         }
         String lastInput="";
         boolean confirmed;
+        int inspectOffset;
         Runnable afterInspect;
         void inspect(int offset){
             Ssh.Stream stream=remoteStream;
-            if(inspecting||stream==null||sessionName==null||ended)return;
+            if(stream==null||sessionName==null||ended||!active){
+                send("scrollback",JSONObject.NULL);
+                return;
+            }
+            if(inspecting){
+                if(offset!=inspectOffset)send("scrollback",JSONObject.NULL);
+                return;
+            }
+            inspectOffset=offset;
             inspecting=true;
             workers.execute(()->{
                 try{stream.send(6,java.nio.ByteBuffer.allocate(4).putInt(offset).array());}
@@ -601,7 +612,8 @@ public final class TerminalPanel {
                             });
                         }else if(kind==3){
                             exit=Integer.parseInt(stream.value());
-                            finished(exit<0?tr("连接中断，结果待确认","Disconnected, outcome unknown"):tr("已退出 · ","Exited · ")+exit);
+                            finished(exit==125&&sessionName==null&&!cwd.isEmpty()?tr("请检查 SSH 起始目录和访问权限","Check the SSH start directory and permissions"):
+                                exit<0?tr("连接中断，结果待确认","Disconnected, outcome unknown"):tr("已退出 · ","Exited · ")+exit);
                             break;
                         }else if(kind==1||kind==2)append(stream.data);
                     }
@@ -723,6 +735,7 @@ public final class TerminalPanel {
                 main.post(() -> {
                     send("status", "");
                     send("active", true);
+                    if(owner!=null)owner.renderTabs();
                 });
 
                 try (InputStream output = session.getInputStream()) {
@@ -834,7 +847,8 @@ public final class TerminalPanel {
         private void finished(String message) {
             main.post(() -> {
                 inputs.clear();
-                ended=true;access.log.signal();
+                ended=true;active=false;ai=false;access.log.signal();
+                if(inspecting){inspecting=false;send("scrollback",JSONObject.NULL);}
                 log(message);
                 recording.stop();
                 lastStatus = message;
@@ -1039,7 +1053,7 @@ public final class TerminalPanel {
     }
     private void details(Tab tab,boolean known){
         if(closed||current!=tab)return;
-        StringBuilder info=new StringBuilder(tab.ended?"已结束":tab.active?"已连接":"正在连接");
+        StringBuilder info=new StringBuilder(tab.ended?(tab.remote!=null&&tab.exit<0?"已断开":"已结束"):tab.active?"已连接":"正在连接");
         if(!tab.account.isEmpty())info.append(" · ").append(tab.account);
         if(tab.sessionName!=null)info.append(" · tmux");
         if(tab.recording.active())info.append("\n本机记录已开启");

@@ -28,7 +28,8 @@ FORK_REPLACEMENT = br"""await (async () => {
   if (o.lastTurnId) {
     try { return await i.sendRequest("thread/fork",r.request,v); }
     catch (error) {
-      if (!/rollout path|codex home directory|no rollout found|missing rollout/i.test(error?.message ?? error)) throw error;
+      const reason=String(error?.message ?? error);
+      if (!/rollout path|codex home directory|no rollout found|missing rollout|rollout.*not found|no saved rollout|thread not found|no rollout.*thread/i.test(reason)) throw error;
     }
   }
   const ceRecovery = {};
@@ -60,15 +61,42 @@ function CeAndroidSide() {
     const manager = () => n("Dgwo").V(scope, "local");
     const bridge = {
       mount: setChat,
-      create({lastTurnId}) {
-        const mode = scope.get(l.dX, parent);
-        return n("AqOV").O({
-          scope, ceOpening:true, lastTurnId, sourceConversationId:parent, threadSource:"side_chat", hostId:"local",
-          cwd:scope.get(l.t, parent), collaborationMode:mode,
-          instructionOverrides:n("zHSq").s(scope.get(n("OMIV").M),
-            scope.get(l.y6, parent) ?? mode?.settings.model ?? null),
-          parentNavigationPath:scope.value.pathname + (scope.value.search ?? "")
-        });
+      async create({lastTurnId}, settings) {
+        let stage="context";
+        try {
+          const mode=scope.get(l.dX,parent);
+          const cwd=scope.get(l.t,parent) || settings?.cwd;
+          const roots=scope.get(n("V0vl").t,parent);
+          const workspaceRoots=roots?.pending?.runtimeWorkspaceRoots ?? scope.get(l.Rp,parent) ??
+            roots?.applied?.runtimeWorkspaceRoots ?? (cwd ? [cwd] : null);
+          if(!workspaceRoots)throw Error("Workspace not ready");
+          stage="instructions";
+          // WebView hosts do not always supply the desktop thread configuration service.
+          let host;
+          if(n("GaA7").y?.threadConfiguration){
+            const instructionOverrides=n("zHSq").s(scope.get(n("OMIV").M),
+              scope.get(l.y6,parent) ?? mode?.settings?.model ?? settings?.model ?? null);
+            const result=await n("v3eX").Y({cwd,hostId:"local",threadId:parent,instructionOverrides,
+              ...n("KJlv").c(scope,"local",true)?{hostedAutomationsEnabled:true}:{},
+              includeProseDetailLevelInstructions:false});
+            host=result.instructions;
+          }
+          if(routes.get(parent)!==bridge)throw Object.assign(Error("Route changed"),{ceStage:"context"});
+          stage="fork";
+          const child=await n("HScd").y(scope,"local",{
+            ceOpening:true,lastTurnId,sourceConversationId:parent,threadSource:"side_chat",cwd,workspaceRoots,
+            collaborationMode:mode,model:mode?.settings?.model || settings?.model || undefined,
+            reasoningEffort:mode?.settings?.reasoning_effort ?? settings?.effort,
+            ephemeral:true,addForkedSyntheticItem:false,sideConversation:true,
+            developerInstructions:n("ybHr").I({host,persistent:false}),
+            sideConversationParentNavigationPath:scope.value.pathname+(scope.value.search??"")
+          });
+          return {conversationId:child.conversationId,hostId:"local",persistent:!child.ephemeral,
+            creation:{firstTurn:{status:child.synchronization?.status==="failed"?"not-started":"not-requested"}}};
+        } catch(error) {
+          throw Object.assign(new Error(error?.message || "Side conversation failed"),
+            {ceStage:error?.ceStage||stage,code:error?.code});
+        }
       },
       history: async (id, complete = false) => {
         const rpc = manager();
@@ -197,8 +225,15 @@ function CeMenuPortal() {
     request.closed();
   };
   const menu = (0,r.jsx)(n("rmk3").t,{
-    trigger:"click", defaultOpen:true, items:request.items, align:"start",
-    onCloseAutoFocus:event=>{event.preventDefault();done()},
+    trigger:"click", open:!request.closing, modal:false, items:request.items, align:"start",
+    onOpenChange:open=>{
+      if(!open && !request.closing && request.allowClose())
+        set(current=>current===request?{...request,closing:true}:current);
+    },
+    onCloseAutoFocus:event=>{
+      event.preventDefault();
+      if(request.closing)done();
+    },
     children:(0,r.jsx)("button",{tabIndex:-1,style:{position:"fixed",pointerEvents:"none",
       left:request.x,top:request.y,width:request.width,height:request.height,padding:0,opacity:0}})
   },request.key);
@@ -309,10 +344,6 @@ def patch_asset(name, original):
     for anchor, replacement in (
         (b'n.d(t,{},{Q:function(e,t){p(e,t,e=>0===e.length?e:[])},Y:',
          b'n.d(t,{},{ceReady:r.u(a.u,({get:e})=>null!=e(c)&&null!=e(d)),Q:function(e,t){p(e,t,e=>0===e.length?e:[])},Y:'),
-        (b'parentNavigationPath:h,openPerformance:f}){let g="user"===n;',
-         b'parentNavigationPath:h,openPerformance:f,ceOpening,lastTurnId}){let g="user"===n;'),
-        (b'o.y(e,d,{sourceConversationId:t,threadSource:n,cwd:r,workspaceRoots:m,',
-         b'o.y(e,d,{...ceOpening?{ceOpening,lastTurnId}:{},sourceConversationId:t,threadSource:n,cwd:r,workspaceRoots:m,'),
         (SIDE_ANCHOR, SIDE_ANCHOR + SIDE_BRIDGE),
         (SIDE_MOUNT, b'children:[n,o,l,s,d,(0,r.jsx)(CeAndroidSide,{})]}),u[22]'),
         (settings, b'"data-ce-settings":"",' + settings),

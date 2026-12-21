@@ -501,6 +501,9 @@
         symbol(bookmark,"M6 4Q6 3 7 3H17Q18 3 18 4V21L12 17L6 21Z",saved?"currentColor":"none");
       }
       hint.hidden=!!p&&p.url!=="about:blank"&&!p.dialog;
+      if(showing&&(showing!==p?.version||shownLayout!==p?.layout)){
+        showing=previous="";canvas.style.pointerEvents="none";
+      }
       frame.hidden=!hint.hidden||!showing;
       if(!hint.hidden && engine!=="ready"){
         preparation(engine);
@@ -534,6 +537,7 @@
       share.title=groups.join("、")||share.textContent;
       restoreView(p);
       details.textContent=p.paused?t("我在操作","Manual"):p.active?t("操作中 · 详情","Active · Details"):a?t("最近操作","Last action"):p.writer?t("可操作","Control"):groups.length?t("只读","Read only"):t("空闲","Idle");
+      details.hidden=!a&&!p.paused&&groups.length===1;
       details.disabled=!a;
       details.onclick=()=>sheet(p.active?t("正在操作","Active"):t("最近操作","Last activity"),
         el("p","",identity),el("small","",new Date(a.time).toLocaleTimeString()+" · "+(actions[a.op]||a.op)),
@@ -613,6 +617,34 @@
       }catch{notify(messages.unavailable);}
       finally{schedule(0);}
     }
+    let nextPaint=0,queuedFrame,expire,validated=false;
+    function dropFrame(){
+      cancelAnimationFrame(nextPaint);nextPaint=0;
+      queuedFrame?.image.close?.();queuedFrame=null;
+    }
+    function present(){
+      nextPaint=0;
+      const {image,valid,version,layout}=queuedFrame;
+      queuedFrame=null;
+      try{
+        if(!valid())return;
+        if(canvas.width!==image.width||canvas.height!==image.height){
+          canvas.width=image.width;canvas.height=image.height;
+          frame.style.aspectRatio=image.width+" / "+image.height;
+        }
+        canvas.getContext("2d",{alpha:false}).drawImage(image,0,0);
+        showing=version;shownLayout=layout;frame.hidden=false;
+        validated=true;canvas.style.pointerEvents="";
+        if(focusRect&&focusPage&&zoom>1){
+          const scale=screen.clientWidth*zoom/current().width;
+          const top=focusRect.top*scale+panY,bottom=top+focusRect.height*scale;
+          if(top<0)panY-=top;
+          else if(bottom>screen.clientHeight)panY+=screen.clientHeight-bottom;
+          transform();
+        }
+        focusRect=null;
+      }finally{image.close?.();}
+    }
     function schedule(delay){
       clearTimeout(timer);
       if(active()&&popup.hidden)timer=setTimeout(pump,delay);
@@ -635,7 +667,7 @@
         }
         const sharp=!gesture&&!scrolling&&!animation&&Date.now()>moving;
         const motion=!sharp&&!!(gesture?.drag||scrolling||animation||moving>Date.now());
-        const r=await request(capture?{action:"frame",sharp,motion,...target(p)}:{action:"list"});
+        const r=await request(capture?{action:"frame",binary:!!window.createImageBitmap,sharp,motion,...target(p)}:{action:"list"});
         if(!active()||epoch!==view||serial!==revision||!popup.hidden)return;
         if(r.error){
           if(r.error!=="stale")delay=1200;
@@ -647,24 +679,24 @@
         if(!r.image||current()?.version!==p.version||current()?.layout!==p.layout)return;
         delay=0;
         if(sharp)delay=180;
-        if(sharp&&r.image===previous&&showing===p.version&&shownLayout===p.layout){delay=Math.min(1050,240+180*idle++);return;}
-        idle=0;
-        const image=new Image();
-        image.src="data:"+(r.mime||"image/jpeg")+";base64,"+r.image;
-        await image.decode();
-        if(!active()||epoch!==view||serial!==revision||!popup.hidden||current()?.version!==p.version||current()?.layout!==p.layout)return;
-        if(canvas.width!==image.width||canvas.height!==image.height){canvas.width=image.width;canvas.height=image.height;}
-        canvas.getContext("2d").drawImage(image,0,0);
-        frame.style.aspectRatio=image.width+" / "+image.height;
-        previous=sharp?r.image:"";showing=p.version;shownLayout=p.layout;frame.hidden=false;
-        if(focusRect&&focusPage&&zoom>1){
-          const scale=screen.clientWidth*zoom/p.width;
-          const top=focusRect.top*scale+panY,bottom=top+focusRect.height*scale;
-          if(top<0)panY-=top;
-          else if(bottom>screen.clientHeight)panY+=screen.clientHeight-bottom;
-          transform();
+        const valid=()=>active()&&epoch===view&&serial===revision&&popup.hidden&&current()?.version===p.version&&current()?.layout===p.layout;
+        const same=validated&&showing===p.version&&shownLayout===p.layout;
+        const binary=r.image instanceof Blob;
+        if(sharp&&same&&!binary&&previous===r.image){delay=Math.min(1050,240+180*idle++);return;}
+        if(sharp&&same&&binary&&previous===r.image.size)delay=Math.min(1050,240+180*idle++);
+        else idle=0;
+        let image;
+        if(binary)image=await createImageBitmap(r.image);
+        else{
+          image=new Image();
+          image.src="data:"+(r.mime||"image/jpeg")+";base64,"+r.image;
+          await image.decode();
         }
-        focusRect=null;
+        if(!valid()){image.close?.();return;}
+        previous=sharp?(binary?r.image.size:r.image):"";
+        queuedFrame?.image.close?.();
+        queuedFrame={image,valid,version:p.version,layout:p.layout};
+        if(!nextPaint)nextPaint=requestAnimationFrame(present);
       }catch{delay=1800;if(!state){state="unavailable";render();}}
       finally{
         inflight=false;
@@ -790,7 +822,7 @@
     }).observe(host);
     const points=new Map();
     const gap=()=>{const [a,b]=[...points.values()];return Math.max(1,Math.hypot(a.x-b.x,a.y-b.y));};
-    let scrolling=false,scrollTarget;
+    let scrolling=false,scrollTarget,scrollTick=0;
     async function flush(){
       if(scrolling)return;
       scrolling=true;
@@ -804,12 +836,13 @@
     }
     canvas.onpointerdown=e=>{
       const p=current();
-      if(!p||showing!==p.version||shownLayout!==p.layout||!popup.hidden)return;
+      if(!validated||!p||showing!==p.version||shownLayout!==p.layout||!popup.hidden)return;
       canvas.setPointerCapture(e.pointerId);
       points.set(e.pointerId,{x:e.clientX,y:e.clientY});
       if(points.size>1){if(gesture){gesture.pinch=gap();gesture.zoom=zoom;}return;}
       const r=canvas.getBoundingClientRect();
       const stopped=!!animation;
+      if(stopped){revision++;dropFrame();}
       stopMotion();
       gesture={p,x:e.clientX,y:e.clientY,r,stopped,at:performance.now(),vx:0,vy:0,
         anchor:{x:(e.clientX-r.left)*p.width/r.width,y:(e.clientY-r.top)*p.height/r.height}};
@@ -844,11 +877,11 @@
       }
       const prev=scrollTarget?.p===g.p?scrollTarget.data:{};
       scrollTarget={op:"scroll",p:g.p,data:{...g.anchor,delta:(prev.delta||0)+dy*g.p.height/g.r.height,horizontal:(prev.horizontal||0)+dx*g.p.width/g.r.width}};
-      void flush();
+      if(!scrollTick)scrollTick=requestAnimationFrame(()=>{scrollTick=0;void flush();});
     };
     function stopMotion(){
       if(animation)cancelAnimationFrame(animation);
-      animation=0;scrollTarget=null;
+      animation=0;cancelAnimationFrame(scrollTick);scrollTick=0;scrollTarget=null;
     }
     function coast(g){
       let last=performance.now();
@@ -885,11 +918,16 @@
       }
     };
     function update(){
-      clearTimeout(timer);epoch++;
+      clearTimeout(timer);clearTimeout(expire);epoch++;
+      dropFrame();validated=false;canvas.style.pointerEvents="none";
       if(!active()){
         window.__ceClearSelection?.(host);
         canvas.onpointercancel();
-        frame.hidden=true;previous=showing="";canvas.width=canvas.height=1;
+        // Keep just this tab's last surface during a short round trip. Never accept stale input.
+        expire=setTimeout(()=>{
+          if(active())return;
+          frame.hidden=true;previous=showing="";canvas.width=canvas.height=1;
+        },15000);
         if(!visible)setFull(false);
         ime.blur();
         dismiss();return;

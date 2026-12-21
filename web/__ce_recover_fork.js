@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const tr = (zh, en) => /^zh/i.test(window.__CE_HOST_LOCALE__ || globalThis.navigator?.language) ? zh : en;
+  const tr = (zh, en) => /^zh/i.test(globalThis.__CE_HOST_LOCALE__ || globalThis.navigator?.language) ? zh : en;
   const missing = () => new Error(tr("无法完整读取打开侧聊时的对话，请重试。",
     "Could not recover all messages up to the opening turn. Try again."));
   const input = text => ({type:"input_text", text});
@@ -114,7 +114,7 @@
     if (!threadId || params.path || params.beforeTurnId ||
         !(ephemeral === true && threadSource === "side_chat" ||
           ephemeral === false && threadSource === "user" && params.lastTurnId)) throw missing();
-    const bridge = window.__ceNativeSide?.get(threadId);
+    const bridge = globalThis.__ceNativeSide?.get(threadId);
     const boundary = ephemeral ? opening : {lastTurnId:params.lastTurnId};
     if (!boundary) throw missing();
     const turns = await history(threadId, boundary.lastTurnId, send, bridge);
