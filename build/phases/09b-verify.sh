@@ -4,6 +4,7 @@
 
 log "[11/11] apksigner verify + payload integrity check"
 run_apksigner verify --min-sdk-version 21 --verbose "$OUT_APK"
+"$PYTHON_BIN" "$BUILD_DIR/tools/verify_chromium.py" "$OUT_APK" "$BUILD_DIR/staging/engine.apk"
 
 "$PYTHON_BIN" - "$OUT_APK" "$PROJECT" <<'PY'
 import io, gzip, hashlib, json, pathlib, sys, tarfile, zipfile

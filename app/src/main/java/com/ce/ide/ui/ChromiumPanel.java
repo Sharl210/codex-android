@@ -1,6 +1,7 @@
 package com.ce.ide.ui;
 
 import android.app.Activity;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.view.*;
 import android.widget.*;
@@ -48,6 +49,14 @@ public final class ChromiumPanel extends FrameLayout {
         setVisibility(INVISIBLE);
         setFocusableInTouchMode(true);
         try {
+            // Resolve before the asynchronous launcher can fail outside this try block.
+            if (android.os.Build.VERSION.SDK_INT >= 37) {
+                for (int i = 0; i < 2; i++) {
+                    ComponentName service = new ComponentName(activity,
+                            BASE + "content.app.NativeOnlySandboxedProcessService" + i);
+                    activity.getPackageManager().getServiceInfo(service, 0);
+                }
+            }
             Class<?> cmd=type("base.CommandLine");
             if(!(boolean)call(cmd,"isInitialized"))
                 call(cmd,"init",(Object)new String[]{"codex","--remote-debugging-socket-name="+SOCKET,

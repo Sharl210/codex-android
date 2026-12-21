@@ -68,7 +68,7 @@ jobs:
         with:
           packages: platform-tools
       - name: Install Android build tools
-        run: sdkmanager 'build-tools;34.0.0'
+        run: sdkmanager 'build-tools;34.0.0' 'platforms;android-37.0'
       - name: Stage the pinned runtime
         shell: bash
         run: |

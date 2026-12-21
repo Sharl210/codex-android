@@ -15,4 +15,6 @@
 
 build/tools/embed_chromium.py 固定 Chromium 官方 Android ARM64 快照、下载范围和 SHA-256。更新时同步检查资源包编号、工具栏资源、子进程服务、Java 接口、最低系统版本、许可声明及 x86_64 测试快照。应用版本名使用数字分段，带后缀的版本可能导致 Chromium 启动断言。ContentShell 是 Chromium 的嵌入宿主，不提供完整的 Chrome 产品服务。
 
+Android 17 的原生渲染进程依赖两个 NativeOnlySandboxedProcessService、各自的库名与入口，以及应用的预加载声明。构建机需安装 `platforms;android-37.0`，也可通过 MANIFEST_JAR 指向该平台的 android.jar。此依赖只用于 aapt2 链接，保持 minSdk、targetSdk 和 Java 编译依赖不变。签名后由 build/tools/verify_chromium.py 对照本次打包的 ContentShell 检查最终清单。更新内核时同时验证 Android 17 的原生服务和旧系统的 Java 服务。冷启动后从右侧栏输入网址按回车，确认首个网页正文可见、连续跳转成功、渲染进程处于隔离状态。仅打开空侧栏无法覆盖进程启动。
+
 发布前分别验证全新安装和带旧插件的覆盖升级。检查同网址双标签隔离、输入与选取、断开调试后手动浏览、接手交还、侧栏重开、后台恢复、书签和网站数据。比较冷启动、单标签、多标签及关闭后的进程数、PSS 和 SwapPss。实际帧率以设备呈现数据为准。回退时使用经过验证的整套内核与宿主，递增应用版本重新签发，勿用旧插件覆盖。

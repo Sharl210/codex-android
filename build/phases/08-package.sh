@@ -31,7 +31,7 @@ fi
 
 aapt2 link --allow-reserved-package-id --package-id 0x7e \
     --min-sdk-version "$MIN_API" --target-sdk-version "$TARGET_SDK" \
-    --manifest "$TARGET_MANIFEST" -I "$ANDROID_JAR" -A "$STAGE_ASSETS" \
+    --manifest "$TARGET_MANIFEST" -I "$MANIFEST_JAR" -A "$STAGE_ASSETS" \
     -o "$BUILD_DIR/staging/base.apk" "$BUILD_DIR/staging/app-res.zip"
 "$PYTHON_BIN" "$BUILD_DIR/tools/embed_chromium.py" "$BUILD_DIR/staging/base.apk" "$BUILD_DIR/unaligned.apk"
 

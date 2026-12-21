@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.ce.ide"
-    android:versionCode="265121529"
-    android:versionName="26.51215.29">
+    android:versionCode="265121530"
+    android:versionName="26.51215.30">
 
     <!-- targetSdk 28 is REQUIRED: Android 10+ (W^X) only allows exec of a binary
          from the app data dir when the app targets API <= 28. The native ARM64
@@ -57,6 +57,8 @@
 
     <application
         android:name="org.chromium.content_shell_apk.ContentShellApplication"
+        android:zygotePreloadName="org.chromium.content_public.app.ZygotePreload"
+        android:zygotePreloadNativeLib="libcontent_shell_content_view.so"
         android:enableOnBackInvokedCallback="false"
         android:allowBackup="false"
         android:supportsRtl="true"
@@ -169,8 +171,25 @@
             android:exported="false"
             android:grantUriPermissions="true" />
         <meta-data android:name="org.chromium.content.browser.NUM_PRIVILEGED_SERVICES" android:value="5" />
-        <service android:name="org.chromium.content.app.SandboxedProcessService0" android:exported="false" android:process=":sandboxed_process0" android:isolatedProcess="true" />
+        <service android:name="org.chromium.content.app.SandboxedProcessService0" android:exported="false" android:process=":sandboxed_process0" android:isolatedProcess="true" android:useAppZygote="true" />
         <service android:name="org.chromium.content.app.SandboxedProcessService1" android:exported="false" android:process=":sandboxed_process1" android:isolatedProcess="true" />
+        <!-- Android 17 can launch renderers without a Java Service. Match the pinned ContentShell APK. -->
+        <service android:name="org.chromium.content.app.NativeOnlySandboxedProcessService0"
+            android:process=":sandboxed_process0" android:exported="false"
+            android:isolatedProcess="true" android:nativeService="true" android:useAppZygote="true">
+            <property android:name="android.app.PROPERTY_NATIVE_SERVICE_LIBRARY_NAME"
+                android:value="libcontent_shell_content_view.so" />
+            <property android:name="android.app.PROPERTY_NATIVE_SERVICE_FUNCTION_NAME"
+                android:value="NativeChildProcessService_onCreate" />
+        </service>
+        <service android:name="org.chromium.content.app.NativeOnlySandboxedProcessService1"
+            android:process=":sandboxed_process1" android:exported="false"
+            android:isolatedProcess="true" android:nativeService="true">
+            <property android:name="android.app.PROPERTY_NATIVE_SERVICE_LIBRARY_NAME"
+                android:value="libcontent_shell_content_view.so" />
+            <property android:name="android.app.PROPERTY_NATIVE_SERVICE_FUNCTION_NAME"
+                android:value="NativeChildProcessService_onCreate" />
+        </service>
         <service android:name="org.chromium.content.app.PrivilegedProcessService0" android:exported="false" android:process=":privileged_process0" />
         <service android:name="org.chromium.content.app.PrivilegedProcessService1" android:exported="false" android:process=":privileged_process1" />
         <service android:name="org.chromium.content.app.PrivilegedProcessService2" android:exported="false" android:process=":privileged_process2" />

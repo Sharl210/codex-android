@@ -5,7 +5,7 @@
 need() { command -v "$1" >/dev/null 2>&1 || die "missing host tool: $1"; }
 
 check_tools() {
-    for t in aapt javac java zipalign sha256sum gzip mktemp; do
+    for t in aapt aapt2 javac java zipalign sha256sum gzip mktemp; do
         need "$t"
     done
     command -v "$PYTHON_BIN" >/dev/null 2>&1 || die "missing Python 3 interpreter: $PYTHON_BIN"
@@ -25,6 +25,10 @@ check_tools() {
     [ -f "$TOOLS_SRC_DIR/node" ]               || die "node wrapper not found: $TOOLS_SRC_DIR/node"
     [ -f "$TOOLS_SRC_DIR/rish" ]               || die "Shizuku rish script not found: $TOOLS_SRC_DIR/rish"
     [ -f "$ANDROID_JAR" ]                      || die "android.jar not found: $ANDROID_JAR"
+    # API 37 defines the nativeService and zygotePreloadNativeLib manifest attributes.
+    # Keep javac/D8 on the existing stub and preserve the runtime target SDK.
+    MANIFEST_JAR="${MANIFEST_JAR:-${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}/platforms/android-37.0/android.jar}"
+    [ -f "$MANIFEST_JAR" ] || die "Install platforms;android-37.0 with sdkmanager or set MANIFEST_JAR to its android.jar"
     [ -f "$R8_JAR" ]                           || die "r8.jar not found: $R8_JAR"
     [ -f "$MANIFEST_XML" ]                     || die "AndroidManifest.xml not found: $MANIFEST_XML"
     [ -d "$WEB_DIR" ]                          || die "web/ directory not found: $WEB_DIR"
@@ -57,8 +61,8 @@ if (package["publisher"], package["name"], package["version"]) != ("openai", "ch
     sys.exit("unexpected Marketplace package identity")
 PY
         CORE_VERSION=26.51215.22330
-        VERSION_CODE=265121529
-        VERSION_NAME=26.51215.29
+        VERSION_CODE=265121530
+        VERSION_NAME=26.51215.30
         export CORE_VERSION VERSION_CODE VERSION_NAME
     fi
 }
