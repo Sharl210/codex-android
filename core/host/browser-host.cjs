@@ -357,7 +357,6 @@ function screenStream(host){
         if(typeof tab!=="string"||typeof version!=="string"||!Number.isInteger(layout))return ws.close();
         channel=q.action;
         page={tab,version,layout,stream:true};
-        if(channel==="frame"&&Number.isFinite(q.refreshHz)&&q.refreshHz>0)page.refreshHz=q.refreshHz;
       }
       if(channel!==q.action||page.tab!==q.tab||page.version!==q.version||page.layout!==q.layout)return ws.close();
       if(channel==="scroll"){
@@ -373,6 +372,8 @@ function screenStream(host){
         return;
       }
       if(channel!=="frame"||credit>=2)return ws.close();
+      // WebView may finish its vsync sample after the first frame request.
+      if(Number.isFinite(q.refreshHz)&&q.refreshHz>=0)page.refreshHz=q.refreshHz;
       credit++;
       if(reading)return;
       reading=true;

@@ -57,8 +57,8 @@ if (package["publisher"], package["name"], package["version"]) != ("openai", "ch
     sys.exit("unexpected Marketplace package identity")
 PY
         CORE_VERSION=26.51215.22330
-        VERSION_CODE=265121526
-        VERSION_NAME=26.51215.26
+        VERSION_CODE=265121527
+        VERSION_NAME=26.51215.27
         export CORE_VERSION VERSION_CODE VERSION_NAME
     fi
 }

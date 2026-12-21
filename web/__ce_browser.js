@@ -718,13 +718,15 @@
       try{
         if(!valid())return;
         const p=current(),size=viewport();
+        const first=!validated||showing!==version||shownLayout!==layout;
         if(p?.width&&size.width&&(p.dpr!==size.dpr||
           Math.abs(p.height-Math.round(size.height*p.width/size.width))>1)){
           validated=false;canvas.style.pointerEvents="none";schedule(0);return;
         }
-        if(canvas.width!==image.width||canvas.height!==image.height){
-          canvas.width=image.width;canvas.height=image.height;
-          frame.style.aspectRatio=image.width+" / "+image.height;
+        const width=image.displayWidth||image.width,height=image.displayHeight||image.height;
+        if(canvas.width!==width||canvas.height!==height){
+          canvas.width=width;canvas.height=height;
+          frame.style.aspectRatio=width+" / "+height;
         }
         canvas.getContext("2d",{alpha:false,desynchronized:displayHz()>100}).drawImage(image,0,0);
         paintedUrl=current()?.url;
@@ -733,8 +735,11 @@
           controls.classList.remove("ce-loading");controls.setAttribute("aria-busy","false");
         }
         validated=true;failures=0;canvas.style.pointerEvents="";
-        if(!stream&&idle===0)preconnect(p);
-        if(!stream&&displayHz()>100&&moving>Date.now()&&!p.loading&&!p.dialog)startStream(p);
+        if(!stream&&idle===0&&moving<=Date.now()&&!first)preconnect(p);
+        if(!stream&&!p.dialog&&(first||moving>Date.now())){
+          startStream(p);
+          if(first&&stream)moving=Math.max(moving,Date.now()+520);
+        }
         if(focusRect&&focusPage&&zoom>1){
           const scale=screen.clientWidth*zoom/current().width;
           const top=focusRect.top*scale+panY,bottom=top+focusRect.height*scale;
@@ -799,7 +804,8 @@
           if(active()&&seq===revision&&view===epoch&&popup.hidden){
             const prev=current();
             const next=reply.tabs?.find(x=>x.tab===selected);
-            if(!next||!prev||prev?.controlRevision!==next.controlRevision||prev?.version!==next.version||
+            if(!next||!prev||prev.loading!==next.loading||prev.failed!==next.failed||prev.dialog?.message!==next.dialog?.message||
+               prev.url!==next.url||prev.title!==next.title||prev.controlRevision!==next.controlRevision||prev?.version!==next.version||
                prev?.layout!==next.layout||prev?.last?.time!==next.last?.time||
                reply.tabs?.length!==items.length||next?.active?.time!==prev?.active?.time){
               cancelFrame();endStream();accept(reply);moving=Date.now()+420;schedule(0);
@@ -831,6 +837,11 @@
         else endStream();
       },Math.max(60,moving-Date.now()));
     }
+    function unchanged(last,bytes){
+      if(last?.length!==bytes.length)return false;
+      for(let i=0;i<bytes.length;i++)if(last[i]!==bytes[i])return false;
+      return true;
+    }
     function startStream(p){
       if(stream||Date.now()<blockedUntil||!window.WebSocket||!window.createImageBitmap||
         location.protocol!=="http:"||!Number.isInteger(p.layout))return;
@@ -841,6 +852,7 @@
       catch{blockedUntil=Date.now()+3000;return;}
       ws.binaryType="arraybuffer";
       const serial=++revision,view=epoch;
+      previous="";
       const s=stream={ws};
       try{
         const control=s.control=pair?.control?.readyState<=1?pair.control:new WebSocket("ws://"+location.host+"/ws/browser");
@@ -861,10 +873,27 @@
         s.timeout=setTimeout(fail,1500);
         ws.send(JSON.stringify({action:"frame",...target(p),layout:p.layout,refreshHz:displayHz()}));
       }
+      // Decode directly from the socket buffer when WebCodecs is available.
+      // Keep the buffer for duplicate detection until a different frame arrives.
+      let useCodec=typeof window.ImageDecoder==="function";
+      async function bitmap(data){
+        if(useCodec){
+          let decoder;
+          try{
+            decoder=new ImageDecoder({data,type:"image/jpeg"});
+            const result=await decoder.decode();
+            return result.image;
+          }catch(err){
+            if(stream!==s)throw err;
+            useCodec=false;
+          }finally{decoder?.close();}
+        }
+        return createImageBitmap(new Blob([data],{type:"image/jpeg"}));
+      }
       async function decode(data){
         s.decoding=true;
         try{
-          const image=await bounded(createImageBitmap(new Blob([data],{type:"image/jpeg"})),900);
+          const image=await bounded(bitmap(data),900);
           if(!valid()||stream!==s){image.close();return;}
           queuedFrame?.image.close?.();
           queuedFrame={image,valid,version:p.version,layout:p.layout};
@@ -885,11 +914,12 @@
         if(stream!==s)return;
         if(!valid())return endStream();
         if(data==="idle")return pull();
-        if(displayHz()>100){
-          if(s.size!==data.byteLength)moving=Date.now()+360;
-          s.size=data.byteLength;
-        }
         clearTimeout(s.timeout);
+        // Equal length is common for animations. Compare the actual compressed bytes.
+        const bytes=new Uint8Array(data);
+        if(unchanged(s.last,bytes))return pull();
+        s.last=bytes;
+        moving=Date.now()+520;
         if(s.decoding){
           if(s.pending)pull();
           s.pending=data;return;
@@ -939,9 +969,13 @@
         const valid=()=>active()&&epoch===view&&serial===revision&&popup.hidden&&current()?.version===p.version&&current()?.layout===p.layout;
         const same=validated&&showing===p.version&&shownLayout===p.layout;
         const binary=r.image instanceof Blob;
-        if(sharp&&same&&!binary&&previous===r.image){delay=Math.min(1050,240+180*idle++);return;}
-        if(sharp&&!p.loading&&same&&binary&&previous===r.image.size)delay=Math.min(1050,240+180*idle++);
-        else idle=0;
+        const sample=sharp&&binary?new Uint8Array(await bounded(r.image.arrayBuffer(),1100,job.signal)):r.image;
+        if(!valid())return;
+        if(sharp&&same&&previous&&(binary?unchanged(previous,sample):previous===sample)){
+          if(!p.loading)delay=Math.min(1050,240+180*idle++);
+          return;
+        }
+        idle=0;
         let image;
         if(binary)image=await bounded(createImageBitmap(r.image),1100,job.signal);
         else{
@@ -950,8 +984,8 @@
           await bounded(image.decode(),1100,job.signal);
         }
         if(!valid()){image.close?.();return;}
-        if(sharp&&same&&previous&&binary&&previous!==r.image.size&&displayHz()>100)moving=Date.now()+360;
-        previous=sharp?(binary?r.image.size:r.image):"";
+        if(sharp&&same&&previous)moving=Date.now()+520;
+        previous=sharp?sample:"";
         queuedFrame?.image.close?.();
         queuedFrame={image,valid,version:p.version,layout:p.layout};
         if(!nextPaint)nextPaint=requestAnimationFrame(present);
