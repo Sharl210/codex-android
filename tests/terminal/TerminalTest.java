@@ -11,6 +11,22 @@ public final class TerminalTest {
     static byte[] bytes(String text){return text.getBytes(UTF_8);}
     public static void main(String[] args)throws Exception{
         JSONObject a=who("A"),b=who("B"),empty=new JSONObject();
+        Access control=new Access();
+        control.grant(a,false,true,false);
+        Access.Ticket watch=control.ticket(a,false),edit=control.ticket(a,true);
+        long initial=control.handoff();
+        ok(control.state().equals("manual")&&control.manualWritable(initial));
+        control.claim(edit);
+        ok(control.state().equals("ai")&&!control.manualWritable(initial)&&!control.manualWritable(control.handoff()));
+        control.take();
+        ok(control.heldFor(a)&&control.valid(watch,false)&&!control.valid(edit,true));
+        ok(!control.heldFor(b)&&control.heldFor(who("C").put("parents",new JSONArray().put("A"))));
+        ok(control.manualWritable(control.handoff())&&control.state().equals("user"));
+        control.grant(a,false,true,true);
+        Access restored=new Access();
+        control.transferTo(restored);
+        ok(!control.shared()&&restored.heldFor(a)&&restored.resume()&&restored.state().equals("ai"));
+        ok(!restored.valid(edit,true)&&restored.ticket(b,true)==null);
         Access inherited=new Access();
         inherited.grant(a,false,true,false);
         ok(inherited.ticket(who("C").put("parents",new JSONArray().put("B").put("A")),true)!=null);

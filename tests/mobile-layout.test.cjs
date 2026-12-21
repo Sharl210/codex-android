@@ -91,6 +91,10 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     emit("output",btoa("\\x1b[34mtest line\\x1b[0m\\r\\n".repeat(120)+"partial"));
   `);
   await waitFor('packets.some(p=>p.type==="rendered")');
+  await run('rows[1][13]="ai";rows[1][14]=1;emit("tabs",rows)');
+  await waitFor('document.querySelector("#workspace").textContent.includes("只读")');
+  await run('touch("touchstart",200);touch("touchend");document.querySelector("[data-key=up]").click()');
+  assert.equal(await run('keyboardFocus===0&&document.querySelector(".xterm-helper-textarea").readOnly'),true);
   await run('touch("touchstart",200);touch("touchmove",207)');
   await waitFor('!paper.hidden&&paper.childElementCount>0');
   assert.equal(await run('!paper.hidden && Math.abs(new DOMMatrix(getComputedStyle(paper).transform).m42 % 1)<0.1 && paper.style.transform.includes("px")'),true);
@@ -135,6 +139,9 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   assert.equal(await run('keyboardFocus'),0);
   assert.equal(await run('getComputedStyle(paper.querySelector("span")).color'),"rgb(168, 40, 50)");
 
+  await run('document.querySelector("#take").click();rows[1][6]=true;rows[1][13]="user";rows[1][14]=2;emit("tabs",rows)');
+  await waitFor('document.querySelector("#take").textContent==="交还 AI"');
+  assert.equal(await run('!document.querySelector(".xterm-helper-textarea").readOnly&&packets.some(p=>p.type==="take")'),true);
   await run('touch("touchstart",230);touch("touchend");rows[1][5]=true;rows[1][10]=true;rows[1][11]=false;rows[1][12]=-1;emit("tabs",rows);emit("active",false);emit("status","断线")');
   await waitFor('document.querySelector("#workspace").textContent==="已断开"');
   assert.equal(await run('document.querySelector("#details").textContent==="接回" && document.querySelector("#take").hidden && document.querySelector("#end").textContent==="关闭"'),true);
@@ -302,7 +309,7 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
       ink.fillRect(0,0,2,2);
       return Uint8Array.from(atob(thumb.toDataURL().split(',')[1]),c=>c.charCodeAt(0));
     };
-    let blocked=false,drags=0;
+    let blocked=false,drags=0,stallFrame,releaseFrame;const actions=[];
     surface.setPointerCapture=()=>{};
     const resizedPage=tabs[3];
     Object.assign(resizedPage,{width:360,height:800,layout:1,mode:"mobile",dpr:1});
@@ -310,6 +317,10 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     tabs[3].grants=[{all:true,write:true}];tabs[3].writer="all";
     window.fetch=async(url,req={})=>{
       const q=JSON.parse(req.body||"{}");
+      actions.push(q.action);
+      if(q.action==="take")Object.assign(resizedPage,{control:"user",paused:"all",controlRevision:3,writer:null});
+      if(q.action==="resume")Object.assign(resizedPage,{control:"ai",paused:null,controlRevision:4,writer:"all"});
+      if(q.action==="frame"&&stallFrame){stallFrame=false;await new Promise(r=>releaseFrame=r);}
       if(q.action==="resize")Object.assign(resizedPage,{width:q.width,height:q.height,dpr:q.dpr,layout:resizedPage.layout+1});
       if(q.action==="scroll"&&q.layout===resizedPage.layout)drags++;
       if(q.action!=="frame")return previousFetch(url,req);
@@ -331,6 +342,20 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     await run('surface.onpointerdown({pointerId:1,clientX:100,clientY:170});surface.onpointermove({pointerId:1,clientX:100,clientY:105});surface.onpointercancel()');
     await waitFor("drags==="+(count+1));
   }
+  await run('stallFrame=true');
+  await waitFor('!!releaseFrame');
+  await run('buttons[1].click();buttons[3].click()');
+  await waitFor('surface.style.pointerEvents===""');
+  await run('releaseFrame();Object.assign(resizedPage,{control:"ai",controlRevision:2})');
+  await waitFor('host.querySelector(".ce-b-state").innerText.includes("只读") && host.querySelector("form input").readOnly');
+  await run('actions.length=0;surface.onpointerdown({pointerId:1,clientX:100,clientY:170});surface.onpointermove({pointerId:1,clientX:100,clientY:105});surface.onpointerup({pointerId:1});press("刷新")');
+  assert.equal(await run('actions.some(a=>["scroll","click","reload","input"].includes(a))'),false);
+  await run('press("选取");surface.onpointerdown({pointerId:1,clientX:100,clientY:170});surface.onpointerup({pointerId:1})');
+  await waitFor('actions.includes("pick")');
+  await run('press("接手")');
+  await waitFor('host.querySelector(".ce-b-state").innerText.includes("交还 AI")&&!host.querySelector("form input").readOnly');
+  await run('press("交还 AI")');
+  await waitFor('host.querySelector("form input").readOnly');
   await run('blocked=true;buttons[1].click();buttons[3].click()');
   assert.equal(await run('surface.width===360&&surface.style.pointerEvents==="none"'),true);
   await waitFor('surface.style.pointerEvents===""');

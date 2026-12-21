@@ -106,7 +106,7 @@ public final class TerminalPanel {
         headers.put("X-Content-Type-Options", "nosniff");
         ASSET_HEADERS = Collections.unmodifiableMap(headers);
     }
-    private static final int OUTPUT_CHUNK = 12 * 1024;
+    private static final int OUTPUT_CHUNK = 32 * 1024;
     private static final int INPUT_LIMIT = 32 * 1024;
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -296,7 +296,7 @@ public final class TerminalPanel {
                 case "input":
                     if (current == null || packet.optInt("id") != current.id || !current.active) return;
                     byte[] data = packet.optString("data").getBytes(StandardCharsets.UTF_8);
-                    if (data.length == 0 || data.length > INPUT_LIMIT || !current.user(data)) {
+                    if (data.length == 0 || data.length > INPUT_LIMIT || !current.user(data,packet.optLong("handoff",-1))) {
                         send("inputRejected", true);
                     }
                     break;
@@ -313,7 +313,7 @@ public final class TerminalPanel {
                     }
                     break;
                 case "end":
-                    if (current == null) return;
+                    if (current == null||!current.ended&&"ai".equals(current.access.state())) return;
                     Tab target = current;
                     com.ce.ide.theme.AppDialogs.builder(host).setMessage(target.ended?tr("关闭终端标签 #","Close terminal tab #")+target.id+"?":
                         tr("结束终端 #", "End terminal #") + target.id + "?\n"+
@@ -321,6 +321,7 @@ public final class TerminalPanel {
                         tr("运行中的程序可能会中断。","Running tasks may be interrupted.")))
                         .setNegativeButton(android.R.string.cancel, null)
                         .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                            if(!target.ended&&"ai".equals(target.access.state()))return;
                             target.take(true);
                             target.recording.stop();
                             target.closed = true;
@@ -403,7 +404,7 @@ public final class TerminalPanel {
     }
 
     private void attach(Tab tab) {
-        if(!tab.started&&tab.requester==null){
+        if(!tab.started&&tab.requester==null&&!tab.manual){
             final String from=thread;
             workers.execute(()->{
                 try{
@@ -434,7 +435,7 @@ public final class TerminalPanel {
         renderTabs();
         send("status", tab.lastStatus);
         send("active", tab.active);
-        synchronized (tab) { tab.cursor = tab.first; tab.replayEnd = tab.first + tab.history.size(); tab.inFlight = false; }
+        synchronized (tab) { tab.pending.clear(); tab.pending.addAll(tab.history); tab.cursor = tab.first; tab.replayEnd = tab.first + tab.history.size(); tab.inFlight = false; }
         tab.pump();
         tab.start();
     }
@@ -446,7 +447,7 @@ public final class TerminalPanel {
             item.put(tab.id).put(tab.access.shared()).put(tab.ai).put(tab.name)
                 .put(!tab.access.writer().isEmpty()).put(tab.ended).put(tab.access.paused())
                 .put(tab.events.peekLast()==null?"":tab.events.peekLast().split("\\n",2)[0]).put(tab.sessionName!=null).put(tab.activity)
-                .put(tab.remote!=null).put(tab.active).put(tab.exit);
+                .put(tab.remote!=null).put(tab.active).put(tab.exit).put(tab.access.state()).put(tab.access.handoff());
             list.put(item);
         }
         send("tabs", list);
@@ -456,7 +457,9 @@ public final class TerminalPanel {
         final byte[] data;
         final Access.Ticket ticket;
         final String note;
-        Input(byte[] d,Access.Ticket t,String n){data=d;ticket=t;note=n;}
+        final long handoff;
+        final java.util.concurrent.CompletableFuture<Boolean> dispatched=new java.util.concurrent.CompletableFuture<>();
+        Input(byte[] d,Access.Ticket t,String n,long stamp){data=d;ticket=t;note=n;handoff=stamp;}
     }
     private static final class Tab {
         final android.content.Context context;
@@ -478,6 +481,7 @@ public final class TerminalPanel {
         };
         String lastStatus;
         final java.util.ArrayDeque<byte[]> history = new java.util.ArrayDeque<>();
+        final java.util.ArrayDeque<byte[]> pending = new java.util.ArrayDeque<>();
         int bytes;
         long first, cursor, replayEnd;
         boolean inFlight, scheduled;
@@ -529,16 +533,23 @@ public final class TerminalPanel {
         void take(boolean stop){
             manual=true;
             if(stop)access.remove(null);else access.take();
-            inputs.removeIf(item->item.ticket!=null);
+            cancelPending();
             ai=false;
             if(owner!=null)owner.renderTabs();
         }
-        boolean user(byte[] data){
-            return inputs.offer(new Input(data,null,null));
+        void cancelPending(){
+            Input item;
+            while((item=inputs.poll())!=null)item.dispatched.complete(false);
+        }
+        boolean user(byte[] data,long stamp){
+            return access.manualWritable(stamp)&&inputs.offer(new Input(data,null,null,stamp));
         }
         boolean allowed(Input item){
-            return !closed && !ended && (remote!=null||rootMode==RootProtection.terminalEnabled(context))
-                &&(item.ticket==null||access.valid(item.ticket,true));
+            synchronized(access){
+                boolean allowed=!closed&&!ended&&(remote!=null||rootMode==RootProtection.terminalEnabled(context))
+                    &&(item.ticket==null?access.manualWritable(item.handoff):access.valid(item.ticket,true));
+                return item.dispatched.complete(allowed)&&allowed;
+            }
         }
         void delivered(Input item){
             main.post(()->{
@@ -655,10 +666,12 @@ public final class TerminalPanel {
             access.log.append(chunk);
             if(recording.active())recording.append(chunk);
             history.add(chunk);
+            if(owner!=null)pending.add(chunk);
             bytes += chunk.length;
             while (bytes > 512 * 1024) {
                 bytes -= history.remove().length;
                 first++;
+                if(cursor<first){pending.poll();cursor=first;}
             }
             if (owner!=null && !scheduled && !inFlight) {
                 scheduled = true;
@@ -675,12 +688,11 @@ public final class TerminalPanel {
             inFlight = false;
             if (owner == null) return;
             cursor = Math.max(first, cursor);
-            if (cursor >= first + history.size()) return;
-            java.io.ByteArrayOutputStream batch = new java.io.ByteArrayOutputStream();
-            long index = first;
+            if (pending.isEmpty()) return;
+            java.io.ByteArrayOutputStream batch = new java.io.ByteArrayOutputStream(OUTPUT_CHUNK);
             boolean replay = cursor < replayEnd;
-            for (byte[] part : history) {
-                if (index++ < cursor) continue;
+            while(!pending.isEmpty()){
+                byte[] part=pending.remove();
                 batch.write(part, 0, part.length);
                 cursor++;
                 if (batch.size() >= OUTPUT_CHUNK || replay && cursor >= replayEnd) break;
@@ -850,7 +862,7 @@ public final class TerminalPanel {
 
         private void finished(String message) {
             main.post(() -> {
-                inputs.clear();
+                cancelPending();
                 ended=true;active=false;ai=false;access.log.signal();
                 if(inspecting){inspecting=false;send("scrollback",JSONObject.NULL);}
                 log(message);
@@ -869,7 +881,7 @@ public final class TerminalPanel {
                 old = process;
                 process = null;
             }
-            inputs.clear();
+            cancelPending();
             if (old == null) return;
             if(old.isAlive())ending.add(old);
             Thread stop = new Thread(() -> {
@@ -1088,6 +1100,10 @@ public final class TerminalPanel {
                         .put("cwd",tab.cwd).put("name",tab.name);
                     Tab next=new Tab(host,workspace,target,null);
                     next.sessionName=tab.sessionName;
+                    if(next.sessionName!=null){
+                        next.manual=true;
+                        tab.access.transferTo(next.access);
+                    }
                     attach(next);
                 }catch(Exception e){send("status","无法重新连接");}
             });
@@ -1182,10 +1198,14 @@ public final class TerminalPanel {
     }
     private static JSONObject describe(Tab tab,JSONObject request)throws Exception {
         JSONObject result=new JSONObject().put("tab",tab.id).put("instance",tab.instance).put("target",tab.name)
-            .put("write",tab.access.ticket(request,true)!=null).put("state",tab.active?"open":tab.ended?tab.exit<0?"unknown":"exited":"connecting");
+            .put("control",tab.access.state()).put("write",tab.access.ticket(request,true)!=null).put("state",tab.active?"open":tab.ended?tab.exit<0?"unknown":"exited":"connecting");
         if(tab.remote!=null)result.put("host",tab.hostId);
         if(tab.exit>=0)result.put("exitCode",tab.exit);
         return result;
+    }
+    private static JSONObject takeover()throws Exception{
+        return new JSONObject().put("status","user_takeover").put("executed",false)
+            .put("message","用户正在接手中").put("retryable",false);
     }
     private static JSONObject dispatch(Context c,Process process,JSONObject request)throws Exception{
         String verb=request.getString("verb");
@@ -1220,6 +1240,7 @@ public final class TerminalPanel {
                 if(target==null&&RootProtection.busy())throw new SecurityException();
                 Tab tab=new Tab(c,project,target,request);
                 tab.access.grant(request,false,true,false);
+                tab.access.claim(tab.access.ticket(request,true));
                 tabs.add(tab);tab.start();
                 refreshTabs();
                 return describe(tab,request);
@@ -1241,9 +1262,17 @@ public final class TerminalPanel {
             }
             return result;
         }
-        Access.Ticket ticket=t.access.ticket(request,true);
-        return onUi(()->{
+        final Access.Ticket ticket;
+        final long stamp;
+        synchronized(t.access){
+            if(t.access.heldFor(request))return takeover();
+            ticket=t.access.ticket(request,true);stamp=t.access.handoff();
+        }
+        if(ticket==null)throw new SecurityException();
+        Input[] queued=new Input[1];
+        JSONObject response=onUi(()->{
             check(process,request);
+            if(t.access.heldFor(request)||stamp!=t.access.handoff()&&!t.access.valid(ticket,true))return takeover();
             if(t.closed||!t.access.valid(ticket,true))throw new SecurityException();
             if("close".equals(verb)){
                 if(!t.creator.equals(request.getString("thread")))throw new SecurityException();
@@ -1270,12 +1299,28 @@ public final class TerminalPanel {
                 default:throw new IllegalArgumentException();
             }
             byte[] payload=text.getBytes(StandardCharsets.UTF_8);
-            if(payload.length==0||payload.length>INPUT_LIMIT||!t.inputs.offer(new Input(payload,ticket,note)))throw new IOException();
+            if(payload.length==0||payload.length>INPUT_LIMIT)throw new IOException();
+            synchronized(t.access){
+                Input item=new Input(payload,ticket,note,stamp);
+                if(!t.inputs.offer(item))throw new IOException();
+                t.access.claim(ticket);
+                queued[0]=item;
+            }
             t.activity=android.os.SystemClock.elapsedRealtime();t.ai=true;t.main.removeCallbacks(t.clearIndicator);t.main.postDelayed(t.clearIndicator,4000);
             t.log("AI "+ticket.actor.substring(0,8)+" · 已排队");
             refreshTabs();
             return describe(t,request).put("state","queued");
         });
+        Input item=queued[0];
+        if(item==null)return response;
+        try{
+            if(item.dispatched.get(3,TimeUnit.SECONDS))return response;
+        }catch(java.util.concurrent.TimeoutException timeout){
+            if(!item.dispatched.complete(false)&&item.dispatched.get())return response;
+            t.inputs.remove(item);
+        }
+        if(t.access.heldFor(request)||!t.access.valid(ticket,true)&&t.access.handoff()!=stamp)return takeover();
+        throw new IOException("Input cancelled");
     }
     private static void refreshTabs(){for(Tab t:tabs)if(t.owner!=null)t.owner.renderTabs();}
 

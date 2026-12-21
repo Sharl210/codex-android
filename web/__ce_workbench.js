@@ -73,9 +73,9 @@
     return el;
   }
 
-  async function request(route, data) {
+  async function request(route, data, signal) {
     const response = await fetch(route, data === undefined ? { credentials: "same-origin" } : {
-      method: "POST",
+      method: "POST", signal,
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data)
@@ -90,7 +90,7 @@
     }
     return response.json();
   }
-  const api = (route, body) => request("/api/workbench/" + route, body);
+  const api = (route, body, signal) => request("/api/workbench/" + route, body, signal);
   const labelFor = path => (path || "").split("/").filter(Boolean).pop() || "Codex";
   const localThread = value => {
     const match = /(?:^|#)\/local\/([^/?#]+)(?:[/?#]|$)/.exec(String(value || ""));

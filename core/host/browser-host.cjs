@@ -131,6 +131,8 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
     return {scope:lib.scope,bookRevision:lib.revision,migrated:lib.migrated,
       ...(input.bookRevision===lib.revision&&input.scope===lib.scope?{}:{books:lib.rows})};
   }
+  const handoffs=new Map();
+  const takeover=()=>({status:"user_takeover",executed:false,message:"用户正在接手中",retryable:false});
   async function collaborate(instance,p,ctx){
     const action=p.name.slice(8),args=p.arguments||{};
     const {tabs}=await instance.call({name:"browser_tabs"},ctx);
@@ -151,7 +153,11 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
     if((action==="tab_close"||action==="tab_action"||args.tab!==undefined)&&!args.tab)
       throw Error("Specify a tab from browser_tabs.");
     const grant=allowed.find(t=>t.write&&(!args.tab||t.tab===args.tab));
-    if(!grant)throw Error("Select a writable shared tab");
+    if(!grant){
+      if(allowed.some(t=>t.held&&(!args.tab||t.tab===args.tab)))return takeover();
+      throw Error("Select a writable shared tab");
+    }
+    if(ctx.handoffs.get(grant.tab)!==handoffs.get(grant.tab))return takeover();
     const page=live.find(t=>t.tab===grant.tab);
     const record=tab=>recent.set(tab,{op:action,threadId:ctx.threadId,chain:ctx.chain,time:Date.now()});
     if(action==="bookmark_add"||action==="bookmark_edit"||action==="bookmark_delete"){
@@ -170,7 +176,7 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
       const inherited=page.grants.find(g=>g.write&&!g.all&&!g.project&&ctx.parents.includes(g.threadId));
       const threadId=inherited?.threadId||ctx.threadId;
       const label=inherited?.label||ctx.chain.at(-1)||threadId;
-      const result=await instance.ui({action:"open",url:bookmarkURL(url),write:true,debug:grant.debug,
+      const result=await instance.ui({action:"open",agentCreated:true,url:bookmarkURL(url),write:true,debug:grant.debug,
         recipient:{owner:ctx.owner,workspace:ctx.workspace,threadId,label}});
       if(!ctx.validate())throw Error("Browser request expired");
       record(result.tab);
@@ -186,7 +192,8 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
     }
     if(!input)throw Error("Choose an available tab action");
     if(page.active)throw Error("Tab is busy");
-    await instance.ui({...target,...input});
+    const reply=await instance.ui({...target,...input,controlRevision:page.controlRevision},ctx);
+    if(reply.status==="user_takeover")return reply;
     if(!ctx.validate())throw Error("Browser request expired");
     if(action==="tab_close")recent.delete(page.tab);
     else record(page.tab);
@@ -230,6 +237,7 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
       activeOwner=accountId();
       registry.set(service,{tools:[...instance.tools,...extraTools],version:instance.version,call:async(p,c)=>{
         if(instance!==plugin||activeOwner!==c.owner)throw Error("Reopen the browser after switching accounts");
+        const initial=new Map(handoffs);
         const seen=new Set(),chain=[],parents=[];
         let id=c.threadId;
         while(id&&!seen.has(id)){
@@ -240,11 +248,14 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
           chain.unshift(item.agentNickname||item.title||item.agentRole||id);
           id=item.parentThreadId;
         }
-        const ctx={...c,parents,chain,validate:()=>instance===plugin&&activeOwner===c.owner&&accountId()===c.owner&&c.validate()};
+        const ctx={...c,parents,chain,handoffs:initial,validate:()=>instance===plugin&&activeOwner===c.owner&&accountId()===c.owner&&c.validate()};
         if(extraTools.some(t=>t.name===p.name)){
-          const run=queue.then(()=>collaborate(instance,p,ctx));
-          queue=run.catch(()=>{});
-          return run;
+          return collaborate(instance,p,ctx);
+        }
+        const tab=p.arguments?.tab;
+        if(tab&&initial.get(tab)!==handoffs.get(tab)&&!["browser_snapshot","browser_screenshot","browser_debug","browser_element"].includes(p.name)){
+          const {tabs}=await instance.call({name:"browser_tabs"},ctx);
+          if(tabs.some(t=>t.tab===tab&&(t.write||t.held)))return takeover();
         }
         return instance.call(p,ctx);
       }});
@@ -261,7 +272,7 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
       return {state,tabs:[],error:"account"};
     }
     const input={...body};
-    delete input.recipient;
+    delete input.recipient;delete input.agentCreated;
     if(input.action==="open"&&owner&&input.autoShare){
       input.all=!input.threadId;
       input.write=input.write!==false;input.debug=input.debug!==false;
@@ -306,7 +317,13 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
   let queue=Promise.resolve();
   function ui(body){
     const owner=accountId();
-    if(body.action==="frame"&&owner===activeOwner)return handle(body);
+    if(owner===activeOwner){
+      if(body.action==="take"||body.action==="resume"){
+        handoffs.set(body.tab,Symbol());
+        return handle(body);
+      }
+      if(["list","frame","resize","reconnect","scroll","pick"].includes(body.action))return handle(body);
+    }
     const run=queue.then(()=>owner===accountId()?handle(body):{state,error:"account"});
     queue=run.catch(()=>{});
     return run;
@@ -346,7 +363,7 @@ function screenStream(host){
         const {x,y,delta,horizontal}=q;
         if(reading||![x,y,delta,horizontal].every(Number.isFinite))return ws.close();
         reading=true;
-        const result=await host.ui({...page,action:"scroll",x,y,delta,horizontal});
+        const result=await host.ui({...page,action:"scroll",controlRevision:q.controlRevision,x,y,delta,horizontal});
         reading=false;
         if(!closed){
           if(result.state!=="ready"||result.error)return ws.close();

@@ -34,7 +34,29 @@ final class Access {
     }
     final Map<String,Grant> grants=new LinkedHashMap<>();
     private Grant writer,paused;
-    private long revision;
+    private long revision, handoff;
+    private boolean ai;
+    synchronized String state(){return paused!=null?"user":writer!=null&&ai?"ai":"manual";}
+    synchronized long handoff(){return handoff;}
+    synchronized boolean manualWritable(long stamp){return stamp==handoff&&!(writer!=null&&ai);}
+    synchronized boolean heldFor(JSONObject request){
+        return paused!=null&&paused.match(request)&&(paused.everyone||paused.family(request));
+    }
+    synchronized void claim(Ticket ticket){
+        if(!valid(ticket,true))throw new SecurityException();
+        if(!ai){ai=true;handoff++;}
+    }
+    synchronized void transferTo(Access next)throws Exception{
+        for(Grant g:grants.values()){
+            JSONObject target=new JSONObject().put("owner",g.account).put("project",g.project)
+                .put("thread",g.thread).put("title",g.title).put("everyone",g.everyone);
+            next.grant(target,g.key.equals(g.account+"@project:"+g.project),false,g.recent);
+        }
+        if(writer!=null)next.writer=next.grants.get(writer.key);
+        if(paused!=null)next.paused=next.grants.get(paused.key);
+        next.ai=ai;
+        remove(null);
+    }
     private long privacyFloor;
     static final class Ticket {
         final Grant grant;
@@ -48,19 +70,21 @@ final class Access {
         Grant g=new Grant(target,group,include?Math.max(privacyFloor,log.end()-8192):log.end());
         g.recent=include;
         Grant prior=grants.put(g.key,g);
-        if(control||paused==prior)paused=null;
+        boolean held=paused!=null;
+        if(paused==prior)paused=null;
         if(prior!=null)log.revoke(prior.nonce+"/");
-        if(control)writer=g;
+        if(control){if(held)paused=g;else writer=g;}
         else if(writer==prior||writer!=null&&writer.account.equals(g.account)&&
             (writer.thread.equals(g.thread)||group&&writer.project.equals(g.project)))writer=null;
+        if(writer==null)ai=false;
         revision++;log.signal();
     }
-    synchronized void take(){if(writer!=null){paused=writer;writer=null;revision++;log.signal();}}
+    synchronized void take(){if(writer!=null){paused=writer;writer=null;ai=false;handoff++;revision++;log.signal();}}
     synchronized boolean paused(){return paused!=null;}
     synchronized boolean controls(Grant g){return g==writer||g==paused;}
     synchronized boolean resume(){
         if(writer!=null||paused==null||grants.get(paused.key)!=paused)return false;
-        writer=paused;paused=null;revision++;log.signal();return true;
+        writer=paused;paused=null;ai=true;handoff++;revision++;log.signal();return true;
     }
     synchronized void remove(String key){
         if(key==null){grants.clear();writer=paused=null;log.clear();privacyFloor=log.end();}
@@ -70,6 +94,7 @@ final class Access {
             if(prior==paused)paused=null;
             if(prior!=null)log.revoke(prior.nonce+"/");
         }
+        if(writer==null)ai=false;
         revision++;log.signal();
     }
     synchronized List<Grant> snapshot(){return new ArrayList<>(grants.values());}
@@ -86,7 +111,7 @@ final class Access {
         return new Ticket(g,revision,thread);
     }
     synchronized boolean valid(Ticket t,boolean write){
-        return t!=null&&t.rev==revision&&grants.get(t.grant.key)==t.grant&&(!write||t.grant==writer);
+        return t!=null&&grants.get(t.grant.key)==t.grant&&(!write||t.rev==revision&&t.grant==writer);
     }
     JSONObject read(Ticket t,JSONObject args,int budget,int seconds)throws Exception{
         if(!valid(t,false))throw new SecurityException();

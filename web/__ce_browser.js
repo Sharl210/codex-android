@@ -125,9 +125,11 @@
     const views=new Map();
     host.addEventListener("pointerdown",()=>{quiet=Date.now()+1600;},true);
     let resizeUntil=0,shownLayout,focusRect,animation=0;
-    let timer, inflight=false, lastActivity=0, pending=null, gesture=null, zoom=1, revision=0, showing="";
+    let timer, inflight=null, lastActivity=0, pending=null, gesture=null, zoom=1, revision=0, showing="";
     const current=()=>items.find(p=>p.tab===selected);
-    const target=p=>p?{tab:p.tab,version:p.version}:{};
+    const target=p=>p?{tab:p.tab,version:p.version,controlRevision:p.controlRevision}:{};
+    const watching=(p=current())=>p?.control==="ai";
+    const writes=new Set(["scroll","click","input","key","navigate","back","forward","reload","stop","device","dialog","zoom","close"]);
     const active=()=>visible&&!!window.document&&!window.document.hidden;
     const who=id=>sessions().find(s=>s.id===id)?.title||id?.slice(0,8)||"";
     const actions={snapshot:t("读取页面","Read page"),screenshot:t("取图","Screenshot"),debug:t("调试","Inspect"),
@@ -157,8 +159,9 @@
       if(!bookFailure)notify(messages.bookError);
       bookFailure=true;
     }
-    async function request(data){
-      const r=await api("browser",{scope,bookRevision,...data});
+    async function request(data,signal){
+      const r=await api("browser",{scope,bookRevision,...data},signal);
+      if(signal?.aborted)throw Error("Cancelled");
       if(r.error==="account"){
         scope="guest";library=loadLibrary(scope);bookRevision=null;bookFailure=false;
         visited.clear();items=[];choose("");dismiss();render();
@@ -230,7 +233,8 @@
     function more(){
       if(!popup.hidden)return outside();
       sheet(t("浏览器","Browser"),btn(t("历史","History"),()=>collection(false)),
-        btn(t("书签","Bookmarks"),()=>collection(true)),btn(t("凭据","Credentials"),credentials));
+        btn(t("书签","Bookmarks"),()=>collection(true)),btn(t("凭据","Credentials"),credentials),
+        ...(current()?[btn(t("重新连接","Reconnect"),()=>{dismiss();reconnect();})]:[]));
     }
     function moreClosed(){dismiss();more();}
     function editBookmark(row,back=dismiss){
@@ -445,7 +449,7 @@
     function sheet(title,...children){
       window.__ceClearSelection?.(popup);
       clearTimeout(bookTimer);
-      endStream();
+      cancelFrame();endStream();
       const h=el("strong","",title);
       shield.hidden=false;dirty=false;returnTo=null;
       popup.replaceChildren(line(h,btn("×",outside,t("关闭","Close"))),...children);
@@ -454,8 +458,8 @@
     }
     function choose(tab){
       if(selected===tab)return;
-      endStream();stopMotion();focusRect=null;points.clear();
-      selected=tab;revision++;gesture=null;modeKey="";previous=showing="";
+      cancelFrame();cool();endStream();stopMotion();focusRect=null;points.clear();
+      selected=tab;revision++;schedule(0);gesture=null;modeKey="";previous=showing="";
       ime.blur();draft=false;awaiting=null;address.blur();picking=false;pick.setAttribute("aria-pressed","false");
       marker.hidden=frame.hidden=true;
       if(!popup.hidden)dismiss();
@@ -523,8 +527,14 @@
         for(const b of tabs.children)b.setAttribute("aria-pressed",String(b.dataset.tab===selected));
         if(changed||keepVisible)revealTab();
       }
-      close.disabled=!p;footer.hidden=!ready&&!panel.classList.contains("ce-browser-full");
-      pick.disabled=ua.disabled=!p;bookmark.disabled=!p||!/^https?:/.test(p.url);
+      const locked=watching(p);
+      if(locked&&!ime.readOnly){
+        focusTicket++;canvas.onpointercancel();ime.blur();address.blur();draft=false;awaiting=null;
+      }
+      ime.readOnly=address.readOnly=locked;
+      for(const b of controls.querySelectorAll("button"))b.disabled=locked;
+      close.disabled=!p||locked;footer.hidden=!ready&&!panel.classList.contains("ce-browser-full");
+      pick.disabled=!p;ua.disabled=!p||locked;bookmark.disabled=!p||!/^https?:/.test(p.url);
       if(awaiting&&p&&(p.version!==awaiting.version||p.url!==awaiting.url)){draft=false;awaiting=null;}
       if(!draft&&document.activeElement!==address)address.value=p&&p.url!=="about:blank"?new URL(p.url).host:"";
       const saved=!!p&&library.books.some(row=>row.url===p.url);
@@ -581,15 +591,15 @@
       }
       share.title=groups.join("、")||share.textContent;
       restoreView(p);
-      details.textContent=p.paused?t("我在操作","Manual"):p.active?t("操作中 · 详情","Active · Details"):a?t("最近操作","Last action"):p.writer?t("可操作","Control"):groups.length?t("只读","Read only"):t("空闲","Idle");
-      details.hidden=!a&&!p.paused&&groups.length===1;
+      details.textContent=locked?t("AI 控制中 · 只读","AI · View only"):p.paused?t("已接手","In control"):p.writer?t("手动操作","Manual"):a?t("最近操作","Last action"):t("仅查看","View only");
+      details.hidden=!a&&!p.paused&&!p.writer;
       details.disabled=!a;
       details.onclick=()=>sheet(p.active?t("正在操作","Active"):t("最近操作","Last activity"),
         el("p","",identity),el("small","",new Date(a.time).toLocaleTimeString()+" · "+(actions[a.op]||a.op)),
         btn(t("管理共享","Sharing"),shareSheet));
       takeover.textContent=p.paused?t("交还 AI","Resume AI"):p.writer?t("接手","Take"):groups.length?t("允许操作","Allow control"):t("共享","Share");
       takeover.setAttribute("aria-label",takeover.textContent);
-      takeover.classList.toggle("ce-b-active",!!p.active&&!!p.writer);
+      takeover.classList.toggle("ce-b-active",locked);
       share.setAttribute("aria-pressed",String(!!p.grants.length));
       if(focusPage&&focusPage.version!==p.version)ime.blur();
       if(p.pending&&p.pending!==pending&&popup.hidden){
@@ -620,7 +630,14 @@
       }
       follow=library.follow!==false;
       acceptBooks(r);
-      items=r.tabs;
+      const old=current();
+      items=r.tabs.map(tab=>{
+        const prior=items.find(v=>v.tab===tab.tab);
+        return prior?.controlRevision>tab.controlRevision?prior:tab;
+      });
+      if(old&&old.controlRevision!==current()?.controlRevision){
+        endStream();canvas.onpointercancel();focusTicket++;ime.blur();
+      }
       recordVisits();
       if(!current())choose(items[0]?.tab||"");
       if(follow){
@@ -631,6 +648,7 @@
       render();
     }
     const messages={
+      aiControl:t("请先接手再操作","Take control first"),
       bookError:t("书签暂时不可用，请重试","Bookmarks unavailable. Try again."),
       bookChanged:t("书签已变化，请重新打开","Bookmark changed. Reopen it."),
       duplicate:t("此网址已收藏","Address already bookmarked"),
@@ -641,7 +659,8 @@
       url:t("请输入有效的网址","Invalid URL"),
       unavailable:t("操作未完成，请检查 Chromium 和页面状态","Check Chromium and the current tab")};
     async function send(action,data={},page=current()){
-      if(action!=="scroll")endStream();
+      if(writes.has(action)&&(watching()||page?.controlRevision!==current()?.controlRevision))return;
+      if(action!=="scroll"){cancelFrame();endStream();}
       const original=page?.tab;
       const serial=action==="scroll"?revision:++revision;
       if(["scroll","click","input","key","navigate","back","forward","reload"].includes(action)){
@@ -652,7 +671,7 @@
         const r=await request({...target(page),action,interactive:action==="open"||action==="navigate",...defaults,...data});
         if(r.error){
           if(original&&selected!==original)return;
-          if(r.error==="stale"&&action!=="pick"){
+          if((r.error==="stale"||r.error==="aiControl")&&action!=="pick"){
             const list=await request({action:"list"});
             if(active()&&serial===revision)accept(list);
           }else notify(messages[r.error]);
@@ -695,7 +714,8 @@
         if(!current()?.loading&&controls.classList.contains("ce-loading")){
           controls.classList.remove("ce-loading");controls.setAttribute("aria-busy","false");
         }
-        validated=true;canvas.style.pointerEvents="";
+        validated=true;failures=0;canvas.style.pointerEvents="";
+        if(!stream&&idle===0&&!watching())preconnect(p);
         if(focusRect&&focusPage&&zoom>1){
           const scale=screen.clientWidth*zoom/current().width;
           const top=focusRect.top*scale+panY,bottom=top+focusRect.height*scale;
@@ -706,10 +726,78 @@
         focusRect=null;
       }finally{image.close?.();}
     }
-    let stream,blockedUntil=0;
+    let stream,blockedUntil=0,warm,failures=0,health;
+    function cancelFrame(){
+      const job=inflight;
+      inflight=null;
+      job?.abort();
+    }
+    function bounded(task,ms,signal){
+      return new Promise((resolve,reject)=>{
+        let done=false;
+        const timeout=setTimeout(cancel,ms);
+        function finish(){
+          done=true;clearTimeout(timeout);signal?.removeEventListener("abort",cancel);
+        }
+        function cancel(){finish();reject(Error("Frame expired"));}
+        signal?.addEventListener("abort",cancel,{once:true});
+        task.then(v=>{
+          if(done){v?.close?.();return;}
+          finish();resolve(v);
+        },err=>{finish();reject(err);});
+        if(signal?.aborted)cancel();
+      });
+    }
+    function reconnect(){
+      cancelFrame();cool();endStream();dropFrame();canvas.onpointercancel();
+      epoch++;watch();blockedUntil=0;previous="";idle=0;
+      validated=false;canvas.style.pointerEvents="none";
+      const p=current();
+      if(p)void bounded(request({...target(p),action:"reconnect"}),1100).catch(()=>{});
+      schedule(0);
+    }
+    function cool(){
+      if(!warm)return;
+      clearTimeout(warm.timer);warm.ws.close();warm.control?.close();warm=null;
+    }
+    function preconnect(p){
+      if(warm||stream||!active()||!popup.hidden||!p||p.dialog||!window.WebSocket||
+         !window.createImageBitmap||location.protocol!=="http:"||Date.now()<blockedUntil)return;
+      const url="ws://"+location.host+"/ws/browser";
+      try{
+        const pair=warm={ws:new WebSocket(url)};
+        pair.control=new WebSocket(url);
+        pair.timer=setTimeout(cool,6000);
+        pair.ws.onclose=()=>{if(warm===pair)cool();};
+      }catch{cool();}
+    }
+    async function monitor(){
+      if(!active())return;
+      const seq=revision,view=epoch;
+      try{
+        if(current()&&popup.hidden&&(stream||inflight||idle||watching())){
+          const reply=await bounded(request({action:"list"}),1200);
+          if(active()&&seq===revision&&view===epoch&&popup.hidden){
+            const prev=current();
+            const next=reply.tabs?.find(x=>x.tab===selected);
+            if(!next||!prev||prev?.controlRevision!==next.controlRevision||prev?.version!==next.version||
+               prev?.layout!==next.layout||prev?.last?.time!==next.last?.time||
+               reply.tabs?.length!==items.length||next?.active?.time!==prev?.active?.time){
+              cancelFrame();endStream();accept(reply);moving=Date.now()+420;schedule(0);
+            }
+          }
+        }
+      }catch{/* Keep polling independently of the frame transport. */}
+      finally{if(active()&&view===epoch)health=setTimeout(monitor,stream||watching()?320:550);}
+    }
+    function watch(){
+      clearTimeout(health);
+      if(active())health=setTimeout(monitor,320);
+    }
     function endStream(){
       const s=stream;
       if(!s)return;
+      s.pending=null;
       stream=null;
       clearTimeout(s.timeout);clearTimeout(s.settle);
       s.control?.close();s.ack?.(false);
@@ -727,14 +815,16 @@
     function startStream(p){
       if(stream||Date.now()<blockedUntil||!window.WebSocket||!window.createImageBitmap||
         location.protocol!=="http:"||!Number.isInteger(p.layout))return;
+      cancelFrame();
+      const pair=warm;warm=null;clearTimeout(pair?.timer);
       let ws;
-      try{ws=new WebSocket("ws://"+location.host+"/ws/browser");}
+      try{ws=pair?.ws.readyState<=1?pair.ws:new WebSocket("ws://"+location.host+"/ws/browser");}
       catch{blockedUntil=Date.now()+3000;return;}
       ws.binaryType="arraybuffer";
       const serial=++revision,view=epoch;
       const s=stream={ws};
       try{
-        const control=s.control=new WebSocket("ws://"+location.host+"/ws/browser");
+        const control=s.control=pair?.control?.readyState<=1?pair.control:new WebSocket("ws://"+location.host+"/ws/browser");
         control.onmessage=e=>s.ack?.(e.data==="ok");
         control.onclose=()=>{s.control=null;s.ack?.(false);};
       }catch{s.control=null;}
@@ -755,7 +845,7 @@
       async function decode(data){
         s.decoding=true;
         try{
-          const image=await createImageBitmap(new Blob([data],{type:"image/jpeg"}));
+          const image=await bounded(createImageBitmap(new Blob([data],{type:"image/jpeg"})),900);
           if(!valid()||stream!==s){image.close();return;}
           queuedFrame?.image.close?.();
           queuedFrame={image,valid,version:p.version,layout:p.layout};
@@ -783,6 +873,7 @@
         }
         pull();void decode(data);
       };
+      if(ws.readyState===1)ws.onopen();
       settleStream();
     }
     function schedule(delay){
@@ -791,7 +882,8 @@
     }
     async function pump(){
       if(stream||inflight||!active()||!popup.hidden)return;
-      inflight=true;
+      const job=inflight=new AbortController();
+      const fetchFrame=data=>bounded(request(data,job.signal),data.action==="frame"?2800:1800,job.signal);
       const serial=revision,view=epoch,p=current();
       const capture=p&&p.url!=="about:blank"&&!p.dialog&&!p.failed;
       let delay=capture?12:p?.loading?90:1100;
@@ -802,22 +894,22 @@
           if(p.dpr!==size.dpr||p.width!==expected||Math.abs(p.height-Math.round(size.height*expected/size.width))>1){
             if(Date.now()<resizeUntil){delay=resizeUntil-Date.now();return;}
             validated=false;canvas.style.pointerEvents="none";dropFrame();
-            const resize=await request({...target(p),action:"resize",...size});
+            const resize=await fetchFrame({...target(p),action:"resize",...size});
             if(active()&&epoch===view&&serial===revision&&!resize.error){focusRect=resize.focusRect;accept(resize);return;}
           }
         }
         const sharp=!gesture&&!scrolling&&!animation&&Date.now()>moving;
         const motion=!sharp&&!!(gesture?.drag||scrolling||animation||moving>Date.now());
-        const r=await request(capture?{action:"frame",binary:!!window.createImageBitmap,sharp,motion,...target(p)}:{action:"list"});
+        const r=await fetchFrame(capture?{action:"frame",binary:!!window.createImageBitmap,sharp,motion,keepWarm:Date.now()-moving<700,...target(p)}:{action:"list"});
         if(!active()||epoch!==view||serial!==revision||!popup.hidden)return;
         if(r.error){
-          if(r.error!=="stale")delay=1200;
-          const list=await request({action:"list"});
+          if(r.error!=="stale")throw Error("Frame unavailable");
+          const list=await fetchFrame({action:"list"});
           if(active()&&epoch===view&&serial===revision)accept(list);
           return;
         }
         const incoming=r.tabs?.find(v=>v.tab===selected);
-        if(!motion||!p||p.loading||incoming?.version!==p.version||incoming?.layout!==p.layout)accept(r);
+        if(!motion||!p||p.loading||p.controlRevision!==incoming?.controlRevision||incoming?.version!==p.version||incoming?.layout!==p.layout)accept(r);
         if(current()?.failed||current()?.dialog||!r.image||current()?.version!==p.version||current()?.layout!==p.layout)return;
         delay=0;
         if(sharp)delay=p.loading?90:180;
@@ -828,11 +920,11 @@
         if(sharp&&!p.loading&&same&&binary&&previous===r.image.size)delay=Math.min(1050,240+180*idle++);
         else idle=0;
         let image;
-        if(binary)image=await createImageBitmap(r.image);
+        if(binary)image=await bounded(createImageBitmap(r.image),1100,job.signal);
         else{
           image=new Image();
           image.src="data:"+(r.mime||"image/jpeg")+";base64,"+r.image;
-          await image.decode();
+          await bounded(image.decode(),1100,job.signal);
         }
         if(!valid()){image.close?.();return;}
         previous=sharp?(binary?r.image.size:r.image):"";
@@ -840,14 +932,15 @@
         queuedFrame={image,valid,version:p.version,layout:p.layout};
         if(!nextPaint)nextPaint=requestAnimationFrame(present);
       }catch{
-        delay=650;previous="";validated=false;marker.hidden=true;
-        try{
-          const list=await request({action:"list"});
-          if(active()&&epoch===view&&serial===revision)accept(list);
-        }catch{if(!state){state="unavailable";render();}}
+        if(job!==inflight)return;
+        job.abort();previous="";marker.hidden=true;
+        failures++;delay=failures<3?150:900;
+        if(failures===2&&p){reconnect();return;}
+        if(!state){state="unavailable";render();}
       }
       finally{
-        inflight=false;
+        if(inflight!==job)return;
+        inflight=null;
         if(active())schedule(serial!==revision?0:delay>=180&&delay<=1100&&Date.now()<moving?0:delay);
       }
     }
@@ -960,7 +1053,7 @@
     }
     let fullHeight=0;
     if(window.ResizeObserver)new ResizeObserver(()=>{
-      endStream();dropFrame();canvas.onpointercancel();epoch++;
+      cancelFrame();endStream();dropFrame();canvas.onpointercancel();epoch++;watch();
       marker.hidden=true;validated=false;canvas.style.pointerEvents="none";
       resizeUntil=Date.now()+90;
       transform();schedule(0);
@@ -975,6 +1068,7 @@
     let scrolling=false,scrollTarget;
     function wheel(q){
       const s=stream;
+      if(watching()||current()?.controlRevision!==q.p.controlRevision)return false;
       if(s?.control?.readyState!==1)return send(q.op,q.data,q.p);
       return new Promise(resolve=>{
         const timer=setTimeout(()=>{s.control?.close();s.ack?.(false);},1200);
@@ -1000,7 +1094,7 @@
     }
     canvas.onpointerdown=e=>{
       const p=current();
-      if(!validated||!p||showing!==p.version||shownLayout!==p.layout||!popup.hidden)return;
+      if((watching(p)&&!picking)||!validated||!p||showing!==p.version||shownLayout!==p.layout||!popup.hidden)return;
       canvas.setPointerCapture(e.pointerId);
       points.set(e.pointerId,{x:e.clientX,y:e.clientY});
       if(points.size>1){if(gesture){gesture.pinch=gap();gesture.zoom=zoom;}return;}
@@ -1011,12 +1105,16 @@
       gesture={p,x:e.clientX,y:e.clientY,r,stopped,at:performance.now(),vx:0,vy:0,
         anchor:{x:(e.clientX-r.left)*p.width/r.width,y:(e.clientY-r.top)*p.height/r.height}};
       quiet=Date.now()+1600;
-      moving=Date.now()+260;startStream(p);
+      if(!watching(p)){moving=Date.now()+260;startStream(p);}
     };
     canvas.onpointermove=e=>{
       const g=gesture;
       if(!points.has(e.pointerId)||!g||current()?.version!==g.p.version)return;
       points.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      if(watching()){
+        if(points.size>1||Math.hypot(g.x-e.clientX,g.y-e.clientY)>6)g.drag=true;
+        return;
+      }
       if(g.pinch){
         if(points.size===2){
           const [a,b]=[...points.values()],rect=screen.getBoundingClientRect();
@@ -1068,6 +1166,7 @@
       const g=gesture;
       if(!points.size)gesture=null;
       if(!g||g.pinch||current()?.version!==g.p.version||current().layout!==g.p.layout)return;
+      if(watching()&&(!picking||g.drag))return;
       if(g.drag){coast(g);return;}
       if(g.stopped)return;
       const coords={x:(g.x-g.r.left)*g.p.width/g.r.width,y:(g.y-g.r.top)*g.p.height/g.r.height};
@@ -1076,7 +1175,7 @@
         const ticket=++focusTicket;
         void send("click",coords,g.p).then(r=>{
           if(ticket!==focusTicket||!active()||current()?.version!==g.p.version||!popup.hidden)return;
-          if(r?.editable){
+          if(r?.editable&&!watching()){
             focusPage=g.p;ime.focus({preventScroll:true});
             window.__cePageKeyboard?.();
           }else ime.blur();
@@ -1084,7 +1183,7 @@
       }
     };
     function update(){
-      endStream();clearTimeout(timer);clearTimeout(expire);epoch++;
+      cancelFrame();cool();endStream();clearTimeout(timer);clearTimeout(expire);epoch++;watch();
       dropFrame();validated=false;canvas.style.pointerEvents="none";
       if(!active()){
         window.__ceClearSelection?.(host);

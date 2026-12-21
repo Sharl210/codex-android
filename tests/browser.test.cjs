@@ -60,9 +60,18 @@ test("Android host uses verified modules, no Chrome on discovery and no cross-ch
   assert.ok(entry.tools.length>0);
   assert.equal(starts,0);
   const url="http://127.0.0.1:"+server.address().port;
-  const a=await browser.ui({action:"open",url}),b=await browser.ui({action:"open",url});
+  async function openFixture(settings={}){
+    const opened=await browser.ui({action:"open",url,interactive:true,...settings});
+    assert.equal(opened.error,undefined);
+    for(let n=0;n<80;n++){
+      const tab=(await browser.ui({action:"list"})).tabs.find(t=>t.tab===opened.tab);
+      if(tab?.url===url+"/"&&!tab.loading&&tab.title==="fixture")return opened;
+      await sleep(50);
+    }
+    assert.fail("Fixture navigation did not finish on "+opened.tab);
+  }
+  const a=await openFixture(),b=await openFixture();
   assert.equal(a.tab,"B1");assert.equal(b.tab,"B2");assert.equal(starts,1);
-  await sleep(250);
   const p=(await browser.ui({action:"list"})).tabs[0];
   const invoke=(threadId,name="tabs",args={})=>entry.call({name:"browser_"+name,arguments:args},
     {threadId,owner:"owner",workspace:directory,validate:()=>true});
@@ -117,6 +126,8 @@ test("Android host uses verified modules, no Chrome on discovery and no cross-ch
   }
   const openedTab=(await browser.ui({action:"list"})).tabs.find(t=>t.tab===opened.tab);
   assert.equal(openedTab.url,edited.url);
+  assert.equal(openedTab.control,"ai");
+  assert.equal((await browser.ui({...openedTab,action:"reload"})).error,"aiControl");
   assert.equal(openedTab.last.op,"bookmark_open");
   await invoke("A","tab_action",{tab:opened.tab,action:"zoom",scale:1.1});
   assert.equal((await invoke("A","bookmark_open",{id:data.books[0].id,tab:opened.tab})).submitted,true);
@@ -131,8 +142,12 @@ test("Android host uses verified modules, no Chrome on discovery and no cross-ch
   await browser.ui({...info,action:"take"});
   assert.equal((await invoke("A")).tabs[0].write,false);
   assert.equal((await invoke("child","bookmarks")).total,2);
-  await assert.rejects(invoke("A","bookmark_delete",{id:current.bookmark.id}),/writable/);
-  await assert.rejects(invoke("A","bookmark_open",{id:current.bookmark.id}),/writable/);
+  for(const method of ["bookmark_open","bookmark_delete","tab_close"]){
+    const held=await invoke("A",method,{tab:p.tab,id:current.bookmark.id});
+    assert.deepEqual(held,{status:"user_takeover",executed:false,message:"用户正在接手中",retryable:false});
+  }
+  await browser.ui({...info,action:"resume"});
+  assert.equal((await invoke("A")).tabs[0].control,"ai");
   await browser.ui({...info,action:"revoke"});
   await assert.rejects(invoke("child","bookmarks"),/Share a tab/);
   assert.equal((await invoke("A")).tabs.length,0);
@@ -145,7 +160,8 @@ test("Android host uses verified modules, no Chrome on discovery and no cross-ch
   assert.ok(list.tools.some(t=>t.name==="browser_bookmark_open"));
   const event={type:"mcp-notification",method:"item/started",params:{threadId,item:{id:"find",type:"mcpToolCall",tool:name,server:service}}};
   tools.observe(event);
-  const homepage=await browser.ui({action:"open",url,autoShare:true});
+  const homepage=await openFixture({autoShare:true});
+  assert.equal(homepage.tabs.find(t=>t.tab===homepage.tab).control,"manual");
   assert.ok(homepage.tabs.find(t=>t.tab===homepage.tab).grants[0].all);
   const found=await rpc("tools/call",{name,arguments:{query:"Mobile"},_meta:{threadId,callId:"find"}});
   assert.equal(found.isError,false);
@@ -270,7 +286,7 @@ test("scroll acknowledgements stay on their own tab and layout",async()=>{
   const calls=[],out=[];
   const s=screenStream({ui:async q=>{calls.push(q);return {state:"ready"};}});
   const ws={sendText:m=>out.push(m),close:()=>{out.push("closed");s.stop();}};
-  const q={action:"scroll",tab:"B1",version:"one",layout:1,x:10,y:21,delta:11,horizontal:0};
+  const q={action:"scroll",tab:"B1",version:"one",layout:1,controlRevision:4,x:10,y:21,delta:11,horizontal:0};
   await s.receive(Buffer.from(JSON.stringify({...q,write:true})),ws);
   await s.receive(Buffer.from(JSON.stringify({...q,layout:2})),ws);
   assert.deepEqual(calls,[{...q,stream:true}]);
