@@ -70,10 +70,22 @@
       return true;
     };
     window.__ceCloseThreadActions = close;
-    let origin, dismiss, interaction=0;
+    let origin, dismiss, interaction=0,heldMenu=false,swallow=false;
+    const inMenu=target=>target.closest?.('[role="menu"],[role="menuitem"],[data-radix-popper-content-wrapper]');
+    const eat=e=>{e.preventDefault();e.stopImmediatePropagation();};
+    document.addEventListener("click",e=>{
+      if(swallow&&!inMenu(e.target)&&(e.detail||e.pointerType==="touch")){
+        swallow=false;eat(e);
+      }
+    },true);
     document.addEventListener("keydown",()=>{interaction++;},true);
     document.addEventListener("pointerdown",event=>{
       interaction++;
+      swallow=false;
+      if(heldMenu&&active&&!inMenu(event.target)){
+        trace("outside");swallow=true;dismiss=null;
+        eat(event);close();return;
+      }
       dismiss=active && origin?.contains(event.target) ? origin : null;
     },true);
     async function popup(anchor,build,point) {
@@ -85,7 +97,7 @@
       origin=anchor;
       close();
       const index=ticket, started=interaction, rect=anchor.getBoundingClientRect();
-      active=true;
+      active=true;heldMenu=held;
       try {
         const items = await build();
         if (index!==ticket) return;
@@ -496,7 +508,7 @@
       line.addEventListener("contextmenu",e=>{
         e.preventDefault();
         e.stopPropagation();
-        if(released===line)return;
+        if(swallow||released===line)return;
         if(press?.line===line){clearTimeout(press.timer);hold(press);return;}
         if(press)return;
         menu({x:e.clientX,y:e.clientY});
@@ -560,6 +572,7 @@
       const p=press;
       if (!p || p.pointer!==e.pointerId) return;
       if(p.held){
+        swallow=true;
         released=p.line;
         setTimeout(()=>{if(released===p.line)released=null;},650);
         e.preventDefault();
@@ -567,18 +580,12 @@
       if (p.ghost) {p.cx=e.clientX;p.cy=e.clientY;aim(p);}
       cancelPress();
       if (!p.held || !p.line.isConnected) return;
-      const block=ev=>{
-        if (ev.detail && (p.line.contains(ev.target)||ev.pointerId===p.pointer)) {ev.preventDefault();ev.stopImmediatePropagation();}
-      };
-      document.addEventListener("click",block,true);
-      const release=()=>document.removeEventListener("click",block,true);
-      document.addEventListener("pointerdown",release,{once:true,capture:true});
-      setTimeout(release,550);
       if (p.ghost && p.to) safely(()=>reorder(p,p.to,p.after))();
     },true);
     document.addEventListener("pointercancel",e=>{
       if(press?.pointer!==e.pointerId)return;
       if(press.held){
+        swallow=true;trace("pointer-cancel");
         const line=released=press.line;setTimeout(()=>{if(released===line)released=null;},650);
       }
       cancelPress();

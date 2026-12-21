@@ -106,14 +106,31 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   await waitFor('packets.filter(p=>p.type==="rendered").length===2');
   assert.equal(await run('paper.style.transform'),parked);
   assert.equal(await run('kept.isConnected&&!paper.textContent.includes("fresh output")'),true);
-  await run('touch("touchend");latest.click();emit("output",btoa("\\x1b[?1049h\\x1b[?1000h"))');
+  await run('touch("touchend");latest.click();emit("output",btoa("\\x1b[?1049h\\x1b[?1000h\\x1b[Hlive rows"))');
   await waitFor('packets.filter(p=>p.type==="rendered").length===3');
   await run('touch("touchstart",200);touch("touchmove",290);touch("touchend");rows[1][8]=true;emit("tabs",rows)');
-  await pause(60);
-  await run('touch("touchstart",210);touch("touchmove",240);touch("touchend")');
+  await pause(150);
+  assert.equal(await run('packets.filter(p=>p.type==="scrollback").length'),0);
+  await run(`(async()=>{
+    touch("touchstart",110);
+    await new Promise(r=>setTimeout(r,30));
+    if(!packets.some(p=>p.type==="scrollback"))throw Error("missing prefetch");
+    for(let i=1;i<=15;i++){
+      touch("touchmove",110+i*15);
+      await new Promise(requestAnimationFrame);
+    }
+    touch("touchmove",305);
+    await new Promise(requestAnimationFrame);
+    touch("touchmove",335);
+    await new Promise(requestAnimationFrame);
+  })()`);
   await waitFor('packets.some(p=>p.type==="scrollback")');
-  await run('emit("scrollback",{rows:Array(100).fill("\\x1b[31mretained output\\x1b[0m"),pane:"%1",offset:0,size:100})');
+  await run('emit("scrollback",{request:packets.findLast(p=>p.type==="scrollback").request,rows:Array(100).fill("\\x1b[31mretained output\\x1b[0m"),pane:"%1",offset:0,size:100})');
   await waitFor('!paper.hidden&&paper.textContent.includes("retained output")');
+  const displacement=await run(`[...paper.children].find(e=>e.textContent.includes("live rows")).getBoundingClientRect().top-document.querySelector(".xterm-screen").getBoundingClientRect().top`);
+  assert.ok(Math.abs(displacement-225)<2,"drag distance "+displacement);
+  await run('touch("touchcancel");emit("replay",btoa("\\x1b[>c\\x1b[6n"))');
+  await waitFor('packets.filter(p=>p.type==="rendered").length===4');
   assert.equal(await run('packets.filter(p=>p.type==="input").length'),0);
   assert.equal(await run('keyboardFocus'),0);
   assert.equal(await run('getComputedStyle(paper.querySelector("span")).color'),"rgb(168, 40, 50)");
@@ -281,11 +298,16 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     const ink=thumb.getContext("2d");
     ink.fillStyle="#236642";ink.fillRect(0,0,360,800);
     const bytes=Uint8Array.from(atob(thumb.toDataURL().split(',')[1]),c=>c.charCodeAt(0));
-    let blocked=false;
+    let blocked=false,drags=0;
+    surface.setPointerCapture=()=>{};
+    const resizedPage=tabs[3];
+    Object.assign(resizedPage,{width:360,height:800,layout:1,mode:"mobile",dpr:1});
     tabs[3].url="https://example.org/";
     tabs[3].grants=[{all:true,write:true}];tabs[3].writer="all";
     window.fetch=async(url,req={})=>{
       const q=JSON.parse(req.body||"{}");
+      if(q.action==="resize")Object.assign(resizedPage,{width:q.width,height:q.height,dpr:q.dpr,layout:resizedPage.layout+1});
+      if(q.action==="scroll"&&q.layout===resizedPage.layout)drags++;
       if(q.action!=="frame")return previousFetch(url,req);
       if(blocked)await new Promise(r=>setTimeout(r,250));
       if(!q.binary)throw Error("binary required");
@@ -297,6 +319,14 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   await waitFor('surface.width===360&&surface.style.pointerEvents===""');
   assert.equal(await run('surface.getContext("2d").getImageData(0,0,1,1).data[1]'),102);
   assert.equal(await run('host.querySelector(".ce-b-state").innerText.split("可操作").length'),2);
+  for(const height of [420,812,420,812]){
+    const before=await run("resizedPage.layout");
+    await call("Emulation.setDeviceMetricsOverride",{width:375,height,deviceScaleFactor:1,mobile:true});
+    await waitFor('resizedPage.layout>'+before+' && surface.style.pointerEvents===""');
+    const count=await run("drags");
+    await run('surface.onpointerdown({pointerId:1,clientX:100,clientY:170});surface.onpointermove({pointerId:1,clientX:100,clientY:105});surface.onpointercancel()');
+    await waitFor("drags==="+(count+1));
+  }
   await run('blocked=true;buttons[1].click();buttons[3].click()');
   assert.equal(await run('surface.width===360&&surface.style.pointerEvents==="none"'),true);
   await waitFor('surface.style.pointerEvents===""');

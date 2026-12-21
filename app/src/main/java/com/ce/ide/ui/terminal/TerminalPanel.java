@@ -356,7 +356,7 @@ public final class TerminalPanel {
                         current.log(tr("已交还 AI","AI control restored"));
                     break;
                 case "scrollback":
-                    if(current!=null&&current.id==packet.optInt("id"))current.inspect(packet.optInt("offset"));
+                    if(current!=null&&current.id==packet.optInt("id"))current.inspect(packet.optInt("offset"),packet.optLong("request"));
                     break;
                 case "details":
                     if(current!=null)details(current);
@@ -434,7 +434,7 @@ public final class TerminalPanel {
         renderTabs();
         send("status", tab.lastStatus);
         send("active", tab.active);
-        synchronized (tab) { tab.cursor = tab.first; tab.inFlight = false; }
+        synchronized (tab) { tab.cursor = tab.first; tab.replayEnd = tab.first + tab.history.size(); tab.inFlight = false; }
         tab.pump();
         tab.start();
     }
@@ -479,7 +479,7 @@ public final class TerminalPanel {
         String lastStatus;
         final java.util.ArrayDeque<byte[]> history = new java.util.ArrayDeque<>();
         int bytes;
-        long first, cursor;
+        long first, cursor, replayEnd;
         boolean inFlight, scheduled;
 
         private volatile Ssh.Stream remoteStream;
@@ -557,17 +557,19 @@ public final class TerminalPanel {
         boolean confirmed;
         int inspectOffset;
         Runnable afterInspect;
-        void inspect(int offset){
+        long inspectRequest;
+        void inspect(int offset){inspect(offset,0);}
+        void inspect(int offset,long request){
             Ssh.Stream stream=remoteStream;
             if(stream==null||sessionName==null||ended||!active){
                 send("scrollback",JSONObject.NULL);
                 return;
             }
             if(inspecting){
-                if(offset!=inspectOffset)send("scrollback",JSONObject.NULL);
+                if(request!=0 && inspectRequest!=request)send("historyBusy",request);
                 return;
             }
-            inspectOffset=offset;
+            inspectOffset=offset;inspectRequest=request;
             inspecting=true;
             workers.execute(()->{
                 try{stream.send(6,java.nio.ByteBuffer.allocate(4).putInt(offset).array());}
@@ -607,6 +609,7 @@ public final class TerminalPanel {
                                 inspecting=false;
                                 confirmed=result.optString("cwd").startsWith("/");
                                 if(confirmed)cwd=result.optString("cwd");
+                                try{result.put("request",inspectRequest);}catch(JSONException ignored){}
                                 send("scrollback",result);
                                 if(afterInspect!=null){Runnable done=afterInspect;afterInspect=null;done.run();}
                             });
@@ -675,14 +678,15 @@ public final class TerminalPanel {
             if (cursor >= first + history.size()) return;
             java.io.ByteArrayOutputStream batch = new java.io.ByteArrayOutputStream();
             long index = first;
+            boolean replay = cursor < replayEnd;
             for (byte[] part : history) {
                 if (index++ < cursor) continue;
                 batch.write(part, 0, part.length);
                 cursor++;
-                if (batch.size() >= OUTPUT_CHUNK) break;
+                if (batch.size() >= OUTPUT_CHUNK || replay && cursor >= replayEnd) break;
             }
             inFlight = true;
-            owner.send("output", Base64.encodeToString(batch.toByteArray(), Base64.NO_WRAP));
+            owner.send(replay ? "replay" : "output", Base64.encodeToString(batch.toByteArray(), Base64.NO_WRAP));
         }
 
         void send(String kind, Object value) {

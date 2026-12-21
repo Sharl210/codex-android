@@ -725,9 +725,35 @@
       }
     }
 
+    let cancelReading;
+    function guardReading(){
+      cancelReading?.();
+      const stop=()=>{
+        clearTimeout(timer);
+        document.removeEventListener("focusin",focus,true);
+        document.removeEventListener("pointerdown",stop,true);
+        document.removeEventListener("keydown",stop,true);
+        if(cancelReading===stop)cancelReading=null;
+      };
+      function focus({target}){
+        if(!root.contains(target)||target.closest(".ce-side-native,.ce-browser,.ce-terminal-slot,[role=dialog]"))return;
+        if(target.matches('.ProseMirror[contenteditable="true"],textarea[data-conversation-id]')){
+          target.blur();
+        }
+      }
+      const timer=setTimeout(stop,1600);
+      cancelReading=stop;
+      document.addEventListener("focusin",focus,true);
+      document.addEventListener("pointerdown",stop,true);
+      document.addEventListener("keydown",stop,true);
+      return stop;
+    }
+
     async function openSession(id, parentId) {
+      let release;
       try {
         await whenWorkspaceReady();
+        if(!wide.matches)release=guardReading();
         const result = await api("open", { id, parentId });
         if (parentId) parents.push({id, parentId});
         else parents.length = 0;
@@ -735,10 +761,11 @@
         chatActions.read(id);
         setThread(id, false);
         if (!wide.matches) closeDrawer();
-      } catch (_) { showError(); }
+      } catch (_) { release?.();showError(); }
     }
 
     async function createSession(path) {
+      cancelReading?.();
       try {
         await whenWorkspaceReady();
         const result = await api("new", path ? { workspace: path } : {});
@@ -1161,18 +1188,19 @@
     }
 
     // Read the current in-memory turn first. A later page may already contain more output.
-    async function snapshotParent(parentId, bridge) {
+    async function snapshotParent(parentId, bridge, force=false) {
       let cached;
       try {
-        cached = await bridge.history(parentId).catch(() => null);
+        cached = await bridge.history(parentId,force).catch(() => null);
         let turns = cached?.turns?.slice(-2).reverse();
-        if (!turns?.length || (!cached.isComplete && turns.length === 1)) {
+        if (force||!turns?.length||turns.length===1&&(!cached.isComplete||turns[0].status!=="inProgress")) {
           const page = await rpc("thread/turns/list", {
             threadId:parentId, limit:2, sortDirection:"desc", itemsView:"full"
           });
           const id=turn=>turn?.turnId??turn?.id;
           if(!Array.isArray(page.data))throw Error(error);
-          if(!turns?.length)turns=page.data;
+          if(!turns?.length||force&&turns[0].status!=="inProgress")turns=page.data;
+          else if(id(turns[0])&&id(turns[0])===id(page.data[0])&&turns[0].status!=="inProgress")turns=page.data;
           else if(id(turns[0])&&id(turns[0])===id(page.data[0]))turns.push(...page.data.slice(1));
           else{
             const fresh=await bridge.history(parentId,true);
@@ -1181,7 +1209,7 @@
               if(!head?.length)throw Error(error);
               if(id(head[0])===id(page.data[0]))turns=[head[0],...page.data.slice(1)];
               else if(fresh.isComplete&&head[0].status==="inProgress")turns=head;
-              else if(page.data.some(t=>id(t)===id(head[0])))turns=page.data;
+              else if(page.data.length&&head[0].status!=="inProgress")turns=page.data;
               else throw Error(error);
             }finally{fresh?.[Symbol.dispose]?.();}
           }
@@ -1190,9 +1218,11 @@
         if (!latest) throw Error(trSide("请先在主对话发送一条消息。","Send a message in the main chat first.","أرسل رسالة أولاً."));
         const active = latest.status === "inProgress";
         const boundary = active ? turns[1] : latest;
-        const lastTurnId = boundary?.id ?? boundary?.turnId;
+        const lastTurnId = boundary?.turnId ?? boundary?.id;
         if (boundary && !lastTurnId) throw Error(error);
-        return {lastTurnId, prefix:active ? [...window.__ceSideHistory.messages(latest)] : []};
+        const prefix=active?[...window.__ceSideHistory.messages(latest)]:[];
+        if(!lastTurnId&&!prefix.length)throw Error(error);
+        return {lastTurnId,prefix};
       } finally {
         cached?.[Symbol.dispose]?.();
       }
@@ -1236,13 +1266,15 @@
       header.append(discard, save);
       view.append(header, status, slot);
       chatBody.append(view);
-      let stage="connect",retries=0,ready=false;
+      let stage="connect",retries=0,ready=false,refresh=false;
+      const staleTurn=e=>/(?:last.?turn|turn id|turn boundary|turn with id|fork point|turn).{0,120}(?:not found|missing|does not exist|unknown|stale|invalid)|(?:unknown|invalid|missing|stale) (?:last.?turn|turn id|turn boundary)|history (?:is )?not loaded/i.test(String(e?.message||e));
       const stages={
         connect:["主对话连接失败","Connection unavailable"],history:["无法读取主对话历史","History unavailable"],
         create:["无法创建临时会话","Cannot start a side chat"],inject:["无法载入当前轮次","Cannot load the current turn"],
         context:["主对话的工作区尚未就绪","Workspace not ready"],
         instructions:["未能加载当前项目的对话指令","Project instructions unavailable"],
         fork:["无法从当前轮次创建侧聊，请等待主对话加载完成后重试","Could not fork this turn. Wait for the main chat to load and retry."],
+        boundary:["主对话轮次已变化，请重新打开主对话后重试","Turn changed. Reopen the conversation and retry."],
         invalid:["临时会话信息不完整","Incomplete side chat response"],
         sync:["临时会话同步失败，重试将继续使用此会话","Side chat sync failed. Retry to reconnect."],
         mount:["侧聊界面加载失败","Side chat view unavailable"]
@@ -1291,7 +1323,7 @@
         try {
           stage="history";
           source ??= Promise.resolve(window.__ceSourceSettings?.(parentId)).catch(() => null);
-          snapshot ??= await snapshotParent(parentId, bridge);
+          snapshot ??= await snapshotParent(parentId, bridge, refresh);
           if (!current()) return;
           stage="create";
           if(!chat.id){
@@ -1331,14 +1363,20 @@
             if(Object.hasOwn(stages,e?.ceStage))stage=e.ceStage;
             snapshot=source=null;
           }
+          const stale=!chat.id&&stage==="fork"&&staleTurn(e);
+          const resync=stale&&!refresh;
+          if(stale){stage="boundary";refresh=true;}
           header.hidden=!chat.id;
           const retry=()=>connect(window.__ceNativeSide?.get(parentId));
-          if((stage==="history"||stage==="connect"||stage==="context"||stage==="sync")&&retries++<2){
+          if(resync||((stage==="history"||stage==="connect"||stage==="context"||stage==="sync")&&retries<2)){
+            retries++;
+            status.textContent=stage==="sync"?trSide("正在重新连接侧聊…","Reconnecting…","جارٍ الاتصال…"):
+              trSide("正在同步主对话…","Syncing conversation…","جارٍ المزامنة…");
             waitTimer=setTimeout(()=>{if(current())retry();},350*retries);
             return;
           }
           report(e);
-          status.append(retryButton(()=>{retries=0;retry();}));
+          status.append(retryButton(()=>{retries=0;refresh=!chat.id;retry();}));
         } finally {
           opening = false;
         }

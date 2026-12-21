@@ -204,7 +204,15 @@ test("press opens before release, reorder makes a full gap, cancel leaves the li
     assert(opened?.items.length);
     assert.equal(menu,opened);
     assert.equal(opened.allowClose(),false);
-    pointer(doc.body,"down",360);
+    let entered=0;
+    row.onclick=()=>entered++;
+    const tap=()=>row.dispatchEvent(new w.MouseEvent("click",{bubbles:true,cancelable:true,detail:1}));
+    tap();
+    pointer(row,"down",360);pointer(row,"up",360);tap();
+    assert.equal(menu,null);
+    assert.equal(entered,0);
+    pointer(row,"down",70);pointer(row,"up",70);tap();
+    assert.equal(entered,1);
     assert.equal(opened.allowClose(),true);
     w.__ceCloseThreadActions();
   }
@@ -508,4 +516,28 @@ test("side chat bridge works without desktop configuration and rejects a replace
   routes.delete(parent);
   await assert.rejects(bridge.create({},{cwd:"/demo"}),{ceStage:"context"});
   assert.equal(seen.length,1);
+});
+
+test("completed single-turn cache uses the server turn id, including a forced refresh",async t=>{
+  const w=page();t.after(()=>w.close());
+  const code=fragment(read("web/__ce_workbench.js"),"async function snapshotParent","async function saveBase");
+  const snapshot=w.eval('(()=>{const rpc=async()=>({data:[{id:"server",status:"completed"}]});'+code+'return snapshotParent})()');
+  const calls=[];
+  const bridge={history:async(id,force)=>{
+    calls.push(force);
+    return {isComplete:true,turns:[{id:"cached",status:"completed"}]};
+  }};
+  for(const force of [false,true])assert.equal((await snapshot("parent",bridge,force)).lastTurnId,"server");
+  assert.deepEqual(calls,[false,true,true]);
+});
+test("switch to read leaves the draft alone and stops guarding on deliberate input",t=>{
+  const w=page('<main><textarea data-conversation-id="one">draft</textarea></main>');t.after(()=>w.close());
+  const code=fragment(read("web/__ce_workbench.js"),"let cancelReading;","async function openSession");
+  const guard=w.eval('(()=>{const root=document.querySelector("main");'+code+'return guardReading})()');
+  const editor=w.document.querySelector("textarea");
+  guard();editor.focus();
+  assert.notEqual(w.document.activeElement,editor);
+  pointer(editor,"down",60);editor.focus();
+  assert.equal(w.document.activeElement,editor);
+  assert.equal(editor.value,"draft");
 });

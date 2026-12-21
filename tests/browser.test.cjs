@@ -264,3 +264,15 @@ test("browser stream overlaps transport with one capture, drops closed or outdat
   await fresh.receive(data(q),ws);
   assert.equal(close,2);
 });
+
+test("scroll acknowledgements stay on their own tab and layout",async()=>{
+  const {screenStream}=require("../core/host/browser-host.cjs");
+  const calls=[],out=[];
+  const s=screenStream({ui:async q=>{calls.push(q);return {state:"ready"};}});
+  const ws={sendText:m=>out.push(m),close:()=>{out.push("closed");s.stop();}};
+  const q={action:"scroll",tab:"B1",version:"one",layout:1,x:10,y:21,delta:11,horizontal:0};
+  await s.receive(Buffer.from(JSON.stringify({...q,write:true})),ws);
+  await s.receive(Buffer.from(JSON.stringify({...q,layout:2})),ws);
+  assert.deepEqual(calls,[{...q,stream:true}]);
+  assert.deepEqual(out,["ok","closed"]);
+});

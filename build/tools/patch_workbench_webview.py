@@ -29,7 +29,7 @@ FORK_REPLACEMENT = br"""await (async () => {
     try { return await i.sendRequest("thread/fork",r.request,v); }
     catch (error) {
       const reason=String(error?.message ?? error);
-      if (!/rollout path|codex home directory|no rollout found|missing rollout|rollout.*not found|no saved rollout|thread not found|no rollout.*thread/i.test(reason)) throw error;
+      if (!/rollout path|codex home directory|no rollout found|missing rollout|rollout.*not found|no saved rollout|thread not found|no rollout.*thread|cannot fork (?:an )?(?:ephemeral|unpersisted) thread|thread (?:is )?not persisted/i.test(reason)) throw error;
     }
   }
   const ceRecovery = {};
@@ -101,7 +101,7 @@ function CeAndroidSide() {
       history: async (id, complete = false) => {
         const rpc = manager();
         let cached = await rpc.getLoadedConversationHistory(id, {});
-        if (complete && !cached?.isComplete) {
+        if (complete && (!cached?.isComplete || id===parent)) {
           cached?.[Symbol.dispose]?.();
           await rpc.ensureConversationHistoryLoaded(id, [], {force:true,includeDeferredItems:true});
           cached = await rpc.getLoadedConversationHistory(id, {});

@@ -118,3 +118,5 @@ footer button { flex: 1 0 auto; min-width: 33px; height: 38px; padding-inline: 7
 #paper span,#paper mark {display:inline-block;vertical-align:top;white-space:pre;}
 @media(min-width:316px){#keys.more {mask-image:linear-gradient(to right,black calc(100% - 14px),transparent);}}
 #follow {margin-left:4px;border-left:1px solid var(--line);white-space:nowrap;}
+
+#latest {bottom:clamp(32px, 9%, 48px);}

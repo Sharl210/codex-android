@@ -543,3 +543,12 @@ dialog.ce-retry-edit {margin:auto;max-width:90vw;border:1px solid var(--ce-borde
 .ce-browser .ce-b-state button:disabled {opacity:1;}
 .ce-b-sheet small {overflow-wrap:anywhere}
 .ce-side-heading[hidden] {display:none}
+
+.ce-browser form.ce-b-row {position:relative;}
+.ce-browser form.ce-loading {overflow:hidden;}
+.ce-browser form.ce-loading::after {
+  content:"";position:absolute;left:0;bottom:0;width:40%;height:2px;border-radius:2px;
+  background:var(--ce-fg-primary);pointer-events:none;animation:ce-visit 1.05s ease-in-out infinite;
+}
+@keyframes ce-visit {from {transform:translateX(-100%)} to {transform:translateX(250%)}}
+@media (prefers-reduced-motion:reduce) {.ce-browser form.ce-loading::after {animation:none;width:100%;}}

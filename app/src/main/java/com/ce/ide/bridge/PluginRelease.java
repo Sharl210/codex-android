@@ -18,7 +18,7 @@ public final class PluginRelease {
             if(!saved.isEmpty()) {
                 JSONObject record=new JSONObject(saved);
                 String data=record.getString("data");
-                if(compare(new JSONObject(data).getString("version"),"2.7.0-android")>=0&&MessageDigest.isEqual(mac(data),android.util.Base64.decode(record.getString("mac"),2)))
+                if(compare(new JSONObject(data).getString("version"),"2.8.0-android")>=0&&MessageDigest.isEqual(mac(data),android.util.Base64.decode(record.getString("mac"),2)))
                     return data;
             }
         }catch(Exception ignored){}

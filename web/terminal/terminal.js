@@ -36,6 +36,7 @@
     lineHeight: 1.2,
     cursorBlink: true,
     scrollback: 2000,
+    minimumContrastRatio: 4.5,
     theme: themes.dark,
   });
   const fit = new FitAddon.FitAddon();
@@ -136,18 +137,24 @@
     if(reader){reader.first=-1;paint();}
   }
 
-  function geometry() {
+  let fitTimer;
+  function geometry(){
+    clearTimeout(fitTimer);
+    if(!lastGeometry)return fitNow();
+    fitTimer=setTimeout(fitNow,85);
+  }
+  function fitNow() {
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
       if (!port || viewport.clientWidth < 24 || viewport.clientHeight < 16) return;
       retain();
-      fit.fit();
+      warm=null;fit.fit();
       metrics=null;
       if(reader){
         reader.first=-1;
         reader.top=Math.min(reader.top,Math.max(0,reader.lines.length-term.rows));
       }
-      clearPick();
+      clearPick();paint();
       const { cols, rows } = term;
       const signature = cols + "x" + rows;
       if (signature === lastGeometry) return;
@@ -189,7 +196,7 @@
         configure(packet.data);
         break;
       case "reset":
-        generation++;retain();
+        generation++;replaying=false;retain();
         if(reader){positions.set(tabId,reader);}
         clearWait();endedTab=false;remoteTab=false;metrics=null;
         reader=positions.get(packet.data)||null;
@@ -204,7 +211,17 @@
         follow=!!packet.data;followButton.setAttribute("aria-pressed",String(follow));
         break;
       case "scrollback":
-        if(waiting&&reader)loadPage(packet.data);
+        if(warm&&warm.request===packet.data?.request){
+          warm.data=packet.data;
+          if(!warm.data?.rows?.length)warm=null;
+        }else if(waiting&&reader&&(packet.data?.request==null||packet.data.request===pageRequest))loadPage(packet.data);
+        break;
+      case "historyBusy":
+        if(warm?.request===packet.data)warm=null;
+        if(waiting&&packet.data===pageRequest){
+          const token=pageRequest;
+          setTimeout(()=>{if(waiting&&reader&&pageRequest===token)send("scrollback",{offset:reader.loaded,request:token});},160);
+        }
         break;
       case "fullscreen":fullIcon(packet.data);break;
       case "tabs": {
@@ -259,10 +276,11 @@
         if (switched) revealTab();
         break;
       }
+      case "replay":
       case "output": {
         const id = tabId;
         const bytes=decodeOutput(packet.data);
-        writeOutput(id,bytes);
+        writeOutput(id,bytes,packet.type==="replay");
         break;
       }
       case "status":
@@ -325,7 +343,15 @@
     return metrics;
   }
   const height=()=>measure().h;
+  let pageRequest=0,warm;
+  function warmHistory(){
+    if(!tmux||!active||reader||waiting||term.buffer.active.baseY>term.rows)return;
+    if(warm&&performance.now()-warm.at<1500)return;
+    warm={request:++pageRequest,at:performance.now()};
+    send("scrollback",{offset:0,request:warm.request});
+  }
   function clearWait(){
+    warm=null;pageRequest++;
     clearTimeout(waitTimer);waiting=false;debt=0;
   }
   // Read visible lines immediately. Freeze the rest only before xterm can
@@ -347,8 +373,12 @@
   // Android waits for "rendered" before sending the next output batch.
   // Keep xterm's backing lines stable while copying between input events.
   let generation=0;
-  async function writeOutput(id,bytes){
+  let replaying=false;
+  for(const query of [{final:"c"},{prefix:">",final:"c"},{final:"n"},{prefix:"?",final:"n"}])
+    term.parser.registerCsiHandler(query,()=>replaying);
+  async function writeOutput(id,bytes,replay){
     const session=generation;
+    warm=null;
     while(reader?.source){
       const r=reader;
       const deadline=performance.now()+1;
@@ -363,7 +393,12 @@
       else await new Promise(resolve=>setTimeout(resolve,0));
       if(generation!==session)return;
     }
-    term.write(bytes,()=>{if(session===generation)send("rendered",{id});});
+    replaying=replay;
+    term.write(bytes,()=>{
+      if(session!==generation)return;
+      replaying=false;
+      send("rendered",{id});
+    });
   }
   function commitScroll(){
     cancelAnimationFrame(scrollFrame);scrollFrame=0;
@@ -434,6 +469,20 @@
     return palette?.[index]?.css||themes[document.documentElement.dataset.theme||"dark"][
       ["black","red","green","yellow","blue","magenta","cyan","white"][index%8]];
   }
+  const contrast=new Map();
+  function readable(fg,bg){
+    if(!/^#[a-f0-9]{6}$/i.test(fg)||!/^#[a-f0-9]{6}$/i.test(bg))return fg;
+    const key=fg+bg;
+    if(contrast.has(key))return contrast.get(key);
+    const luminance=hex=>hex.slice(1).match(/../g).reduce((s,v,i)=>{
+      const n=parseInt(v,16)/255;
+      return s+[.2126,.7152,.0722][i]*(n<=.04045?n/12.92:((n+.055)/1.055)**2.4);
+    },.05);
+    const a=luminance(fg),b=luminance(bg);
+    const value=Math.max(a/b,b/a)>=4.5?fg:b>.229?"#000000":"#ffffff";
+    contrast.set(key,value);
+    return value;
+  }
   function drawRow(line,i,h,unit){
     const div=document.createElement("div");
     div.style.height=h+"px";
@@ -454,8 +503,11 @@
         finish(j);
         fg=c.fg;bg=c.bg;marked=selected;
         span=document.createElement(selected?"mark":"span");start=j;content="";
-        span.style.color=color(c,!c.isInverse());
-        if(!selected)span.style.backgroundColor=color(c,!!c.isInverse());
+        const ink=color(c,!c.isInverse()),paper=color(c,!!c.isInverse());
+        if(!selected){
+          span.style.color=readable(ink,paper);
+          span.style.backgroundColor=paper;
+        }
         if(c.isBold())span.style.fontWeight="bold";
         if(c.isItalic())span.style.fontStyle="italic";
         if(c.isDim())span.style.opacity=".6";
@@ -508,12 +560,12 @@
   }
   function loadPage(data){
     if(!data?.rows?.length||!reader)return appendPage(data);
-    const original=reader;
+    const original=reader,request=pageRequest;
     const parser=new Terminal({cols:reader.cols,rows:data.rows.length,scrollback:0,allowProposedApi:true});
     // capture-pane -e emits SGR; do not interpret any other terminal controls.
     const source=data.rows.map(row=>row.replace(/\x1b(?!\[[0-9:;]*m)|[\x00-\x1a\x1c-\x1f]/g,"")).join("\r\n");
     parser.write(source,()=>{
-      if(original===reader){
+      if(original===reader&&pageRequest===request){
         const rows=data.rows.map((_,i)=>freeze(parser.buffer.active.getLine(i)));
         appendPage({...data,rows});
       }
@@ -524,7 +576,7 @@
     if(!reader||!waiting||data?.offset!==undefined&&data.offset!==reader.loaded)return;
     waiting=false;clearTimeout(waitTimer);
     if(!data?.rows?.length||reader.pane&&reader.pane!==data.pane||data.offset!==reader.loaded){
-      reader.more=false;
+      debt=0;reader.more=false;
       if(!reader.top)showStatus(!data||data.error?"无法读取远程历史":"已到历史开头");
       if(!reader.loaded&&!reader.top)bottom();
       return;
@@ -544,15 +596,19 @@
       if(!b.baseY&&!tmux){if(!endedTab)showStatus("已到历史开头");return;}
       reader={source:b,lines:new Array(b.length),cols:term.cols,top:b.baseY,loaded:0,more:tmux};
     }
-    const top=reader.top+dy/height();
-    if(top<16&&reader.more&&active&&tmux&&!waiting){
-      waiting=true;send("scrollback",{offset:reader.loaded});
+    const top=reader.top+(dy+debt)/height();
+    if(top<Math.max(20,term.rows*1.5)&&reader.more&&active&&tmux&&!waiting){
+      waiting=true;
+      const cached=!reader.loaded&&warm&&performance.now()-warm.at<1500?warm:null;
+      warm=null;
+      if(cached?.data)loadPage(cached.data);
+      else if(!cached)send("scrollback",{offset:reader.loaded,request:++pageRequest});
       waitTimer=setTimeout(()=>{
         clearWait();
         if(reader&&active)showStatus(document.documentElement.lang.startsWith("zh")?"读取历史超时，滑动重试":"Scroll to retry history");
       },12000);
     }
-    debt=waiting?Math.min(0,top*height()):0;
+    debt=waiting&&top<0?top*height():0;
     if(dy>0&&top>=Math.max(0,reader.lines.length-term.rows)){bottom();return;}
     if(top<0&&endedTab&&remoteTab&&reader.top>0)showStatus(document.documentElement.lang.startsWith("zh")?"已到本机记录开头，重连可读取远程历史":"Start of local history. Reconnect for more.");
     reader.top=Math.max(0,top);paint();
@@ -565,6 +621,7 @@
     if(e.cancelable)e.preventDefault();
     if(e.touches.length!==1)return;
     const {clientX:x,clientY:y}=e.touches[0];
+    warmHistory();
     const f=finger={stopped,x,y,last:y,time:performance.now(),velocity:0};
     f.timer=setTimeout(()=>{
       if(finger!==f)return;
@@ -601,7 +658,7 @@
       if(active&&!endedTab&&tap&&!f.stopped&&!reader&&performance.now()-f.time<420)term.focus();
       return;
     }
-    if(f.start!=null||performance.now()-f.time>100)return;
+    if(!reader||f.start!=null||performance.now()-f.time>100)return;
     let last=performance.now();
     const roll=now=>{
       const dt=Math.max(1,Math.min(48,now-last));last=now;

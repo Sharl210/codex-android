@@ -329,7 +329,7 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
 }
 // One binary reply per pull. The client sends the next pull before decoding.
 function screenStream(host){
-  let page,reading=false,closed=false,credit=0;
+  let page,channel,reading=false,closed=false,credit=0;
   function stop(){closed=true;}
   async function receive(buf,ws){
     if(closed)return;
@@ -338,9 +338,23 @@ function screenStream(host){
       if(!page){
         const {tab,version,layout}=q;
         if(typeof tab!=="string"||typeof version!=="string"||!Number.isInteger(layout))return ws.close();
+        channel=q.action;
         page={tab,version,layout,stream:true};
       }
-      if(q.action!=="frame"||credit>=2||page.tab!==q.tab||page.version!==q.version||page.layout!==q.layout)return ws.close();
+      if(channel!==q.action||page.tab!==q.tab||page.version!==q.version||page.layout!==q.layout)return ws.close();
+      if(channel==="scroll"){
+        const {x,y,delta,horizontal}=q;
+        if(reading||![x,y,delta,horizontal].every(Number.isFinite))return ws.close();
+        reading=true;
+        const result=await host.ui({...page,action:"scroll",x,y,delta,horizontal});
+        reading=false;
+        if(!closed){
+          if(result.state!=="ready"||result.error)return ws.close();
+          ws.sendText("ok");
+        }
+        return;
+      }
+      if(channel!=="frame"||credit>=2)return ws.close();
       credit++;
       if(reading)return;
       reading=true;
