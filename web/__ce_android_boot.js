@@ -2131,6 +2131,196 @@
   window.__ceOnUpdaterStateChanged = handleUpdaterState;
 
   let settingsDetail=false,settingsScroll=0;
+  function remoteFiles(request) {
+    return new Promise((resolve,reject)=>{
+      const id="sftp_"+crypto.randomUUID();
+      pendingCallbacks[id]=res=>res.error ? reject(Error(res.error)) : resolve(res);
+      if(!getBridge()?.remoteFilesAuth?.(BRIDGE_TOKEN,id,JSON.stringify(request))){
+        delete pendingCallbacks[id];reject(Error(isZh?"服务不可用":"Service unavailable"));
+      }
+    });
+  }
+
+  window.__ceLinuxSettings=function(){
+    if(IS_SUBPANEL)return;
+    const tr=(cn,en)=>isZh?cn:en;
+    let cleanup,closed=false,timer,loading=false,editing=false,model={},packages=[],snapshot="";
+    const size=n=>!(n>=0)?"—":n>=1073741824?(n/1073741824).toFixed(2)+" GiB":(n/1048576).toFixed(1)+" MiB";
+    openDialog(tr("Linux 沙盒","Linux sandbox"),(body,header)=>{
+      body.scrollTop=0;
+      const box=optionNode(body,"section");
+      box.className="ce-options ce-linux";
+      const button=(parent,label,click)=>{
+        const b=optionNode(parent,"button",label);
+        b.type="button";b.onclick=click;
+        return b;
+      };
+      const reload=button(header,"",()=>{
+        const icon=reload.firstElementChild;
+        if(!matchMedia("(prefers-reduced-motion: reduce)").matches){
+          icon.getAnimations().forEach(animation=>animation.cancel());
+          icon.animate([{transform:"rotate(0)"},{transform:"rotate(360deg)"}],
+            {duration:490,easing:"cubic-bezier(.22,.68,.32,1)"});
+        }
+        load({refresh:true});
+      });
+      reload.className="ce-linux-refresh";
+      reload.setAttribute("aria-label",tr("刷新沙盒状态","Refresh sandbox status"));
+      reload.innerHTML='<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10a8.2 8.2 0 1 0-.45 5.35"/><path d="M20 4.7V10h-5.3"/></svg>';
+      const status=optionNode(box,"small",tr("正在准备 Debian 13…","Preparing Debian 13…"));
+      status.setAttribute("role","status");
+      const dashboard=optionNode(box,"div");
+      dashboard.hidden=true;
+      const stats=optionNode(dashboard,"div");
+      stats.className="ce-linux-stats";
+      function metric(label){
+        const col=optionNode(stats,"div");
+        optionNode(col,"small",label);
+        return optionNode(col,"strong","—");
+      }
+      const disk=metric(tr("占用空间","Storage")),ram=metric(tr("运行内存 · PSS","Memory · PSS"));
+      const details=optionNode(dashboard,"details");
+      const count=optionNode(details,"summary");
+      const search=optionNode(details,"input");
+      search.type="search";
+      search.placeholder=tr("搜索软件包","Search packages");
+      search.setAttribute("aria-label",search.placeholder);
+      const items=optionNode(details,"div");
+      items.className="ce-linux-packages";
+      function filter(){
+        items.replaceChildren();
+        if(!details.open)return;
+        const query=search.value.trim().toLowerCase();
+        for(const [name,version,arch,kib] of packages){
+          if(!name.toLowerCase().includes(query))continue;
+          const row=optionNode(items,"div",name);
+          optionNode(row,"small",[version,arch,kib?size(Number(kib)*1024):""].filter(Boolean).join(" · "));
+        }
+        if(!items.childElementCount)optionNode(items,"small",tr("未找到软件包","No matching packages"));
+      }
+      details.ontoggle=search.oninput=filter;
+      const directory=button(dashboard,"",()=>edit(true));
+      directory.className="ce-linux-line";
+      optionNode(directory,"span",tr("起始目录","Start directory"));
+      const path=optionNode(directory,"code");
+      const head=optionNode(dashboard,"div");
+      head.className="ce-linux-line";
+      optionNode(head,"strong",tr("环境变量","Environment"));
+      const add=button(head,tr("＋ 添加","＋ Add"),()=>edit(false));
+      const scope=optionNode(dashboard,"select");
+      scope.setAttribute("aria-label",tr("变量来源","Variable source"));
+      const note=optionNode(dashboard,"small");
+      const vars=optionNode(dashboard,"div");
+      const legacy=optionNode(dashboard,"div");
+      const editor=optionNode(box,"form");
+      editor.hidden=true;
+      const reset=button(dashboard,tr("重置沙盒","Reset sandbox"),()=>load({action:"reset",refresh:true}));
+      reset.className="ce-linux-reset";
+      function display(){
+        const id=scope.value, current=model.sessions[id]||model.env;
+        add.hidden=!!id;
+        note.textContent=id?tr("当前终端上次返回提示符时的值","Last prompt in this terminal"):
+          tr("保存到 /etc/environment。新命令直接读取，已打开的终端在下次返回提示符时同步。","Saved to /etc/environment. Open terminals sync at the next prompt.");
+        const signature=JSON.stringify([id,current]);
+        if(snapshot===signature)return;
+        snapshot=signature;
+        vars.replaceChildren();
+        for(const [name,value] of Object.entries(current).sort(([a],[b])=>a.localeCompare(b))){
+          const row=id?optionNode(vars,"div"):button(vars,"",()=>edit(false,name,value));
+          row.className="ce-linux-var";
+          optionNode(row,"code",name);
+          optionNode(row,"small",value||tr("空值","Empty"));
+        }
+      }
+      scope.onchange=display;
+      function back(){
+        editing=false;
+        editor.replaceChildren();editor.hidden=true;dashboard.hidden=false;reload.disabled=false;
+        body.scrollTop=0;
+      }
+      function edit(dir,key="",previous=null){
+        editing=true;
+        editor.hidden=false;dashboard.hidden=true;reload.disabled=true;
+        editor.replaceChildren();body.scrollTop=0;
+        const field=(label,value)=>{
+          const input=optionNode(optionNode(editor,"label",label),"input");
+          input.value=value;input.spellcheck=false;input.dir="ltr";input.autocapitalize="none";
+          return input;
+        };
+        const name=dir?null:field(tr("变量名","Name"),key);
+        if(name){name.required=true;name.readOnly=!!key;name.pattern="[A-Za-z_][A-Za-z0-9_]*";}
+        const value=field(dir?tr("起始目录","Start directory"):tr("变量值","Value"),dir?model.cwd:previous||"");
+        value.required=dir;
+        const footer=optionNode(editor,"footer");
+        button(footer,tr("取消","Cancel"),()=>{back();load();});
+        if(key)button(footer,tr("删除","Delete"),()=>load({action:"environment",key,previous,remove:true}));
+        optionNode(footer,"button",tr("保存","Save")).type="submit";
+        editor.onsubmit=e=>{
+          e.preventDefault();
+          load(dir?{action:"directory",path:value.value}:{action:"environment",key:name.value,previous,value:value.value});
+        };
+        (dir||key?value:name).focus();
+      }
+      function render(data){
+        model=data;
+        dashboard.hidden=false;
+        disk.textContent=size(data.storage);ram.textContent=size(data.pss);
+        status.textContent="Debian 13 · "+data.processes+tr(" 个进程"," processes")+
+          (data.sampled<data.processes?tr(" · 部分内存不可读"," · Partial PSS"):"");
+        count.textContent=tr("已安装软件包","Installed packages")+" · "+(data.count??"—");
+        if(data.packages||!data.stamp){packages=data.packages||[];filter();}
+        path.textContent=data.cwd;
+        const ids=Object.keys(data.sessions);
+        if(JSON.stringify(ids)!==scope.dataset.ids){
+          const old=scope.value;
+          scope.dataset.ids=JSON.stringify(ids);scope.replaceChildren();
+          scope.add(new Option(tr("全局 · /etc/environment","Global · /etc/environment"),""));
+          for(const id of ids)scope.add(new Option(tr("终端 ","Terminal ")+"PID "+id,id));
+          scope.value=ids.includes(old)?old:"";
+        }
+        scope.hidden=!ids.length;
+        display();
+        if(legacy.dataset.state!==data.migration){
+          legacy.dataset.state=data.migration;legacy.replaceChildren();
+          if(data.migration==="failed"){
+            optionNode(legacy,"small",tr("旧工作区未导入。请检查空间和符号链接，原数据保留在旧组件中。","Old workspace not copied. Check free space and links. The original is intact."));
+            button(legacy,tr("重试导入到 /work/legacy","Retry into /work/legacy"),()=>load({action:"recover"}));
+          }else if(data.migration)optionNode(legacy,"small",tr("旧工作区已复制到 ","Previous workspace copied to ")+(data.migration==="copied"?"/work":"/work/legacy"));
+        }
+      }
+      let pending;
+      async function load(change={}){
+        if(closed)return;
+        if(loading){if(change.action||change.refresh)pending=change;return;}
+        if(editing&&!change.action)return;
+        loading=true;clearTimeout(timer);
+        if(change.action){
+          status.textContent=change.action==="reset"?tr("等待确认或重建…","Confirming or rebuilding…"):tr("保存中…","Saving…");
+          dashboard.inert=editor.inert=true;
+        }
+        try{
+          const result=await remoteFiles({op:"linuxSettings",action:"settings",stamp:model.stamp,...change});
+          if(closed)return;
+          if(result.cancelled){render(model);return;}
+          if(editing&&!change.action)return;
+          if(editing)back();
+          render(result);
+        }catch(e){
+          if(!closed)status.textContent=e.message;
+        }finally{
+          loading=false;
+          dashboard.inert=editor.inert=false;
+          if(!closed&&pending){const next=pending;pending=null;load(next);}
+          else if(!closed&&!editing)timer=setTimeout(()=>{if(!document.hidden)load();},2000);
+        }
+      }
+      const visible=()=>{if(!document.hidden&&!editing&&!closed)load({refresh:true});};
+      document.addEventListener("visibilitychange",visible);
+      cleanup=()=>document.removeEventListener("visibilitychange",visible);
+      load({refresh:true});
+    },()=>{closed=true;clearTimeout(timer);cleanup?.();dlgBodyEl.replaceChildren();});
+  };
+
   function syncMobileSettings() {
     const list=document.querySelector("[data-settings-nav-scroll-container]");
     const nav=list?.closest("nav");
@@ -2149,11 +2339,23 @@
       }
       side=side.parentElement;
     }
+    if (!list.querySelector("[data-ce-linux]")) {
+      const linux=document.createElement("button");
+      linux.type="button";
+      linux.dataset.ceLinux="";
+      const example=list.querySelector("[data-settings-panel-slug]");
+      linux.className=example?.className||"";
+      linux.style.cssText="display:flex;align-items:center;gap:10px;width:100%;min-height:46px;padding:8px 12px;text-align:start;color:inherit;background:transparent;border:0";
+      linux.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>';
+      linux.append(isZh?"Linux 沙盒":"Linux sandbox");
+      linux.onclick=()=>window.parent.__ceLinuxSettings();
+      list.append(linux);
+    }
     if (nav.dataset.ceBound) return;
     nav.dataset.ceBound="true";
     nav.addEventListener("click",event=>{
       const row=event.target.closest("[data-settings-panel-slug],button,[role=button],a");
-      if (!row || !list.contains(row) || row.matches(":disabled,[aria-disabled=true],a[target=_blank]") ||
+      if (!row || row.hasAttribute("data-ce-linux") || !list.contains(row) || row.matches(":disabled,[aria-disabled=true],a[target=_blank]") ||
           !matchMedia("(max-width:700px)").matches || !side.classList.contains("ce-pref-nav")) return;
       settingsScroll=list.scrollTop;
       settingsDetail=true;
@@ -2282,13 +2484,7 @@
         haptic: () => getBridge()?.holdFeedback?.(BRIDGE_TOKEN),
 
         openPage: (address,rows,thread,busy) => getBridge()?.openShortcutAuth?.(BRIDGE_TOKEN,address,rows,thread,busy),
-        remoteFiles: request => new Promise((resolve,reject)=>{
-          const id="sftp_"+crypto.randomUUID();
-          pendingCallbacks[id]=res=>res.error ? reject(Error(res.error)) : resolve(res);
-          if(!getBridge()?.remoteFilesAuth?.(BRIDGE_TOKEN,id,JSON.stringify(request))){
-            delete pendingCallbacks[id];reject(Error("无法访问 SSH 文件"));
-          }
-        }),
+        remoteFiles,
         engineStatus: ()=>getBridge()?.browserEngineStatus?.(BRIDGE_TOKEN) || "unavailable",
         positionBrowser: (...args)=>getBridge()?.positionBrowser?.(BRIDGE_TOKEN,...args),
         manageSsh: (thread,busy)=>getBridge()?.manageSsh?.(BRIDGE_TOKEN,thread,busy),

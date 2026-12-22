@@ -1,9 +1,0 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.ce.ide.linux" android:versionCode="2" android:versionName="2">
-    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="28"/>
-    <uses-permission android:name="android.permission.INTERNET"/>
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
-    <queries><package android:name="com.ce.ide"/></queries>
-    <application android:label="Codex Linux" android:allowBackup="false" android:hasFragileUserData="true">
-        <service android:name=".LinuxService" android:exported="true"/>
-    </application>
-</manifest>

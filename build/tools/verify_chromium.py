@@ -1,4 +1,6 @@
 """Compare the signed host's renderer declarations with the pinned Chromium APK."""
+import hashlib
+import zipfile
 import re
 import subprocess
 import sys
@@ -73,5 +75,29 @@ def verify(host, engine):
     print(f"[verify] Chromium preload and {len(actual)} process services verified")
 
 
+def verify_libraries(host, engine):
+    # The Java loader also calls System.loadLibrary for libraries absent from DT_NEEDED.
+    def digest(z, name):
+        h = hashlib.sha256()
+        with z.open(name) as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                h.update(chunk)
+        return h.digest()
+
+    with zipfile.ZipFile(host) as target, zipfile.ZipFile(engine) as source:
+        libs = [n for n in source.namelist() if n.startswith("lib/") and n.endswith(".so")]
+        if not libs:
+            sys.exit("[verify] No Chromium libraries in pinned engine")
+        for name in libs:
+            if name not in target.namelist() or digest(source, name) != digest(target, name):
+                sys.exit("[verify] Missing or modified Chromium library: " + name)
+        print(f"[verify] All {len(libs)} Chromium native libraries match")
+
+
 if __name__ == "__main__":
-    verify(application(sys.argv[1]), application(sys.argv[2]))
+    verify_libraries(sys.argv[1], sys.argv[2])
+    host = application(sys.argv[1])
+    verify(host, application(sys.argv[2]))
+    linux = [s for s in host.findall("service") if s.get("name") == "com.ce.ide.linux.LinuxService"]
+    if len(linux) != 1 or linux[0].get("exported") != "false" or linux[0].get("process") != ":linux":
+        sys.exit("[verify] Built-in Linux service missing or incorrectly exposed")

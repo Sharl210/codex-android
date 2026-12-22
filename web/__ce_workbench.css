@@ -580,3 +580,33 @@ dialog.ce-retry-edit {margin:auto;max-width:90vw;border:1px solid var(--ce-borde
 }
 @keyframes ce-visit {from {transform:translateX(-100%)} to {transform:translateX(250%)}}
 @media (prefers-reduced-motion:reduce) {.ce-browser form.ce-loading::after {animation:none;width:100%;}}
+
+.ce-linux [hidden] { display:none!important; }
+.ce-linux :is(button,select,summary) { cursor:pointer; min-height:44px; }
+.ce-linux :is(button,select) { font:inherit; color:inherit; background:transparent; border:0; text-align:start; }
+.ce-linux select { max-width:100%; border:1px solid #8886; border-radius:10px; padding:0 8px; }
+.ce-linux select option { color:CanvasText; background:Canvas; }
+.ce-linux :is(details,.ce-linux-line) { border-block-end:1px solid #8884; }
+.ce-linux summary { line-height:44px; }
+.ce-linux-stats { display:grid; grid-template-columns:1fr 1fr; margin:14px 0 6px; }
+.ce-linux-stats strong { font-size:19px; font-variant-numeric:tabular-nums; }
+.ce-linux-packages { max-height:32dvh; overflow:auto; overscroll-behavior:contain; }
+.ce-linux-packages>div { padding:8px 0; border-bottom:1px solid #8883; }
+.ce-linux .ce-linux-line { display:flex; align-items:center; justify-content:space-between; width:100%; padding:6px 0; gap:12px; }
+.ce-linux .ce-linux-line code { direction:ltr; overflow-wrap:anywhere; min-width:0; }
+.ce-linux .ce-linux-var { display:block; width:100%; padding:8px 0; border-bottom:1px solid #8883; direction:ltr; }
+.ce-linux .ce-linux-var small { white-space:pre-wrap; font:13px/1.45 monospace; }
+.ce-linux .ce-linux-reset { color:#ff8585; margin-top:20px; background:#e33a3a16; border-radius:12px; text-align:center; width:100%; }
+html[data-ce-theme=light] .ce-linux .ce-linux-reset { color:#bf2424; }
+.ce-linux form footer button { flex:auto; text-align:center; background:transparent; color:inherit; }
+.ce-linux form footer button[type=submit] { color:var(--ce-bg-primary,Canvas); background:var(--ce-fg-primary,CanvasText); }
+
+.ce-linux-refresh {
+  appearance:none; display:inline-grid; place-items:center; box-sizing:border-box;
+  width:44px; height:44px; padding:0; margin:-4px 0; border:0; border-radius:50%;
+  color:inherit; background:transparent; cursor:pointer; touch-action:manipulation;
+  -webkit-tap-highlight-color:transparent;
+}
+.ce-linux-refresh:active { background:#8882; }
+.ce-linux-refresh:focus-visible { outline:2px solid currentColor; outline-offset:-5px; }
+.ce-linux-refresh:disabled { opacity:.35; cursor:default; }

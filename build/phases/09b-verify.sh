@@ -7,7 +7,7 @@ run_apksigner verify --min-sdk-version 21 --verbose "$OUT_APK"
 "$PYTHON_BIN" "$BUILD_DIR/tools/verify_chromium.py" "$OUT_APK" "$BUILD_DIR/staging/engine.apk"
 
 "$PYTHON_BIN" - "$OUT_APK" "$PROJECT" <<'PY'
-import io, gzip, hashlib, json, pathlib, sys, tarfile, zipfile
+import gzip, hashlib, json, pathlib, sys, tarfile, zipfile
 
 apk, project = sys.argv[1], pathlib.Path(sys.argv[2])
 runtime_prefix = "assets/runtime/"
@@ -45,7 +45,7 @@ workbench_sources = {
     },
 }
 required = [
-    "assets/ssh-licenses.txt", "assets/codex-linux.apk",
+    "assets/ssh-licenses.txt", "assets/linux/debian.tar.gz",
     "AndroidManifest.xml",
     "classes.dex", "classes2.dex", "lib/arm64-v8a/libcontent_shell_content_view.so",
     "assets/content_shell.pak", "assets/icudtl.dat", "assets/chromium.LICENSE",
@@ -83,21 +83,22 @@ with zipfile.ZipFile(apk, "r") as z:
     if missing:
         sys.exit("[verify] FAIL missing required APK entries: %r" % missing)
 
-    if any(item.endswith("/libtest_trace_processor.so") for item in names):
-        sys.exit("[verify] FAIL Chromium test library bundled")
-    with zipfile.ZipFile(io.BytesIO(z.read("assets/codex-linux.apk"))) as linux:
-        for item in ("classes.dex","assets/debian.tar.gz","assets/ca-certificates.crt","assets/proot","assets/loader","assets/script","assets/sources.json"):
-            if not linux.getinfo(item).file_size:
-                sys.exit("[verify] FAIL missing Linux component: " + item)
-        pins = json.loads((project / "linux/sources.json").read_text())["aarch64"]
-        with linux.open("assets/debian.tar.gz") as archive:
-            if sha256(archive) != pins["debian"]["sha256"] or "assets/alpine.tar.gz" in linux.namelist():
-                sys.exit("[verify] FAIL Debian ARM64 archive mismatch")
+    if any(name.endswith(".apk") and name.startswith("assets/") for name in names):
+        sys.exit("[verify] FAIL nested application")
+    for item in ("proot","loader","script","libandroid-shmem.so","libtalloc.so.2","sources.json","session.bash"):
+        if not z.getinfo("assets/linux/" + item).file_size:
+            sys.exit("[verify] FAIL missing Linux runtime: " + item)
+    pins = json.loads((project / "linux/sources.json").read_text())["aarch64"]
+    with z.open("assets/linux/debian.tar.gz") as archive:
+        if sha256(archive) != pins["debian"]["sha256"]:
+            sys.exit("[verify] FAIL Debian ARM64 archive mismatch")
+    if z.read("assets/linux/session.bash") != (project / "linux/session.bash").read_bytes().replace(b"\r\n", b"\n"):
+        sys.exit("[verify] FAIL Debian session script mismatch")
     if "assets/codex-ssh.apk" in names or not z.read("assets/ssh-licenses.txt").strip():
         sys.exit("[verify] FAIL unexpected SSH packaging")
-    for cls in (b"Lcom/ce/ssh/Manager;", b"Lcom/ce/ssh/Broker;", b"Lcom/jcraft/jsch/JSch;"):
+    for cls in (b"Lcom/ce/ide/linux/LinuxService;", b"Lcom/ce/ssh/Manager;", b"Lcom/ce/ssh/Broker;", b"Lcom/jcraft/jsch/JSch;"):
         if not any(cls in z.read(f) for f in names if f.startswith("classes") and f.endswith(".dex")):
-            sys.exit("[verify] FAIL missing SSH class " + str(cls))
+            sys.exit("[verify] FAIL missing host class " + str(cls))
     for source, entry in workbench_sources.items():
         expected = (project / source).read_bytes().replace(b"\r\n", b"\n")
         if z.read(entry) != expected:

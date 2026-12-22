@@ -220,8 +220,8 @@
         const {hosts}=await remoteFiles({op:"hosts"});
         if(!box.open)return;
         for(const h of hosts){
-          const btn=option(box,h.name,()=>h.sandbox&&!h.installed?remoteFiles({op:"installLinux"}):remote(h));
-          btn.append(element("small",null,h.sandbox?(h.installed?"Debian 13 · /work":lang("点击安装","Install")):h.user+"@"+h.address+" · "+h.port));
+          const btn=option(box,h.name,()=>remote(h));
+          btn.append(element("small",null,h.sandbox?"Debian 13":h.user+"@"+h.address+" · "+h.port));
         }
       }finally{
         note.remove();

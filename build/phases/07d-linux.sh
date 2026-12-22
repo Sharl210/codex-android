@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-if [[ "$PKG" = com.ce.ide ]]; then
-    . "$BUILD_DIR/lib/signing.sh"
-    bash "$PROJECT/linux/build.sh" "$BUILD_DIR/staging/linux" aarch64
-    sign_android_package "$BUILD_DIR/staging/linux/aligned.apk" "$STAGE_ASSETS/codex-linux.apk"
-    run_apksigner verify "$STAGE_ASSETS/codex-linux.apk"
-fi
+"$PYTHON_BIN" "$PROJECT/linux/stage.py" aarch64 "$BUILD_DIR/staging/linux"
+mkdir -p "$STAGE_ASSETS/linux"
+cp "$BUILD_DIR/staging/linux/assets/"* "$STAGE_ASSETS/linux/"

@@ -88,7 +88,7 @@ def merge(src, engine, dest, fixture=False):
                 dex+=1
                 name=f'classes{dex}.dex'
             elif not (name.startswith('res/') or name in ('assets/content_shell.pak','assets/icudtl.dat','assets/snapshot_blob_64.bin')
-                       or name.endswith(('/libcontent_shell_content_view.so','/libchrome_crashpad_handler.so'))):
+                       or re.fullmatch(r'lib/[^/]+/[^/]+\.so', name)):
                 continue
             if name in out.NameToInfo:
                 raise ValueError('Resource collision: '+name)

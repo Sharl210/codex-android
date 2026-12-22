@@ -248,6 +248,10 @@ test("sandbox CLI and terminal tool preserve both transfer directions and conver
   const calls=[];
   const agent=require("../core/host/terminal.cjs")({send:async req=>{calls.push(req);return {id:"x"};}});
   const call=(verb,args)=>agent.call({name:"terminal_"+verb,arguments:args},ctx);
+  const guidance=agent.tools.find(tool=>tool.name==="terminal_list").description;
+  assert.match(guidance,/user paths.*device terminal/);
+  assert.match(guidance,/linux for experiments.*builds/);
+  assert.match(guidance,/keep intermediates in Debian/);
   await call("open",{host:"linux"});
   await call("exec",{host:"linux",command:"pwd"});
   await call("transfer",{direction:"export",linux:"/work/out",device:"out"});

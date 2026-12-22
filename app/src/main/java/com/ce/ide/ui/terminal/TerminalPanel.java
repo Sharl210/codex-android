@@ -5,7 +5,6 @@ import android.content.Context;
 import android.widget.*;
 import com.ce.ide.ssh.Ssh;
 import com.ce.ide.core.RootProtection;
-import com.ce.ide.ssh.Linux;
 import com.ce.ide.ssh.TerminalTransfers;
 import org.json.JSONArray;
 import android.net.Uri;
@@ -579,7 +578,7 @@ public final class TerminalPanel {
             hostId=dest==null?"":dest.optString("id");
             creator=agent==null?"":agent.optString("thread");
             rootMode=dest==null&&RootProtection.terminalEnabled(context);
-            cwd=dest==null?workspace.getAbsolutePath():dest.optString("cwd",dest.optString("dir"));
+            cwd=dest==null?workspace.getAbsolutePath():dest.optString("cwd",dest.optBoolean("sandbox")?"":dest.optString("dir"));
             identity=dest==null?"":dest.optString("identity");
             name=dest==null?(tr("真机终端","Device terminal")+(rootMode?" · ROOT":"")):dest.optString("name","SSH");
             lastStatus=remote!=null?"":name+" · "+tr("正在启动…","Starting…");
@@ -1012,7 +1011,7 @@ public final class TerminalPanel {
             for(int i=0;i<hosts.length();i++){
                 JSONObject item=hosts.optJSONObject(i);
                 choices.add(item);
-                labels.add(item.optBoolean("sandbox")?(item.optBoolean("installed")?"Linux 沙盒 · Debian 13":"Linux 沙盒 · 点击安装"):item.optString("name")+"\n"+item.optString("user")+"@"+item.optString("address")+" · "+item.optInt("port"));
+                labels.add(item.optBoolean("sandbox")?tr("Linux 沙盒 · Debian 13","Linux sandbox · Debian 13"):item.optString("name")+"\n"+item.optString("user")+"@"+item.optString("address")+" · "+item.optInt("port"));
             }
             labels.add(tr("历史记录","History"));
             main.post(()->{
@@ -1022,7 +1021,6 @@ public final class TerminalPanel {
                         if(RootProtection.busy())return;
                         attach(new Tab(this));
                     }else if(index==choices.size()+1)history();
-                    else if(choices.get(index-1).optBoolean("sandbox")&&!Linux.ready(host))Linux.prompt(host);
                     else attach(new Tab(host,workspace,choices.get(index-1),null));
                 }).show();
             });

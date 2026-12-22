@@ -60,7 +60,6 @@ public final class TerminalTransfers {
         return TransferTar.resolve(base,relative);
     }
     private static JSONObject submit(Context c,JSONObject args,File project,String scope)throws Exception{
-        if(!Linux.ready(c))throw new IOException("请先在新建终端中安装 Linux 沙盒");
         String dir=args.getString("direction"),linux=args.getString("linux");
         if(!dir.equals("import")&&!dir.equals("export"))throw new IOException("未知传输方向");
         if(!linux.startsWith("/"))throw new IOException("请指定 Linux 绝对路径");

@@ -697,7 +697,6 @@ public class MainActivity extends Activity
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        if(requestCode==com.ce.ide.ssh.Linux.SETUP){com.ce.ide.ssh.Linux.install(this);return;}
         if(requestCode==com.ce.ide.ssh.FileBridge.PICK){
             fileBridge.picked(resultCode,data);return;
         }

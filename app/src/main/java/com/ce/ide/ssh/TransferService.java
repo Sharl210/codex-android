@@ -37,7 +37,17 @@ public final class TransferService extends Service {
         recovery=!jobs.isEmpty();
         journal=db;
     }
+    private static boolean resetting;
+    public static synchronized void beginReset(Context context)throws Exception{
+        load(context);
+        for(JSONObject job:jobs)if("linux".equals(job.optString("host")))
+            throw new IOException("请先完成或取消沙盒传输");
+        if(resetting)throw new IOException("正在重置沙盒");
+        resetting=true;
+    }
+    public static synchronized void endReset(){resetting=false;}
     static synchronized JSONObject enqueue(Context c,JSONObject req)throws Exception{
+        if(resetting&&"linux".equals(req.optString("host")))throw new IOException("正在重置沙盒");
         Context app=c.getApplicationContext();
         load(app);
         if(recovery||discarding)throw new IOException("请先处理上次未完成的传输");

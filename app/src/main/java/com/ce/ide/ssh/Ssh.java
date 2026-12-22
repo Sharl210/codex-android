@@ -94,13 +94,17 @@ public final class Ssh {
         };
         private Stream(Context context){ctx=context.getApplicationContext();}
         public static Stream open(Context c,JSONObject request)throws Exception{
+            Context ctx=c.getApplicationContext();
+            Intent target="linux".equals(request.optString("host"))?Linux.target(ctx):new Intent().setClassName(pkg(ctx),"com.ce.ssh.Broker");
+            return connect(c,request,target);
+        }
+        static Stream connect(Context c,JSONObject request,Intent target)throws Exception{
             Stream stream=new Stream(c);
-            try{stream.start(request);return stream;}
+            try{stream.start(request,target);return stream;}
             catch(Exception e){stream.close();throw e;}
         }
-        private void start(JSONObject request)throws Exception{
-            if(!"hosts".equals(request.getString("op"))){WakeProtection.remote(1);held=true;}
-            Intent target="linux".equals(request.optString("host"))?Linux.target(ctx):new Intent().setClassName(pkg(ctx),"com.ce.ssh.Broker");
+        private void start(JSONObject request,Intent target)throws Exception{
+            if(!"hosts".equals(request.getString("op"))&&!"settings".equals(request.getString("op"))){WakeProtection.remote(1);held=true;}
             bound=ctx.bindService(target,link,Context.BIND_AUTO_CREATE);
             if(!bound||!ready.await(8,TimeUnit.SECONDS)||remote==null)throw new IOException("无法启动连接服务");
             ParcelFileDescriptor[] pair=ParcelFileDescriptor.createSocketPair();
@@ -156,8 +160,7 @@ public final class Ssh {
         JSONObject req=new JSONObject().put("op","hosts");
         if(id!=null)asAgent(req,id);else req.put("recovery",true);
         JSONArray rows=call(ctx,req).getJSONArray("hosts");
-        boolean ready=Linux.ready(ctx);
-        if(id==null||ready)rows.put(Linux.entry(ready));
+        rows.put(Linux.entry());
         return rows;
     }
     public static JSONObject asAgent(JSONObject req,JSONObject id)throws Exception{

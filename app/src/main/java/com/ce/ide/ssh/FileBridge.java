@@ -23,7 +23,14 @@ public final class FileBridge {
         JSONObject input=new JSONObject(json);
         String op=input.getString("op");
         switch(op){
-            case "installLinux":case "transfers":case "hosts": return new JSONObject().put("op",op);
+            case "linuxSettings":
+                String action=input.getString("action");
+                if(!Arrays.asList("settings","directory","environment","reset","recover").contains(action))throw new SecurityException();
+                JSONObject data=new JSONObject().put("op",action).put("host","linux");
+                for(String key:new String[]{"refresh","stamp","path","key","value","previous","remove"})
+                    if(input.has(key))data.put(key,input.get(key));
+                return new JSONObject().put("op",op).put("data",data);
+            case "transfers":case "hosts": return new JSONObject().put("op",op);
             case "home":case "files":case "file":case "save":case "create":case "mkdir":
             case "delete":case "copy":case "rename":case "download":case "upload":break;
             default:throw new SecurityException();
@@ -47,18 +54,46 @@ public final class FileBridge {
             reason="文件操作未完成，请检查连接与访问权限";
         return "{\"error\":"+JSONObject.quote(reason)+"}";
     }
+    private void confirmReset(int step,JSONObject request,Consumer<String> reply){
+        if(host.isFinishing()||host.isDestroyed()){reply.accept("{\"cancelled\":true}");return;}
+        String[] questions={
+            "沙盒会恢复为全新的 Debian 13。已安装的软件、配置、环境变量和缓存都会移除。",
+            "包括 /work 和 /root 中的全部文件。请先导出要保留的数据。真机项目和已导出的文件不受影响。",
+            "重置无法撤销。旧版工作区也不会再次自动导入。确定立即重建沙盒？"};
+        Runnable cancel=()->reply.accept("{\"cancelled\":true}");
+        android.app.AlertDialog dialog=AppDialogs.builder(host).setTitle("重置沙盒 · "+(step+1)+"/3")
+            .setMessage(questions[step]).setNegativeButton("取消",(d,w)->cancel.run())
+            .setOnCancelListener(d->cancel.run())
+            .setPositiveButton(step==2?"确认重置":"继续",(d,w)->{
+                if(step<2)host.getWindow().getDecorView().post(()->confirmReset(step+1,request,reply));
+                else io.execute(()->{
+                    try{
+                        TransferService.beginReset(host);
+                        try{reply.accept(Ssh.call(host,request).toString());}
+                        finally{TransferService.endReset();}
+                    }catch(Exception e){reply.accept(error(e));}
+                });
+            }).show();
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setTextColor(0xffdc3838);
+    }
     public void request(String json,Consumer<String> reply){
         io.execute(()->{
             try{
                 JSONObject req=parse(json);
                 String op=req.getString("op");
-                if("hosts".equals(op)){
+                if("linuxSettings".equals(op)){
+                    JSONObject data=req.getJSONObject("data");
+                    if("reset".equals(data.getString("op")))host.runOnUiThread(()->{
+                        if(host.hasWindowFocus())confirmReset(0,data,reply);
+                        else reply.accept("{\"cancelled\":true}");
+                    });
+                    else reply.accept(Ssh.call(host,data).toString());
+                }else if("hosts".equals(op)){
                     reply.accept(new JSONObject().put("hosts",Ssh.hosts(host,null)).toString());
-                 }else if("installLinux".equals(op)||"transfers".equals(op)){
+                 }else if("transfers".equals(op)){
                     host.runOnUiThread(()->{
                         if(!host.isFinishing()&&host.hasWindowFocus()){
-                            if("installLinux".equals(op))Linux.prompt(host);
-                            else TransferService.showList();
+                            TransferService.showList();
                         }
                         reply.accept("{}");
                     });

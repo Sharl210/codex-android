@@ -1,4 +1,4 @@
-"""Stage only the isolated ARM64 (or emulator x86_64) runtime. Verify before unpacking."""
+"""Stage only the built-in ARM64 (or emulator x86_64) runtime. Verify before unpacking."""
 import hashlib, json, subprocess, sys, shutil, tarfile, os
 from pathlib import Path
 
@@ -59,6 +59,6 @@ with tarfile.open(archive) as tar:
     for item in ('usr/bin/apt','usr/bin/dpkg','usr/bin/env','usr/share/keyrings/debian-archive-keyring.pgp'):
         tar.getmember(item)
 shutil.copyfile(archive, assets / 'debian.tar.gz')
-shutil.copyfile(Path(__file__).parents[1]/'core/certs/ca-certificates.crt', assets/'ca-certificates.crt')
+shutil.copyfile(Path(__file__).with_name('session.bash'), assets/'session.bash')
 (assets / 'sources.json').write_text(json.dumps({arch:pins}, separators=(',', ':')))
 (assets / 'alpine.tar.gz').unlink(missing_ok=True)
