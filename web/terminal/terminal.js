@@ -296,9 +296,13 @@
             document.getElementById("share").hidden=!!ended;
             const take=document.getElementById("take");
             take.hidden=!!ended||connecting||!shared||(!writer&&!paused);
-            take.textContent=paused?(zh?"交还 AI":"Resume AI"):watching?(zh?"接手":"Take over"):(zh?"锁定":"Lock");
+            take.textContent=paused?(zh?"交还 AI":"Resume AI"):(zh?"接手":"Take over");
             take.title=paused?(zh?"允许 AI 操作":"Allow AI input"):(zh?"仅我可以输入，AI 仍可查看":"Keep AI in read-only mode");
-            take.onclick=()=>{clearPick();send(paused?"resume":writer?"take":"share",{handoff});};
+            const stamp=handoff;
+            take.onclick=()=>{
+              if(take.hidden||tabId!==id||handoff!==stamp)return;
+              clearPick();send(paused?"resume":"take",{handoff:stamp});
+            };
             const input = document.getElementById("workspace");
             input.textContent = ended?endedLabel:connecting?(zh?"正在连接":"Connecting"):paused?(zh?"我已接手":"In control"):watching?(busy?(zh?"AI 操作中":"AI active"):(zh?"AI 控制":"AI control")):writer?(zh?"可输入":"Manual"):(zh?"手动":"Manual");
             connectingSince(connecting&&remote?current[15]||0:null,zh);
@@ -545,6 +549,14 @@
     term.clearSelection();range=null;selection.hidden=true;adjusting=false;
     if(redraw)paint();
   }
+  // The paper layer is outside xterm. Keep WebView's DOM selection out
+  // of both surfaces without cancelling native pan/kinetic scroll events.
+  document.addEventListener("selectstart",e=>e.preventDefault(),true);
+  document.addEventListener("contextmenu",e=>e.preventDefault(),true);
+  document.addEventListener("selectionchange",()=>{
+    const selected=window.getSelection();
+    if(selected&&!selected.isCollapsed&&viewport.contains(selected.anchorNode))selected.removeAllRanges();
+  });
   selection.onpointerdown=e=>e.preventDefault();
   term.onSelectionChange(()=>{if(!range)selection.hidden=!term.hasSelection();});
   function slice(line,start,end){
@@ -574,7 +586,7 @@
     while(end&&!slice(readLine(end-1),0,reader.cols).trim())end--;
     if(!end)return clearPick();
     const last=readLine(end-1);
-    const width=typeof last==="string"?Array.from(last.trimEnd()).length:last.getTrimmedLength?.()||reader.cols;
+    const width=lineWidth(last);
     range=[0,(end-1)*reader.cols+width];paint();
   };
   function cell(x,y){
@@ -804,7 +816,6 @@
     reader.top=Math.max(0,top);paint();
     if(reader.top<term.rows*3)warmHistory();
   }
-  viewport.addEventListener("contextmenu",e=>e.preventDefault(),true);
   viewport.addEventListener("touchstart",e=>{
     const stopped=!!inertia||!!range||term.hasSelection()||performance.now()-lastMotion<70;
     stopScroll();
@@ -821,6 +832,8 @@
         const b=term.buffer.active;
         reader={source:b,lines:new Array(b.length),cols:term.cols,top:b.viewportY??b.baseY,loaded:0,more:tmux};
       }
+      term.clearSelection();
+      window.getSelection()?.removeAllRanges();
       const at=cell(x,y),line=readLine(Math.floor(at/reader.cols)),index=at%reader.cols;
       const word=n=>{
         if(n<0||n>=reader.cols)return false;

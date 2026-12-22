@@ -59,6 +59,7 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     true;
   `);
   await waitFor('strip.querySelector("[aria-pressed=true]")?.textContent.startsWith("#2")');
+  assert.equal(await run('document.querySelector("#take").textContent==="接手"&&!document.body.textContent.includes("锁定")'),true);
   for (const width of [240,256,288,313,344,252]) {
     await resize(width);
     assert.equal(await run(`
@@ -103,6 +104,8 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   assert.equal(await run('!paper.hidden && Math.abs(new DOMMatrix(getComputedStyle(paper).transform).m42 % 1)<0.1 && paper.style.transform.includes("px")'),true);
   assert.equal(await run('keyboardFocus'),0);
   assert.equal(await run('getComputedStyle(paper.querySelector("span")).color'),"rgb(39, 90, 161)");
+  assert.equal(await run('getComputedStyle(paper.querySelector("span")).userSelect==="none"'),true);
+  assert.equal(await run('paper.dispatchEvent(new Event("selectstart",{bubbles:true,cancelable:true}))'),false);
   const pos=await run('paper.style.transform');
   await run('touch("touchmove",209);new Promise(r=>requestAnimationFrame(()=>r(true)))');
   assert.notEqual(await run('paper.style.transform'),pos);

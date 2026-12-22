@@ -123,7 +123,10 @@ footer button { flex: 1 0 auto; min-width: 33px; height: 38px; padding-inline: 7
 .ce-handle {position:fixed;width:44px;height:44px;background:transparent;touch-action:none;z-index:8;padding:0;}
 .ce-handle:after {content:"";position:absolute;left:14px;top:10px;width:16px;height:16px;background:#3787ed;border-radius:0 100% 100% 100%;transform:rotate(45deg);}
 .ce-handle.ce-start:after {top:18px;transform:rotate(225deg);}
+/* Only the terminal document owns a custom range and handles. */
+body, body * { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
 #screen #terminal {touch-action:pan-y;}
+#screen #terminal .xterm-accessibility-tree * { -webkit-user-select:none; user-select:none; }
 #history-scroll {position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;overflow-anchor:none;
   overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:none;z-index:3;}
 #history-scroll::-webkit-scrollbar {display:none}

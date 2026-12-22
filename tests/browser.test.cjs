@@ -413,3 +413,85 @@ test("Live Chromium checks every shared document tool and verifies effects",
   seen.add("browser_tabs");
   assert.deepEqual(seen,new Set(require("../core/host/chromium.cjs").create({}).tools.map(v=>v.name)));
 });
+
+test("native placement recovers lost updates, cancels picking, and respects user takeover",async t=>{
+  const {window:w}=new JSDOM("<main><section></section></main>",{runScripts:"outside-only",pretendToBeVisual:true});
+  t.after(()=>w.close());
+  const host=w.document.querySelector("section");
+  w.eval(fs.readFileSync(path.join(__dirname,"../web/__ce_browser.js"),"utf8"));
+  const tab={tab:"B1",version:"one",surface:"ce-sample",width:300,height:558,title:"Test",url:"https://example.org/",
+    grants:[{all:true,write:true}],writer:"all",control:"manual",controlRevision:1};
+  let mounted=null,drop=true,resolvePick;
+  const ops=[];
+  const view=w.__ceBrowser({host,panel:host.parentElement,locale:"zh",sessions:()=>[],thread:()=>null,
+    positionBrowser:(id,ai,picking)=>{
+      // AndroidBridge returns true once posted, even if the Activity drops this update.
+      if(id&&drop){drop=false;return true;}
+      mounted={id,ai,picking};return true;
+    },
+    notify:assert.fail,api:async(_,q)=>{
+      ops.push(q.action);
+      if(q.action==="pick")return new Promise(resolve=>resolvePick=resolve);
+      if(q.action==="take")Object.assign(tab,{control:"user",writer:null,paused:"all",controlRevision:tab.controlRevision+1});
+      if(q.action==="resume")Object.assign(tab,{control:"ai",writer:"all",paused:null,controlRevision:tab.controlRevision+1});
+      return {state:"ready",tabs:[structuredClone(tab)]};
+    }});
+  host.querySelector(".ce-b-screen").getBoundingClientRect=()=>({left:0,top:42,right:300,bottom:600,width:300,height:558});
+  const press=label=>host.querySelector('[aria-label="'+label+'"]').click();
+  const wait=async condition=>{
+    for(let i=0;i<100;i++){if(condition())return;await sleep(25);}
+    assert.fail(String(condition));
+  };
+  const manual=()=>mounted?.id===tab.surface&&!mounted.ai&&!mounted.picking;
+  view.visible(true);
+  await wait(manual);
+  assert.equal(drop,false);
+  assert.equal(host.textContent.includes("锁定"),false);
+  assert.equal(host.querySelector("form input").readOnly,false);
+  press("选取");assert.ok(mounted.picking);
+  view.visible(false);view.visible(true);
+  await wait(manual);
+  press("选取");assert.ok(view.back());assert.ok(manual());
+  press("选取");w.__ceNativePick("pick:ce-sample:0.3:0.5");
+  assert.ok(manual());
+  await wait(()=>!!resolvePick);
+  resolvePick({error:"control"});
+  await wait(()=>!host.querySelector(".ce-b-feedback").hidden);
+  assert.ok(manual());
+  // A fresh pick supersedes a lookup even before the user taps its next target.
+  w.HTMLCanvasElement.prototype.getContext=()=>({drawImage(){}});
+  const target={tab:tab.tab,version:tab.version,element:{name:"Second",left:10,top:20,width:15,height:25}};
+  const tapPick=async()=>{
+    resolvePick=null;
+    w.__ceNativePick("pick:ce-sample:0.1:0.2");
+    await wait(()=>!!resolvePick);
+    assert.ok(manual());
+    return resolvePick;
+  };
+  const sheet=host.querySelector(".ce-b-sheet");
+  press("选取");const late=await tapPick();
+  press("选取");late(target);
+  await sleep(30);
+  assert.ok(sheet.hidden&&mounted.picking);
+  const fresh=await tapPick();
+  fresh(target);
+  await wait(()=>!sheet.hidden);
+  assert.match(sheet.querySelector("textarea").value,/Second/);
+  assert.ok(view.back());await wait(manual);
+  press("选取");const abandoned=await tapPick();
+  view.visible(false);view.visible(true);await wait(manual);
+  abandoned(target);await sleep(30);
+  assert.ok(sheet.hidden&&manual());
+  assert.equal(ops.filter(a=>a==="take"||a==="resume").length,0);
+  press("选取");press("接手");
+  await wait(()=>tab.control==="user"&&manual());
+  view.visible(false);view.visible(true);
+  await wait(manual);
+  press("交还 AI");
+  await wait(()=>mounted?.id===tab.surface&&mounted.ai);
+  press("选取");view.visible(false);view.visible(true);
+  await wait(()=>mounted?.id===tab.surface&&mounted.ai&&!mounted.picking);
+  press("接手");await wait(manual);
+  assert.deepEqual(ops.filter(a=>a==="take"||a==="resume"),["take","resume","take"]);
+  view.visible(false);
+});

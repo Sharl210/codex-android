@@ -21,10 +21,9 @@ public final class ChromiumPanel extends FrameLayout {
     private final Consumer<String> signal;
     private ViewGroup manager;
     private Object window, tracker;
-    private boolean ready, disposed, switching, blocked=true;
-    boolean pick;
+    private boolean ready, disposed, switching, blocked=true, pick;
+    private boolean forwardingTouch, pickingTouch;
     private String wanted="";
-    private final Runnable settle=this::select;
 
     private static Class<?> type(String name) throws Exception {
         return Class.forName(BASE+name);
@@ -164,27 +163,60 @@ public final class ChromiumPanel extends FrameLayout {
             visibility(target,true);
         }catch(Exception e){fail(e);}
     }
-    public void place(String surface,boolean locked,LayoutParams bounds){
+    private boolean sameBounds(LayoutParams next){
+        if(next==null)return true;
+        if(!(getLayoutParams() instanceof LayoutParams))return false;
+        LayoutParams old=(LayoutParams)getLayoutParams();
+        return old.width==next.width&&old.height==next.height&&old.gravity==next.gravity
+                &&old.leftMargin==next.leftMargin&&old.topMargin==next.topMargin;
+    }
+
+    public void place(String surface,boolean ai,boolean selecting,LayoutParams bounds){
         if(disposed)return;
         if(surface==null)surface="";
-        if((locked&&!blocked)||!surface.equals(wanted)){
-            if(hasFocus()){
+        boolean hidden=surface.isEmpty();
+        boolean nextPick=!hidden&&selecting;
+        boolean nextBlocked=hidden||ai||nextPick;
+        boolean sameInput=surface.equals(wanted)&&blocked==nextBlocked&&pick==nextPick;
+        boolean sameSize=sameBounds(bounds);
+        int focus=nextBlocked?FOCUS_BLOCK_DESCENDANTS:FOCUS_AFTER_DESCENDANTS;
+        if(sameInput&&sameSize&&getDescendantFocusability()==focus&&
+                getVisibility()==(hidden?INVISIBLE:VISIBLE))return;
+        if(!sameInput){
+            // Never leave a press in Chromium or deliver the tail of it to a new tab.
+            if(forwardingTouch){
+                long now=android.os.SystemClock.uptimeMillis();
+                MotionEvent cancel=MotionEvent.obtain(now,now,MotionEvent.ACTION_CANCEL,0f,0f,0);
+                try{super.dispatchTouchEvent(cancel);}finally{cancel.recycle();}
+            }
+            forwardingTouch=pickingTouch=false;
+            if(hasFocus()&&(nextBlocked||!surface.equals(wanted))){
                 ((android.view.inputmethod.InputMethodManager)activity.getSystemService(
                         android.content.Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(getWindowToken(),0);
                 clearFocus();
             }
         }
-        blocked=locked;
-        setDescendantFocusability(locked?FOCUS_BLOCK_DESCENDANTS:FOCUS_AFTER_DESCENDANTS);
         wanted=surface;
-        if(bounds!=null)setLayoutParams(bounds);
-        removeCallbacks(settle);
+        blocked=nextBlocked;
+        pick=nextPick;
+        setDescendantFocusability(focus);
+        if(!sameSize)setLayoutParams(bounds);
         select();
     }
     @Override public boolean dispatchTouchEvent(MotionEvent e){
-        if(pick&&!wanted.isEmpty()&&e.getActionMasked()==MotionEvent.ACTION_UP&&getWidth()>0&&getHeight()>0)
+        int action=e.getActionMasked();
+        if(action==MotionEvent.ACTION_DOWN){
+            forwardingTouch=!blocked;
+            pickingTouch=pick;
+        }
+        boolean forward=forwardingTouch&&!blocked;
+        boolean report=action==MotionEvent.ACTION_UP&&pickingTouch&&pick;
+        if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
+            pickingTouch=forwardingTouch=false;
+        }
+        if(report&&getWidth()>0&&getHeight()>0)
             signal.accept("pick:"+wanted+":"+e.getX()/getWidth()+":"+e.getY()/getHeight());
-        return blocked||super.dispatchTouchEvent(e);
+        return !forward||super.dispatchTouchEvent(e);
     }
     @Override public boolean dispatchGenericMotionEvent(MotionEvent e){
         return blocked||super.dispatchGenericMotionEvent(e);

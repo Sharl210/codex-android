@@ -205,7 +205,7 @@ public final class TerminalPanel {
     }
 
     private void buildWebView() {
-        web = new WebView(host);
+        web = new TerminalWebView(host);
         refreshLayer();
         web.setAlpha(0f);
         WebSettings settings = web.getSettings();
