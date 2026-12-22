@@ -173,6 +173,7 @@ public class MainActivity extends Activity
     private int loadedGeneration = -1;
     private final long startup = android.os.SystemClock.elapsedRealtime();
     private long splashDeadline;
+    private boolean composerReported;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
 
@@ -345,6 +346,14 @@ public class MainActivity extends Activity
         if (splash == null || splash.isDismissed() || splash.isFatalShown() || isDestroyed()) return;
         Log.i(TAG, "First UI ms=" + (android.os.SystemClock.elapsedRealtime() - startup));
         splash.dismiss();
+    }
+
+    public void onComposerReady() {
+        if (composerReported || splash == null || splash.isFatalShown() || !appLoaded) return;
+        dismissSplash();
+        composerReported = true;
+        Log.i(TAG, "Composer ready ms=" + (android.os.SystemClock.elapsedRealtime() - startup));
+        reportFullyDrawn();
     }
 
     public boolean isDesktopMode() {

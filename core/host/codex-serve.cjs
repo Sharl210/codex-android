@@ -461,8 +461,8 @@ async function servePakAsset(req, res, relPath) {
   const meta = pakIndex[clean];
   if (!meta) return false;
   const [offset, length, isGz, mime] = meta;
-  const patched = /(?:381003|698949|885943|360989|258045|575697|752753|464700|143703|442182|759087|391223)\.[a-f0-9]+\.js$/.test(clean);
-  const version = patched ? 'W/"' + offset + '-' + length + '-265121510"' : null;
+  const patched = /(?:381003|698949|885943|360989|258045|388825|575697|752753|464700|143703|442182|759087|391223)\.[a-f0-9]+\.js$/.test(clean);
+  const version = patched ? 'W/"' + offset + '-' + length + '-265121539"' : null;
   if (version && req.headers["if-none-match"] === version) {
     res.writeHead(304, {"ETag":version, "Cache-Control":"no-cache"});
     res.end();
@@ -1049,6 +1049,10 @@ const settingsModules = Object.keys(pakIndex)
   .filter(key => /^assets\/async\/(?:759087|658077|442182|143703)\.[0-9a-f]+\.js$/.test(key))
   .map(key => "/ext/webview/" + key);
 
+const homeModules = Object.keys(pakIndex)
+  .filter(key => /^assets\/async\/(?:512906|381003|264708|575697|968505|388825)\.[0-9a-f]+\.js$/.test(key));
+const chineseMessages = Object.keys(pakIndex).find(key => /^assets\/async\/1561\.[0-9a-f]+\.js$/.test(key));
+
 function renderPanelHtml(panel, themeHint, isSubPanelView, localeHint) {
   const panelId = String(panel.id || "sidebar");
   let html = panel.webview.html || "";
@@ -1139,6 +1143,29 @@ function renderPanelHtml(panel, themeHint, isSubPanelView, localeHint) {
         window.__CE_HOST_LOCALE__ = ${safeInlineJson(resolvedLocale)};
         window.__CE_INITIAL_WORKSPACE__ = ${safeInlineJson(canonicalizeAndroidPath(shim.getWorkspaceDirectory()))};
         window.__CE_INITIAL_AUTH__ = ${safeInlineJson(auth)};
+        // initializeSync uses the SDK's own account-scoped storage and defaults.
+        window.__ceStartHomeFlags = function(client) {
+          if (client.loadingStatus !== "Uninitialized") return;
+          client.initializeSync({disableBackgroundCacheRefresh:true});
+          if (client.loadingStatus !== "Ready") return;
+          const identity = () => {
+            const user = client.getContextHandle().user;
+            return JSON.stringify([user.userID, user.customIDs, user.custom?.auth_method]);
+          };
+          const initial = identity();
+          function refresh() {
+            if (client.loadingStatus !== "Ready" || identity() !== initial) return;
+            client.refreshValuesAsync().catch(() => console.warn("Flag refresh unavailable"));
+          }
+          function schedule() {
+            clearTimeout(timer);
+            window.removeEventListener("ce:interactive", schedule);
+            if (window.requestIdleCallback) requestIdleCallback(refresh, {timeout:2500});
+            else setTimeout(refresh, 0);
+          }
+          const timer = setTimeout(schedule, 6000);
+          window.addEventListener("ce:interactive", schedule, {once:true});
+        };
         var STATE_KEY = "__ce_vscode_state_" + PANEL_ID;
         var MAX_OUT_QUEUE = 200;
         var outQueue = [];
@@ -1272,6 +1299,12 @@ function renderPanelHtml(panel, themeHint, isSubPanelView, localeHint) {
     </script>${bootTag}
   `;
 
+  if (panelId === "sidebar" && !isSubPanelView && auth.authenticated) {
+    const modules = homeModules.slice();
+    if (chineseMessages && /^zh(?:-CN|-Hans)?$/i.test(resolvedLocale)) modules.push(chineseMessages);
+    const preload = modules.map(key => `<link rel="modulepreload" href="/ext/webview/${key}">`).join("");
+    html = html.replace(/<head\b[^>]*>/i, head => head + preload);
+  }
   if (useWorkbench) html = html.replace(/<head\b[^>]*>/i, '$&<script src="/__ce_paste.js"></script>');
   const headClose = html.indexOf("</head>");
   if (headClose !== -1) {

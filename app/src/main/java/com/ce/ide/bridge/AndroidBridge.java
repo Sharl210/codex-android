@@ -278,6 +278,11 @@ public final class AndroidBridge {
     }
 
     @JavascriptInterface
+    public void onComposerReady() {
+        if (coreOriginActive) ui.onComposerReady();
+    }
+
+    @JavascriptInterface
     public void onUiReady() {
         if (!coreOriginActive) return;
         ui.onUiReady();

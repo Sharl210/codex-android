@@ -2643,19 +2643,45 @@
             b.onUiReady();
           }));
         };
+        let pending=false;
+        const editorSelector='.ProseMirror[contenteditable="true"],textarea[data-conversation-id]:not(:disabled):not([readonly])';
         const measure=new MutationObserver(check);
         function check() {
-          if (rootNode.querySelector('.ProseMirror,textarea[data-conversation-id],[data-ce-history],[data-ce-settings]')) ready();
-          if (rootNode.querySelector('[data-content-search-unit-key],[data-user-message-bubble]')) {
+          if (!released && rootNode.querySelector('[data-ce-history],[data-ce-settings],[data-content-search-unit-key],[data-user-message-bubble]')) {
             performance.mark("ce-history-visible");
-            measure.disconnect();
             ready();
           }
+          if (pending || !rootNode.querySelector(editorSelector)) return;
+          pending=true;
+          requestAnimationFrame(function probe() {
+            pending=false;
+            if (document.hidden) return;
+            for (const node of rootNode.querySelectorAll(editorSelector)) {
+              if (node.closest('[inert],[aria-hidden="true"]')) continue;
+              const rect=node.getBoundingClientRect();
+              if (!rect.width || !rect.height) continue;
+              const hit=document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2);
+              if (!hit || !node.contains(hit)) continue;
+              measure.disconnect();
+              clearTimeout(stop);
+              document.removeEventListener("visibilitychange",check);
+              performance.mark("ce-composer-interactive");
+              ready();
+              b.onComposerReady?.();
+              window.dispatchEvent(new Event("ce:interactive"));
+              return;
+            }
+          });
         }
-        measure.observe(rootNode,{childList:true,subtree:true});
+        const stop=setTimeout(()=>{
+          measure.disconnect();
+          document.removeEventListener("visibilitychange",check);
+        },30000);
+        measure.observe(rootNode,{childList:true,subtree:true,attributes:true,
+          attributeFilter:["contenteditable","inert","aria-hidden","disabled","readonly"]});
+        document.addEventListener("visibilitychange",check);
         check();
         setTimeout(ready,2200);
-        setTimeout(()=>measure.disconnect(),30000);
       }
     }
   }

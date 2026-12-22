@@ -50,6 +50,13 @@ public final class UiBridge {
         return true;
     }
 
+    public void onComposerReady() {
+        final MainActivity host = activity;
+        if (host != null) host.runOnUiThread(() -> {
+            if (host == activity && !host.isDestroyed() && !host.isFinishing()) host.onComposerReady();
+        });
+    }
+
     public void onUiReady() {
         Log.i(TAG, "onUiReady() received from JavaScript; posting dismissSplash");
         final MainActivity host = this.activity;

@@ -15,7 +15,17 @@ HISTORY_BUTTONS = {
 MANAGER_ASSET = "assets/async/885943.e8ad8941e7.js"
 HEADER_ASSET = "assets/async/698949.29e71a1332.js"
 READ_ASSET = "assets/async/613960.91c66e2f8f.js"
-WORKBENCH_ASSETS = (READ_ASSET, "assets/async/381003.69acfc58ce.js", HEADER_ASSET, MANAGER_ASSET, task_picker.ASSET, *HISTORY_BUTTONS, *mobile.ASSETS)
+HOME_LOCALE = "assets/async/388825.566ef30fff.js"
+
+
+def patch_locale(data):
+    anchor = b'O?.get("enable_i18n",!1)'
+    if data.count(anchor) != 1:
+        raise ValueError("Missing locale default")
+    return data.replace(anchor, b'O?.get("enable_i18n",!!window.__CE_HOST_LOCALE__)??!!window.__CE_HOST_LOCALE__', 1)
+
+
+WORKBENCH_ASSETS = (HOME_LOCALE, READ_ASSET, "assets/async/381003.69acfc58ce.js", HEADER_ASSET, MANAGER_ASSET, task_picker.ASSET, *HISTORY_BUTTONS, *mobile.ASSETS)
 
 # Keep recovery inside the manager's fork transaction. This way the manager still
 # registers the new thread, establishes its streams and inherits the parent's tier.
@@ -260,14 +270,32 @@ THREAD_MENU_REPLACEMENT = b"""let nO=async (...args) => {
 };tC[175]!==nj"""
 
 
+# The pinned SDK's factory skips initializeAsync for a Ready client.
+# Keep identity resolution, recovery and subsequent account switches upstream.
+HOME_FACTORY = b"return ep(t,n,em(E),E)"
+HOME_LOCAL = b"""const client=ep(t,n,em(E),E);
+if(window.__CE_PANEL_ID__==="sidebar" && !window.__CE_IS_SUBPANEL__ &&
+   window.__CE_INITIAL_AUTH__?.authenticated && window.__ceStartHomeFlags)
+  window.__ceStartHomeFlags(client);
+return client"""
+
+
+def patch_home(data):
+    if data.count(HOME_FACTORY) != 1:
+        raise ValueError("Missing home flag client factory")
+    return data.replace(HOME_FACTORY, HOME_LOCAL, 1)
+
+
 def patch_asset(name, original):
     if name not in WORKBENCH_ASSETS:
         return original
     original = mobile.patch(name, original)
     if name in mobile.ASSETS:
         return patch_paste_file.patch(name, original)
+    if name == HOME_LOCALE:
+        return patch_locale(original)
     if name == task_picker.ASSET:
-        return task_picker.patch(original)
+        return patch_home(task_picker.patch(original))
     if name == READ_ASSET:
         anchor = b't.stopPropagation(),c.$(f,e,r.L(t))'
         if original.count(anchor) != 1:

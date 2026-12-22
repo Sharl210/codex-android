@@ -30,7 +30,7 @@ if [ -f "$STAGE_APK/$PAK_ASSET_REL" ]; then
 fi
 
 mkdir -p "$STAGE_ASSETS/licenses"
-cp "$PROJECT/LICENSE" "$PROJECT/NOTICE" "$STAGE_ASSETS/licenses/"
+cp "$PROJECT/LICENSE" "$PROJECT/NOTICE" "$PROJECT/LICENSE-MITNC" "$PROJECT/LICENSING.md" "$STAGE_ASSETS/licenses/"
 
 aapt2 link --allow-reserved-package-id --package-id 0x7e \
     --min-sdk-version "$MIN_API" --target-sdk-version "$TARGET_SDK" \

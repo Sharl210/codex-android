@@ -89,6 +89,7 @@ public final class SplashController {
 
     private void setVisible() {
         dismissed = false;
+        view.setClickable(true);
         view.animate().cancel();
         view.setAlpha(1f);
         view.setVisibility(View.VISIBLE);
@@ -98,6 +99,7 @@ public final class SplashController {
     public void dismiss() {
         if (dismissed || isFatalShown()) return;
         dismissed = true;
+        view.setClickable(false);
         pulse.cancel();
         view.animate().cancel();
         view.animate().alpha(0f).setDuration(100).withEndAction(() -> {

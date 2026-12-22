@@ -83,7 +83,7 @@ with zipfile.ZipFile(apk, "r") as z:
     if missing:
         sys.exit("[verify] FAIL missing required APK entries: %r" % missing)
 
-    for file in ("LICENSE", "NOTICE"):
+    for file in ("LICENSE", "NOTICE", "LICENSE-MITNC", "LICENSING.md"):
         entry = "assets/licenses/" + file
         original = (project / file).read_bytes()
         if not original.strip() or entry not in names or z.read(entry) != original:
@@ -186,7 +186,8 @@ with zipfile.ZipFile(apk, "r") as z:
             "assets/async/613960.91c66e2f8f.js": [b"__ceOpenReadFile", b"__ceTerminalResult"],
             "assets/async/698949.29e71a1332.js": [b"__ceExtendMenu"],
             "assets/async/885943.e8ad8941e7.js": [b"ceRecovery.__ceRecoverFork"],
-            "assets/async/575697.1bb949a677.js": [b"CeTaskPicker", b"onSelectServiceTier:speed", b"if(ceManual)return"],
+            "assets/async/388825.566ef30fff.js": [b"!!window.__CE_HOST_LOCALE__"],
+            "assets/async/575697.1bb949a677.js": [b"__ceStartHomeFlags", b"CeTaskPicker", b"onSelectServiceTier:speed", b"if(ceManual)return"],
             "assets/async/752753.e8e1981423.js": [b"ceBindPasteFile", b"CeUsage"],
             "assets/async/464700.d2fd7c3d8f.js": [b"ceManualConfirm"],
             "assets/async/143703.4c9dfb54f7.js": [b'checked:S.has("persistent"),disabled:N', b"__ceAppearanceRows"],

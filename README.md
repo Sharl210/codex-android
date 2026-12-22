@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.38.md">本次更新</a>
+    <a href="docs/releases/v26.51215.39.md">本次更新</a>
   </p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
 </div>
@@ -59,11 +59,11 @@
 
 </details>
 
-## ✨ v26.51215.38
+## ✨ v26.51215.39
 
-- **沙盒识别**　新消息和重新生成的回复都会带上 Debian 环境说明、初始化状态和终端工具用法。即使没有打开终端标签，AI 也可以查询沙盒。
-- **启动与升级**　原生启动页与核心服务并行准备。工作台从 APK 直接读取资源，少占约 274 MiB 存储。升级时校验并复用未变化的核心文件。
-- **设置入口**　从左侧栏直接进入设置，手机上侧栏会自动收起。
+- **更快进入首页**　已登录用户启动时先读取本地配置，提前加载编辑器和简体中文资源。远端配置在后台刷新。
+- **及时响应触摸**　启动画面淡出时即可点击输入框，继续编辑草稿。
+- **随包许可**　安装包附带完整的许可文件、适用范围和上游署名。
 
 <details>
 <summary><strong>🛠️ 源码、构建与扩展</strong></summary>
@@ -87,3 +87,5 @@ bash build.sh --help
 **[Yhoanes](https://github.com/Yhoanes/codex-android)** 是 Codex for Android、ARM64 Android 宿主、VS Code 扩展桥接、ce-box 运行时与原生 ARM64 MCP 插件生态的原作者。本仓库是社区维护的衍生版本。
 
 仅限非商业用途。修改和再分发须保留原作者署名、原仓库链接以及完整的 [LICENSE](LICENSE) 和 [NOTICE](NOTICE)。商业使用须事先取得原作者的书面许可。
+
+本分支有权授权的原创贡献从 v26.51215.39 起采用 [MIT + NO CLAUDE 1.0](LICENSE-MITNC)。详见[许可范围](LICENSING.md)。
