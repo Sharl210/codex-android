@@ -1,41 +1,54 @@
-# env
+Codex for Android · 真机终端工具链
+=================================
 
-Bionic toolchain for AGY: a self-contained Android prefix installed at
-`$PREFIX` (`/data/data/com.agy/files/usr`), a package manager (`pkg`), and a
-path-rewrite helper. No root, no proot.
+本目录提供 Android ARM64 的 Bionic 工具链。真机终端可以直接访问应用有权限
+读写的手机路径，使用 pkg 安装软件，无需单独安装 Termux 或获取 Root 权限。
 
-```
-env/bootstrap/   Termux bootstrap archive + prefix patch
-env/overlay/     files copied verbatim into $PREFIX (etc, bin/rish, ...)
-env/pkg/         pkg + its shell libraries
-env/dist/env/    packaged assets consumed by EnvInstaller
-env/tests/       offline selftest / invariant / e3 checks
-```
+环境选择
+--------
 
-## Termux prefix rewriting
+真机终端使用应用私有目录下的 usr。正式包名为 com.ce.ide，开发包名为
+com.ce.dev。脚本应使用 $PREFIX 解析实际安装位置。运行以下命令可确认位置。
 
-The Termux bootstrap and its packages are compiled with
-`/data/data/com.termux/files/usr` hardcoded: in shebangs, in helper bodies
-(`gzexe` tmpdir, dpkg `.list`, `*-config`), and in absolute symlinks. Our
-prefix is different, so every occurrence must be repointed.
+    printf '%s\n' "$PREFIX"
+    command -v pkg
 
-Two layers do this:
+Linux 沙盒使用 Debian 13 的 glibc、Bash 和 apt，首次使用时按需初始化。
+沙盒通过 PRoot 运行，与 Android 共用内核。两种环境各自维护软件包。
+SSH 终端使用远程主机上的工具链。
 
-1. **Install time.** `EnvInstaller.rewriteTermuxPrefixes(prefix)` walks text
-   files under `$PREFIX/{bin,libexec,etc,share,var}` and replaces every
-   `/data/data/com.<anyid>/files/usr` with `$PREFIX` (atomic in-place rewrite;
-   binary/ELF files and symlinks skipped). `pkg install` does the same for each
-   package right after extraction, via `rewrite_prefix` in `pkg/lib/util.sh`.
-2. **After third-party installers.** `pip`, `npm` and friends write console
-   scripts that bake in the Termux interpreter path. Run the shipped helper:
+从真机传输文件
+--------------
 
-```sh
-agy-fix-paths                 # rewrite the whole prefix
-agy-fix-paths ~/site/bin      # only these files/dirs
-agy-fix-paths ./venv/bin/*    # globs expanded by the shell
-```
+在真机终端中运行 ce-sandbox。真机路径可相对当前目录，Linux 路径须写成
+绝对路径。以下示例假设当前目录有 demo 文件夹，且沙盒起始目录为 /work。
 
-`agy-fix-paths` prints the number of files rewritten. It is idempotent (files
-already using `$PREFIX` are left byte-identical) and skips binaries and
-symlinks. It lives at `env/overlay/bin/agy-fix-paths` and is installed to
-`$PREFIX/bin/agy-fix-paths`.
+    ce-sandbox import ./demo /work/demo
+    ce-sandbox status 任务编号
+    ce-sandbox export /work/demo/report.txt ./report.txt
+
+先等待导入完成，再在沙盒中生成 report.txt，然后导出。查询进度时把
+“任务编号”换成提交任务后返回的编号。文件浏览器和终端使用同一个传输队列。
+
+工具链目录
+----------
+
+    bootstrap/    初始工具链归档和前缀处理脚本
+    overlay/      安装到 $PREFIX 下的命令、库和配置
+    pkg/          软件包管理器和辅助脚本
+    dist/env/     运行 bash env/build.sh assets 后默认生成的资源目录
+
+路径修复
+--------
+
+安装环境时，EnvInstaller 修正脚本解释器和安装前缀。pkg 解包后通过
+pkg/lib/util.sh 中的 rewrite_prefix 更新文本路径及相关符号链接。
+
+如果 pip 或 npm 生成的命令仍引用旧的解释器路径，可在真机终端执行下列
+命令之一。优先指定目标目录，不带参数时检查整个 $PREFIX。
+
+    ce-fix-paths ./venv/bin
+    ce-fix-paths
+
+主程序入口位于 overlay/bin/ce-fix-paths，优先使用 ce-box，必要时回退到
+overlay/libexec/agy-fix-paths.sh。此工具只处理真机工具链的路径问题。

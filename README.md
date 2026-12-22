@@ -1,168 +1,89 @@
 <div align="center">
-
-  <br/>
-
-  <img src="docs/assets/logo.png" alt="Codex for Android Logo" width="96" height="96" style="border-radius: 22px; margin-bottom: 12px;" />
-
-  <h1 align="center">Codex for Android</h1>
-
-  <p><font color="#7d8590">Standalone <b>OpenAI Codex (<code>v26.51123</code> + CLI <code>0.173.0</code>)</b> agentic IDE &amp; native <b>ARM64 Android</b> APK — created and engineered by <a href="https://github.com/Yhoanes"><b>Yhoanes</b></a> (zero PRoot, zero Electron, zero Termux dependency, zero Gradle).</font></p>
-
+  <img src="docs/assets/logo.png" width="80" height="80" alt="Codex for Android">
+  <h1>Codex for Android</h1>
+  <p><strong>在手机上和 AI 一起写代码、跑测试、看网页。</strong></p>
+  <p>Android 9+　·　ARM64　·　内置 Debian 13 与 Chromium　·　无需 Root</p>
   <p>
-    <code>v26.51123.1-r1</code> &nbsp;&bull;&nbsp;
-    <code>Android 9.0+ (API 28+)</code> &nbsp;&bull;&nbsp;
-    <code>Official Codex Extension UI</code> &nbsp;&bull;&nbsp;
-    <code>Direct Kernel execve() ARM64</code> &nbsp;&bull;&nbsp;
-    <code>Code Mode + 17 ARM64 MCP Plugins</code> &nbsp;&bull;&nbsp;
-    <code>Multilingual + Arabic RTL</code> &nbsp;&bull;&nbsp;
-    <code>Live GitHub OTA</code>
+    <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
+    <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
+    <a href="docs/releases/v26.51215.38.md">本次更新</a>
   </p>
-
-
-  <!-- arm64-suite-badges -->
-  <p align="center">
-    <a href="https://yhoanes.github.io/codex-android/"><img src="https://img.shields.io/badge/Website-yhoanes.github.io-5e9eff?style=flat-square&amp;labelColor=0d1117" alt="Official Website" /></a>
-    <a href="https://github.com/Yhoanes/codex-android/releases/latest"><img src="https://img.shields.io/github/v/release/Yhoanes/codex-android?label=APK%20Release&amp;color=34d399&amp;labelColor=0d1117&amp;style=flat-square" alt="Latest APK Release" /></a>
-    <a href="https://discord.gg/BuMGkGCtBv"><img src="https://img.shields.io/badge/Discord-ARM64%20%26%20AI%20Lab-5865F2?style=flat-square&amp;logo=discord&amp;logoColor=white&amp;labelColor=0d1117" alt="Discord Community" /></a>
-    <a href="https://yhoanes.github.io/#support"><img src="https://img.shields.io/badge/Sponsor-USDT%20%C2%B7%20Binance-4c8dff?style=flat-square&amp;logo=tether&amp;logoColor=white&amp;labelColor=0d1117" alt="Sponsor Project" /></a>
-  </p>
-
-  <br/>
-
-  <img src="docs/assets/hero_session.jpg" alt="Codex for Android — Live Native ARM64 GPT-6 Astra + Craft Anything MCP Session" width="100%" />
-
+  <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
 </div>
 
-<br/>
+## 📱 从一个项目开始
 
----
+1. 在 [Releases](https://github.com/Sharl210/codex-android/releases/latest) 的 **Assets** 中下载 `Codex-v*.apk`，安装到 ARM64 手机或平板。首次启动会准备运行环境。
+2. 登录或配置模型服务，选择手机上的项目文件夹。可用模型和额度取决于所用服务。
+3. 打开对话，试试把下面这段话发给 AI。想看执行过程，可以随时打开右侧栏的终端。
 
-## Architectural Overview
+> 把当前项目复制到 Linux 沙盒，在里面安装依赖、运行测试。用一个我能看到的终端展示过程，只把测试报告导出到原项目。
 
-**Codex for Android (`v26.51123.1-r1`)** brings OpenAI's official **Codex VS Code Extension UI** (`openai.chatgpt` `v26.51123.91003`) paired with the native static ARM64 **`codex` CLI (`0.173.0`)** and **`codex-code-mode-host`** directly to Android phones and tablets as a self-contained standalone APK (`com.ce.ide`).
+**升级已有版本**　同签名的旧版可以直接覆盖安装，保留已有沙盒。左侧栏「自动化」下方的 **设置** 可以直接打开常规设置，应用从本仓库的 GitHub Releases 检查更新。
 
-Unlike slow `proot-distro` containers, emulated Linux VMs, or remote SSH wrappers, **Codex for Android** executes natively on mobile ARM64 silicon via direct Linux kernel `execve()`: pairing static `aarch64` `codex.elf` + `codex-code-mode-host` engines with a hardened Bionic `Node.js` Extension Host (`codex-serve.cjs` + `vscode-shim.cjs`), an **O(1) byte-indexed asset archive (`webview-bundle.pak`)**, a 10-byte prefix-aligned **Android Bionic Linux userspace** (`/data/user/0/com.ce.ide/files/usr`) powered by **`ce-box`**, an inline mobile workspace selector, and a **1-Tap Native ARM64 MCP Plugins &amp; Skills Marketplace**.
+## 🧭 两侧工具栏
 
-> [!IMPORTANT]
-> **10-Byte Native Prefix Parity (`com.ce.ide` == `com.termux`):** By engineering an exact 10-character Android application ID (`com.ce.ide` for release, `com.ce.dev` for side-by-side dev builds), the embedded Linux userspace maintains binary path-length parity with standard Bionic packages — enabling direct native execution of `clang`, `rust`, `python`, `nodejs`, `git`, `ripgrep`, `ghidra`, and `openjdk-21` at physical UFS storage speeds with **zero `PRoot` overhead**.
+**左侧管理项目和对话。** 切换项目、搜索对话记录、设置自动化任务或管理 SSH 主机。长对话可以拨动左侧刻度预览提问，点卡片跳到原文。
 
-```mermaid
-flowchart LR
-    UI["Android WebView<br/>Official OpenAI Codex UI + Inline Workspace"]
-    HOST["Java Host (com.ce.ide)<br/>HMAC Health + SAF + Shizuku + OTA"]
-    SHIM["Bionic Node Host (127.0.0.1:45197)<br/>codex-serve.cjs + webview-bundle.pak"]
-    CORE["Static ARM64 Engine<br/>codex.elf + codex-code-mode-host"]
-    USR["Bionic Linux Userspace (usr/)<br/>ce-box, pkg, bash, rg, git"]
-    MCP["1-Tap ARM64 MCP Suite<br/>Craft Anything, Video, Game, ADB, GitHub"]
+**右侧跟进具体操作。** 打开工具时，主对话仍在原处。
 
-    UI <-->|"HttpOnly Cookie + X-CE-Token + WS"| SHIM
-    UI <-->|"256-Bit Token @JavascriptInterface"| HOST
-    HOST -->|"ForegroundService + HMAC Probe"| SHIM
-    SHIM <-->|"app-server JSON-RPC"| CORE
-    CORE -->|"Direct Kernel execve()"| USR
-    CORE <-->|"Code Mode & stdio (~/.codex/config.toml)"| MCP
-    HOST -->|"1-Tap Install + Live MCP Reload"| MCP
-```
+| 工具 | 常用操作 |
+| --- | --- |
+| 🖥️ 终端 | 新建多个标签，滚动查看输出，复制选区。AI 可以单次执行命令，也能在同一个终端里接着工作。 |
+| 📂 文件 | 切换位置、预览和管理文件，将路径添加到对话。文件夹可以直接导入，导出到系统目录时打包为 ZIP。 |
+| 🌐 浏览器 | 在内置 Chromium 里打开多个网页，切换手机或桌面模式，选取元素发给 AI。支持历史、书签和长按标签休眠。 |
+| 💬 侧聊 | 沿用当前对话的上下文追问细节，主对话留给原任务。 |
 
----
+**与 AI 轮流操作**　共享终端或网页后，可以点「接手」自己操作。此时 AI 仍可观察和回复，不能改动这个标签。点「交还 AI」即可继续协作，无需重新共享。
 
-## Core Engineering Pillars
+## 🐧 三种工作环境
 
-| Subsystem | Technical Implementation |
-| :--- | :--- |
-| **100% Official OpenAI Codex UI + Multilingual &amp; RTL** | Runs OpenAI's unmodified `v26.51123.91003` `extension.js` and official webview UI with automatic Android system locale synchronization (40+ languages including Spanish, English, and full **Arabic RTL**), ChatGPT OAuth, GitHub Copilot OAuth, API Key sign-in, full **GPT-6.2** (`GPT-6.2 Sol`, `GPT-6.2 Astra`, `GPT-6.1 Sol`, `GPT-6.1 Terra`) &amp; **GPT-5.6** model selection, reasoning effort levels, diff viewer, and multi-thread history. |
-| **Native ARM64 `codex` + `codex-code-mode-host` (`0.173.0`)** | Bundles both static `aarch64-unknown-linux-musl` binaries (`codex.elf` + `codex-code-mode-host` `0.173.0`) with lazy stdio MCP startup, shared MCP connections across threads, and gRPC Code Mode (`exec` JS cells in `~30 ms`) with zero container or socket sandbox conflicts. |
-| **Instant O(1) Asset Serving (`webview-bundle.pak`)** | Packs all `15,424` webview modules into a single byte-indexed archive (`webview-bundle.pak`), eliminating 15k-inode extraction delays on mobile UFS storage and serving assets in `< 2 ms`. |
-| **Inline Mobile Workspace Selector** | Native horizontal composer pill (`+  ! Full access | 📁 workspace ▾`) integrated into `[data-composer-leading-controls]` with visual-viewport keyboard tracking, instant folder creation, recent project switching, and Android SAF directory picking. |
-| **Capability-Hardened Loopback Security** | Per-boot 256-bit `CE_AUTH_TOKEN` (`HttpOnly; SameSite=Strict` `ce_auth` cookie + `X-CE-Token` header), `HMAC-SHA256` nonce challenge on `/__ce_health`, strict loopback `Host`/`Origin` verification against DNS rebinding/CSRF, and explicit `403` confinement over `auth.json`, `.netrc`, and signing secrets. |
-| **1-Tap ARM64 MCP Marketplace &amp; Live GitHub OTA** | Install, toggle, or uninstall compiled **Android ARM64 Rust MCP servers** directly inside **Codex Settings &rarr; MCP Servers** with instant live session hot-reload (`config/mcpServer/reload`), paired with SHA-256 certificate-pinned **GitHub Releases OTA updates**. |
+终端的 **＋** 和文件浏览器的位置菜单按相同顺序排列。
 
----
+| 位置 | 适用场景 |
+| --- | --- |
+| **真机** | 查找手机文件、处理项目原件、核对最终交付物。使用 Android 自带的系统环境和应用提供的 `pkg` 工具链。 |
+| **Linux 沙盒** | 在手机上用 Debian 13、Bash、glibc 和 `apt` 编译、测试、做实验。首次使用自动初始化，之后保留文件和软件包。 |
+| **SSH 主机** | 在左侧「SSH 管理」保存主机后，按名称打开远程终端或浏览远程目录。 |
 
-## Visual Walkthrough
+在 **设置 → Linux 沙盒** 可搜索已安装的软件包，查看磁盘占用和运行内存，修改环境变量与起始目录。沙盒通过 PRoot 提供独立的用户空间，与 Android 共用内核。需要独立内核、内核模块或完整系统启动流程的软件可能无法运行。
 
-### 1. Official Codex Onboarding &amp; Inline Model / Workspace Controls
-Sign in via **ChatGPT Subscription**, **GitHub Copilot**, or **API Key** on the clean official welcome screen, switch seamlessly across **GPT-6.1 / GPT-6 Astra / GPT-5.6** models, and pick or create local Android project folders directly from the inline composer bar:
+<details>
+<summary><strong>📦 文件传输、任务恢复与沙盒重置</strong></summary>
 
-<p align="center">
-  <img src="docs/assets/login_screen.jpg" alt="Official OpenAI Codex Sign-In Screen" width="48%" />
-  <img src="docs/assets/models_and_workspace.jpg" alt="GPT-6 Model Selector & Inline Mobile Workspace Switcher" width="48%" />
-</p>
+真机和沙盒之间的单文件直接传输，目录用未压缩的 tar 流边打包边传，按目标环境设置文件权限。手动和 AI 发起的任务共用队列，AI 任务默认在通知栏显示进度。点击通知或打开文件浏览器的传输列表，就能查看详情。
 
----
+- **取消任务**会尽量撤销当前任务未提交的改动，然后继续下一项。
+- **中断任务**会停止当前任务并清空等待队列。异常退出后，重新打开应用可选择继续或丢弃剩余队列。
+- **重置沙盒**需要三次确认。重置会清除沙盒内的文件、后装软件包和设置，请先导出要保留的内容。
 
-### 2. Live Native ARM64 Agent Execution &amp; 1-Tap `MCP Servers` Marketplace
-Execute **GPT-6 Astra** sessions directly against local Android storage and install native ARM64 Rust MCP toolchains with a single tap from **Codex Settings &rarr; MCP Servers**:
+</details>
 
-<p align="center">
-  <img src="docs/assets/hero_session.jpg" alt="Live GPT-6 Astra Session Using Craft Anything 335 ARM64 Tools" width="48%" />
-  <img src="docs/assets/plugins_marketplace.jpg" alt="1-Tap Native ARM64 MCP Plugins Marketplace in Codex Settings" width="48%" />
-</p>
+## ✨ v26.51215.38
 
-| Native ARM64 Plugin | Version | Capabilities on Android |
-| :--- | :---: | :--- |
-| **Craft Anything + Ghidra** | `v0.5.0` | **335 native Rust MCP tools** (`<50 MB` RAM) for ELF/PE/Mach-O, APK/DEX, `.NET`/NativeAOT, WASM, ESP32/UF2, Godot `.pck`, Unity IL2CPP &amp; GameCube/Wii `.dol` + on-demand native ARM64 **Ghidra 12.1.4** (`craft-ghidra-setup`). |
-| **AGY Office Studio (Rust ARM64)** | `v1.0.0` | **12 zero-dependency native Rust MCP tools** (zero Python, zero LibreOffice) to create, read, edit, and audit Word (`.docx`), Excel (`.xlsx` live formulas), PowerPoint (`.pptx`), and native PDF with APA 7, IEEE &amp; Corporate templates. |
-| **ADB &amp; Shizuku Bridge** | `v1.0.1` | Standalone native Rust wireless ADB 6-digit pairing (`127.0.0.1:5555` offline TCP mode — **no external PC required**), zero-polling mDNS discovery, and 2s MIUI-safe Shizuku `rish` fallback (`uid=2000`). |
-| **AGY Device Hub (Rescue Bridge)** | `v1.0.0` | **14 native Rust MCP tools** to discover, diagnose, and control PCs (Windows, macOS, Linux over LAN, Tailscale, or USB Tethering) and secondary Android devices via Wireless ADB or USB OTG. |
-| **GitHub Native ARM64** | `v2.1.1` | 91 native ARM64 GitHub tools (repositories, PRs, code reviews, Issues, Actions CI/CD logs, security alerts) + native Bionic Git/GH OAuth setup without Docker. |
-| **Game Studio 2D/3D (Godot)** | `v2.0.0` | 16 native Rust MCP tools + ARM64 `GDExtension` (`C++`/`Rust`) compiler + 100% local offline signed `.apk` builder and 120–144 FPS Vulkan profiler for **Godot 4**. |
-| **Unity Studio Android** | `v1.0.0` | 13 native Rust MCP tools + ported **Unity CLI `v1.0.0`** for Unity 6.3 LTS URP 2D/3D scaffolding, deterministic `.meta`/YAML auditing, `$0` GameCI builds, and live debugging. |
-| **Video Studio 2D &amp; Blender 5.0 3D** | `v3.0.2` | Universal 2D 60 FPS GPU `h264_mediacodec` studio + **Blender 5.0 Headless 3D** (`Cycles` + `OpenImageDenoise`), procedural dialogue/SFX, and rootless CapCut Android export. |
-| **Remotion 4.0 Video Studio** | `v1.0.1` | Programmatic React/TypeScript video studio (`Remotion 4.0`) for Keynote trailers, SaaS launches, 9:16 kinetic captions, and GPU hardware encoding. |
-| **PeakCut Pro: Live &amp; AI Clipper** | `v1.0.0` | Hot live stream (`Kick`/`Twitch`/`YouTube`) &amp; VOD AI clipper into 9:16 Shorts/TikToks with active-speaker face tracking, bouncy karaoke captions, and offline `sherpa-onnx` ASR. |
-| **CLI-Anything &amp; CLI-Hub** | `v1.0.0` | Build, refine, and validate stateful agent-native Python Click CLIs from any repository + browse/install `103+` pre-built tools from CLI-Hub. |
-| **ARTEX Security Suite (3 Plugins)** | `v1.0.0` | Authorized Dual-Graph security auditing (`artex-audit`), Sigma/Suricata Blue-Team detection &amp; host triage (`artex-defense`), and non-destructive API/SPA surface recon (`artex-recon`). |
-| **Android SDK &amp; CLI + Science Suite** | `v1.3.2` | Official Android architecture, Jetpack Compose &amp; ADB device skills (`android-cli-plugin`), plus scientific computing, bioinformatics &amp; data analysis (`science`). |
+- **沙盒识别**　新消息和重新生成的回复都会带上 Debian 环境说明、初始化状态和终端工具用法。即使没有打开终端标签，AI 也可以查询沙盒。
+- **启动与升级**　原生启动页与核心服务并行准备。工作台从 APK 直接读取资源，少占约 274 MiB 存储。升级时校验并复用未变化的核心文件。
+- **设置入口**　从左侧栏直接进入设置，手机上侧栏会自动收起。
 
----
-
-## System Requirements
-
-| Component | Minimum | Recommended |
-| :--- | :--- | :--- |
-| **OS Version** | Android 9.0 Pie (`API 28`) | Android 12 – 16+ |
-| **CPU Architecture** | `arm64-v8a` (`aarch64`) | Snapdragon 8 Gen 1+ / Tensor G2+ / Dimensity 9000+ |
-| **Memory (RAM)** | `4 GB` | `8 GB – 16 GB` (especially when running Ghidra 12.1.4 or Chromium) |
-| **Free Storage** | `1.2 GB` (APK + extracted ARM64 runtime) | `4 GB+` (for `clang`, `rust`, `python`, `openjdk-21`, and Ghidra) |
-| **Root Access** | **Not Required** | Optional **ADB &amp; Shizuku Bridge** plugin from **Settings &rarr; MCP Servers** for `uid=2000(shell)` |
-
----
-
-## Installation &amp; Automatic OTA Updates
-
-1. Download the latest signed **`Codex-v*.apk`** from [**GitHub Releases**](https://github.com/Yhoanes/codex-android/releases/latest) and install it on your ARM64 Android device.
-2. Launch **Codex**: on first boot, `CoreInstaller` verifies `manifest.json` SHA-256 digests and unpacks the native ARM64 runtime (`codex.elf`, `codex-code-mode-host`, `node.elf`, `webview-bundle.pak`, and `ce-box` Bionic userspace).
-3. Sign in with your **ChatGPT account**, **GitHub Copilot**, or an **OpenAI API Key**.
-4. **Automatic Releases OTA:** `AppUpdateManager` checks `Yhoanes/codex-android` Releases in the background (or manually via **Codex Settings &rarr; General &rarr; Check for updates**), cryptographically verifies the **RSA-4096 production signing certificate (`SHA-256`)**, and installs updates seamlessly via Shizuku (`pm install -r -d`) or Android's system `PackageInstaller`.
-
----
-
-## Building from Source (Gradle-Free Deterministic Pipeline)
-
-`codex-android` compiles in ~40 seconds directly on **Android ARM64** or **Linux** using its self-contained 11-phase shell + `javac`/`d8`/`aapt`/`apksigner` pipeline (no Gradle daemon required). Large binary archives (`codex-core.tar.gz` and `webview-bundle.pak`) are stored in `< 80 MB` repository chunks (`.part-*`) and automatically reassembled + SHA-256 verified on the first build:
+<details>
+<summary><strong>🛠️ 源码、构建与扩展</strong></summary>
 
 ```bash
-git clone https://github.com/Yhoanes/codex-android.git
+git clone https://github.com/Sharl210/codex-android.git
 cd codex-android
-chmod +x build.sh
-
-# Build Release APK (com.ce.ide, port 45197):
-
-[原生浏览器维护说明](docs/maintenance.md)
-./build.sh
-
-# Build Side-by-Side Dev APK (com.ce.dev, port 45198):
-./build.sh --dev
+bash build.sh --help
 ```
 
----
+应用使用 ARM64 Codex CLI 和 Node.js 扩展宿主。Chromium 随应用一起更新，其他 MCP 服务和插件可在设置中管理。构建使用 Shell 脚本和 Android SDK 工具，无需 Gradle。
 
-## License &amp; Mandatory Attribution
+正式版包名为 `com.ce.ide`，开发版 `com.ce.dev` 可并行安装。正式流水线使用 Android Build Tools 34.0.0 和平台 37.0，固定 Codex CLI 0.179.0 和扩展 26.51215.22330，签名后校验 APK 内容。
 
-Copyright &copy; 2026 **[Yhoanes](https://github.com/Yhoanes)**.
+[构建与测试流程](.github/workflows/fork-apk.yml) · [真机工具链](env/README) · [Chromium 维护说明](docs/maintenance.md) · [签名证书指纹](config/fork-signing.sha256)
 
-This repository and its compiled APK distributions are released under the **Open-Source Non-Commercial &amp; Mandatory Attribution License (`BY-NC` + Apache License 2.0 Base)** — see [LICENSE](LICENSE) and [NOTICE](NOTICE) for full legal terms:
+</details>
 
-- **Non-Commercial Use Only:** Selling, commercializing, monetizing, paywalling, or bundling this software, modified versions, or its APK binaries for any commercial purpose is **strictly prohibited** without prior written permission from **Yhoanes**.
-- **Mandatory Attribution:** Any fork, redistribution, modified version, or derivative build **must** prominently credit **[Yhoanes](https://github.com/Yhoanes)** as the original author and include a direct link to [`https://github.com/Yhoanes/codex-android`](https://github.com/Yhoanes/codex-android).
+## 许可与致谢
+
+**[Yhoanes](https://github.com/Yhoanes/codex-android)** 是 Codex for Android、ARM64 Android 宿主、VS Code 扩展桥接、ce-box 运行时与原生 ARM64 MCP 插件生态的原作者。本仓库是社区维护的衍生版本。
+
+仅限非商业用途。修改和再分发须保留原作者署名、原仓库链接以及完整的 [LICENSE](LICENSE) 和 [NOTICE](NOTICE)。商业使用须事先取得原作者的书面许可。
