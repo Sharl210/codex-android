@@ -130,7 +130,12 @@ async function main(deferStart) {
     assert.equal((await rpc("thread/turns/list",{threadId:parent,limit:1,sortDirection:"desc",itemsView:"full"})).data[0].id,latest.id);
     console.log("side chat verified: open, answer, save, release and reopen");
     await rpc("config/mcpServer/reload");
-    assert(status.data.some(s=>s.name==="android_terminal"&&Object.keys(s.tools||{}).length===10));
+    const terminal=status.data.find(s=>s.name==="android_terminal");
+    assert(terminal,"android_terminal not registered");
+    assert.deepEqual(Object.keys(terminal.tools||{}).sort(),[
+      "terminal_close","terminal_exec","terminal_input","terminal_key","terminal_list","terminal_open",
+      "terminal_read","terminal_result","terminal_run","terminal_transfer","terminal_transfer_status","terminal_wait"
+    ]);
     assert.equal(acted.length,1);
     assert.equal(acted[0].thread,thread.id);
     assert.equal(acted[0].verb,"list");
