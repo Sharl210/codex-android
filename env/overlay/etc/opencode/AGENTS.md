@@ -8,7 +8,7 @@
 
 ## 1. Platform & Environment Identity
 
-- **Platform:** Native Android (Linux kernel 5.10–6.6+, ARM64 / `aarch64` architecture, pure Bionic `libc.so` — zero PRoot, zero glibc).
+- **Device terminal platform:** Native Android (Linux kernel 5.10–6.6+, ARM64 / `aarch64` architecture, pure Bionic `libc.so` — zero PRoot, zero glibc).
 - **Application Context:** Runs directly inside the `com.ce.ide` (`OpenCode`) or `com.cc.dev` (`OpenCode Dev`) package sandbox.
 - **Key Filesystem Paths:**
   - Application Root (`$HOME`): `/data/user/0/com.ce.ide/files`
@@ -109,3 +109,5 @@ OpenCode has native access to Android's elevated shell (`uid=2000(shell)`) via `
   cc-daemon add --name "Health Check" --interval 30m --command "df -h > ~/.config/opencode/disk.log"
   cc-daemon list
   ```
+
+Use android_terminal.terminal_list for authorized targets. terminal_open without a host opens the device terminal (真机终端). For an installed on-device Debian 13 sandbox (glibc, Bash, apt, shared Android kernel via PRoot, no systemd boot), use host linux with terminal_exec or terminal_open, default /work. Use terminal_transfer for files or directories between the current device project and Linux. Pass direction import (device to Linux) or export (Linux to device), device and linux paths including destination filename. Poll terminal_transfer_status by id until completed. The Android package manager and Bionic instructions apply only to the device terminal. The device shell also provides ce-sandbox import DEVICE LINUX, ce-sandbox export LINUX DEVICE and ce-sandbox status ID. Do not repeat queued work or set owner or SELinux labels manually.

@@ -34,7 +34,7 @@ public final class ShellBridgeInstaller {
     };
 
     private static final String[] SPECIAL_SHIMS = {
-            "codex", "ce-root-shell", "codex-code-mode-host", "codex-host", "node", "node.elf", "bwrap"
+            "codex", "ce-root-shell", "ce-sandbox", "codex-code-mode-host", "codex-host", "node", "node.elf", "bwrap"
     };
 
     private static final String BRIDGE_MARKER = ".ce-bridges";

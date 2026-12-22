@@ -179,14 +179,19 @@ def stage_extension(vsix, target):
         if not all(asset in modules for asset in WORKBENCH_ASSETS):
             raise ValueError("The pinned extension is missing workbench integration assets")
         index = {}
+        identical = {}
         with (target / "webview-bundle.pak").open("wb") as pak:
             for key in sorted(modules, key=lambda key: (key != "index.html", key)):
                 original = patch_asset(key, archive.read(modules[key]))
                 suffix = PurePosixPath(key).suffix.lower()
-                compressed = gzip.compress(original, compresslevel=6, mtime=0) if suffix in COMPRESS_EXTENSIONS else original
+                compressed = gzip.compress(original, compresslevel=9, mtime=0) if suffix in COMPRESS_EXTENSIONS else original
                 use_compressed = len(compressed) < len(original)
                 payload = compressed if use_compressed else original
-                index[key] = [
+                signature = (hashlib.sha256(payload).digest(), use_compressed, len(original), MIME_TYPES.get(suffix, "application/octet-stream"))
+                if signature in identical:
+                    index[key] = identical[signature]
+                    continue
+                index[key] = identical[signature] = [
                     pak.tell(), len(payload), int(use_compressed),
                     MIME_TYPES.get(suffix, "application/octet-stream"), len(original),
                 ]

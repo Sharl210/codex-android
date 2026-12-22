@@ -104,7 +104,7 @@ public final class RootProtection {
     static String activeShells(File dir){
         StringBuilder labels=new StringBuilder();
         File[] marks=dir.listFiles((d,n)->n.matches("ce-command-[0-9]+-[0-9]+"));
-        if(marks==null)return "无法核实本机命令";
+        if(marks==null)return "无法核实真机命令";
         for(File mark:marks){
             String[] id=mark.getName().split("-");
             File stat=new File("/proc/"+id[2]+"/stat");
@@ -112,7 +112,7 @@ public final class RootProtection {
                 String line=r.readLine();
                 String[] fields=line.substring(line.lastIndexOf(") ")+2).split(" ");
                 if(fields[19].equals(id[3])&&!"Z".equals(fields[0])){
-                    labels.append("本机命令 · PID ").append(id[2]).append('\n');continue;
+                    labels.append("真机命令 · PID ").append(id[2]).append('\n');continue;
                 }
             }catch(Exception e){
                 if(stat.exists()){labels.append("正在核对进程 ").append(id[2]).append('\n');continue;}
@@ -167,13 +167,13 @@ public final class RootProtection {
             try{
                 if(!guard.createNewFile()&&!guard.isFile())throw new IOException();
             }catch(IOException failure){
-                Toast.makeText(host,"暂时无法切换本机权限",Toast.LENGTH_LONG).show();
+                Toast.makeText(host,"暂时无法切换真机权限",Toast.LENGTH_LONG).show();
                 done.run();return true;
             }
             String running=com.ce.ide.ui.terminal.TerminalPanel.localTasks()+activeShells(guard.getParentFile());
             if(!running.isEmpty()){
                 done.run();
-                com.ce.ide.theme.AppDialogs.builder(host).setTitle("请先结束本机任务")
+                com.ce.ide.theme.AppDialogs.builder(host).setTitle("请先结束真机任务")
                     .setMessage(running+"\n当前权限保持不变，SSH 会话不受影响。")
                     .setPositiveButton(android.R.string.ok,null).show();
                 return true;
@@ -183,7 +183,7 @@ public final class RootProtection {
                 if (!flag.delete() && flag.exists()) {
                     Toast.makeText(host, "未能关闭 ROOT 终端", Toast.LENGTH_LONG).show();
                 } else {
-                    Toast.makeText(host, "已切换为常规本机终端", Toast.LENGTH_LONG).show();
+                    Toast.makeText(host, "已切换为常规真机终端", Toast.LENGTH_LONG).show();
                 }
                 done.run();
                 return true;

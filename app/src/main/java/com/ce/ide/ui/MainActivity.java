@@ -336,6 +336,7 @@ public class MainActivity extends Activity
 
     @Override
     protected void onDestroy() {
+        com.ce.ide.ssh.TransferService.detach(this);
         if(browser!=null){browser.dispose();browser=null;}
         clearTerminal();
         if (activeActivity == this) {
@@ -379,6 +380,7 @@ public class MainActivity extends Activity
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        com.ce.ide.ssh.TransferService.attach(this,intent);
         handleUpdateNotificationIntent(intent);
     }
 
@@ -435,6 +437,7 @@ public class MainActivity extends Activity
     @Override
     protected void onResume() {
         super.onResume();
+        com.ce.ide.ssh.TransferService.attach(this,getIntent());
         foreground=true;
         syncDisplayRate();
         activeActivity = this;
@@ -694,6 +697,7 @@ public class MainActivity extends Activity
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if(requestCode==com.ce.ide.ssh.Linux.SETUP){com.ce.ide.ssh.Linux.install(this);return;}
         if(requestCode==com.ce.ide.ssh.FileBridge.PICK){
             fileBridge.picked(resultCode,data);return;
         }

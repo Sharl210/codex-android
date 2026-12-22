@@ -1154,8 +1154,8 @@
       row("rootWake",zh?"自动获取唤醒锁":"Automatic CPU wake lock",zh?"与后台保护共用设置，无需 ROOT 权限":"Same as Background, no root needed");
       switches.get("rootWake").onclick=()=>switches.get("wake").click();
       const rootRows = {
-        rootTerminal: [zh ? "默认使用 ROOT 终端" : "Use ROOT by default",
-          zh ? "本机标签与聊天命令共用权限，切换前请先结束旧任务" : "Finish local tasks before switching"],
+        rootTerminal: [zh ? "真机终端默认使用 ROOT" : "Use ROOT by default",
+          zh ? "真机终端与聊天命令共用权限，切换前请先结束旧任务" : "Finish local tasks before switching"],
         rootTasks: [zh ? "任务期间保护" : "Protect active tasks",
           zh ? "聊天、自动化或 SSH 活跃时申请唤醒和短期休眠豁免，可能增加耗电" : "Keep CPU awake and request temporary Doze exemptions during tasks"],
         rootIdle: [zh ? "休眠白名单" : "Doze exemption", zh ? "允许 Codex 在休眠期间使用网络" : "Allow network access during Doze"],
@@ -2080,18 +2080,18 @@
       otaBannerEl.id = "ce-ota-banner";
       otaBannerEl.style.cssText =
         "position:fixed;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:2147483644;" +
-        "display:inline-flex;align-items:center;gap:10px;padding:8px 12px;border-radius:999px;" +
-        "background:var(--ce-pop-bg,#1e1e1e);color:var(--ce-fg,#f3f3f3);border:1px solid var(--ce-border,rgba(255,255,255,0.14));" +
-        "box-shadow:0 10px 28px rgba(0,0,0,0.45);font-size:12.5px;max-width:calc(100vw - 24px);";
+        "display:flex;width:max-content;box-sizing:border-box;align-items:center;gap:8px;padding:6px 8px 6px 14px;border-radius:22px;" +
+        "background:var(--ce-bg-primary,Canvas);color:var(--ce-fg-primary,CanvasText);border:1px solid var(--ce-border);" +
+        "box-shadow:0 4px 18px rgba(0,0,0,0.14);font-size:13px;max-width:calc(100vw - 24px);";
     }
     otaBannerEl.innerHTML = "";
     var lbl = document.createElement("span");
-    lbl.style.cssText = "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+    lbl.style.cssText = "min-width:0;overflow-wrap:anywhere;line-height:1.4";
     lbl.textContent = t("otaBannerPrefix") + st.version + t("otaBannerSuffix");
     var btn = document.createElement("button");
     btn.type = "button";
     btn.className = "ce-btn primary";
-    btn.style.cssText = "min-height:28px;padding:0 10px;font-size:12px;border-radius:999px;";
+    btn.style.cssText = "flex:none;white-space:nowrap;min-height:36px;padding:0 13px;font-size:13px;";
     btn.textContent = t("installBtn");
     btn.onclick = function () {
       var rpc = getHostRpc();
@@ -2100,6 +2100,7 @@
     var closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.style.cssText = "background:none;border:none;color:inherit;opacity:0.65;padding:2px 4px;cursor:pointer;font-size:14px;line-height:1;";
+    closeBtn.style.flex="none";closeBtn.style.minWidth=closeBtn.style.minHeight="36px";closeBtn.setAttribute("aria-label",t("close"));
     closeBtn.textContent = "×";
     closeBtn.onclick = function () {
       otaDismissedVer = st.version;

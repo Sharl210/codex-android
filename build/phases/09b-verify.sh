@@ -31,6 +31,7 @@ workbench_sources = {
     "web/__ce_file_explorer.css": "assets/web/__ce_file_explorer.css",
     "web/__ce_paste.js": "assets/web/__ce_paste.js",
     "web/__ce_thread_menu.js": "assets/web/__ce_thread_menu.js",
+    "core/tools/ce-sandbox": "assets/runtime/bin/ce-sandbox",
     "core/tools/ce-root-shell": "assets/runtime/bin/ce-root-shell",
     "web/__ce_workbench.js": "assets/web/__ce_workbench.js",
     "web/__ce_recover_fork.js": "assets/web/__ce_recover_fork.js",
@@ -40,11 +41,11 @@ workbench_sources = {
     "web/__ce_plugins_catalog.json": "assets/web/__ce_plugins_catalog.json",
     **{
         f"core/host/{name}": runtime_prefix + "host/" + name
-        for name in ("codex-serve.cjs", "workbench-agents.cjs", "workbench-sessions.cjs", "workbench-tools.cjs", "workbench-automations.cjs", "automation-mcp.cjs", "terminal.cjs", "browser-host.cjs", "chromium.cjs", "chromium-transport.cjs", "vendor/ws/lib/websocket.js", "process-monitor.cjs", "tool-host.cjs")
+        for name in ("codex-serve.cjs", "workbench-agents.cjs", "workbench-sessions.cjs", "workbench-tools.cjs", "workbench-automations.cjs", "automation-mcp.cjs", "terminal.cjs", "sandbox.cjs", "browser-host.cjs", "chromium.cjs", "chromium-transport.cjs", "vendor/ws/lib/websocket.js", "process-monitor.cjs", "tool-host.cjs")
     },
 }
 required = [
-    "assets/ssh-licenses.txt",
+    "assets/ssh-licenses.txt", "assets/codex-linux.apk",
     "AndroidManifest.xml",
     "classes.dex", "classes2.dex", "lib/arm64-v8a/libcontent_shell_content_view.so",
     "assets/content_shell.pak", "assets/icudtl.dat", "assets/chromium.LICENSE",
@@ -82,6 +83,16 @@ with zipfile.ZipFile(apk, "r") as z:
     if missing:
         sys.exit("[verify] FAIL missing required APK entries: %r" % missing)
 
+    if any(item.endswith("/libtest_trace_processor.so") for item in names):
+        sys.exit("[verify] FAIL Chromium test library bundled")
+    with zipfile.ZipFile(io.BytesIO(z.read("assets/codex-linux.apk"))) as linux:
+        for item in ("classes.dex","assets/debian.tar.gz","assets/ca-certificates.crt","assets/proot","assets/loader","assets/script","assets/sources.json"):
+            if not linux.getinfo(item).file_size:
+                sys.exit("[verify] FAIL missing Linux component: " + item)
+        pins = json.loads((project / "linux/sources.json").read_text())["aarch64"]
+        with linux.open("assets/debian.tar.gz") as archive:
+            if sha256(archive) != pins["debian"]["sha256"] or "assets/alpine.tar.gz" in linux.namelist():
+                sys.exit("[verify] FAIL Debian ARM64 archive mismatch")
     if "assets/codex-ssh.apk" in names or not z.read("assets/ssh-licenses.txt").strip():
         sys.exit("[verify] FAIL unexpected SSH packaging")
     for cls in (b"Lcom/ce/ssh/Manager;", b"Lcom/ce/ssh/Broker;", b"Lcom/jcraft/jsch/JSch;"):
@@ -177,7 +188,9 @@ with zipfile.ZipFile(apk, "r") as z:
             if any(marker not in payload for marker in markers):
                 sys.exit("[verify] FAIL missing workbench integration in " + asset)
     expected_offset = 0
-    for offset, length, *_ in sorted(pak_index.values(), key=lambda entry: entry[0]):
+    # Identical entries may reuse exactly the same byte range and decoding metadata.
+    unique = {tuple(entry) for entry in pak_index.values()}
+    for offset, length, *_ in sorted(unique, key=lambda entry: (entry[0], entry[1])):
         if offset != expected_offset or length < 0:
             sys.exit("[verify] FAIL WebView index has invalid or overlapping ranges")
         expected_offset += length

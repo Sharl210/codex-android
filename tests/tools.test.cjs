@@ -188,6 +188,12 @@ test("terminal tool adapter: persistent local PTY and one-shot job contract",{sk
       return {job:"test"};
     }
     if(verb==="result"){assert.equal(args.job,"test");return job;}
+    if(verb==="transfer"){
+      assert.equal(request.cwd,"/tmp");
+      assert.deepEqual(args,{direction:"import",device:"project",linux:"/work/project"});
+      return {id:"import1",queued:true};
+    }
+    if(verb==="transfer_status"){assert.equal(args.id,"import1");return {state:"completed"};}
     assert.equal(args.tab,1);
     if(verb==="wait"||verb==="read"){
       if(verb==="wait")for(let i=0;i<80&&!output.includes("hello-42");i++)await new Promise(r=>setTimeout(r,25));
@@ -219,7 +225,34 @@ test("terminal tool adapter: persistent local PTY and one-shot job contract",{sk
   assert.match(text,/hello-42/);
   assert.doesNotMatch((await call("read",{tab,cursor})).text,/hello-42/);
   assert.equal(await call("close",{tab}),0);
+  const queued=await call("transfer",{direction:"import",device:"project",linux:"/work/project"});
+  assert.equal(queued.queued,true);
+  assert.equal((await call("transfer_status",{id:queued.id})).state,"completed");
+  await assert.rejects(call("transfer",{direction:"invalid",device:"file",linux:"/work/file"}));
   const j=await call("exec",{host:"fixture",command:"test-output"});
   assert.deepEqual(await call("result",j),{stdout:"ordinary",stderr:"diagnostic"});
   assert.deepEqual(seen,new Set(agent.tools.map(t=>t.name)));
+});
+
+test("sandbox CLI and terminal tool preserve both transfer directions and conversation scope",async()=>{
+  const {parse}=require("../core/host/sandbox.cjs");
+  const location=path.join(fs.realpathSync("."),"demo");
+  for(const direction of ["import","export"]){
+    const linux="/work/demo";
+    const args=direction==="import"?[direction,"demo",linux]:[direction,linux,"demo"];
+    assert.deepEqual(parse(args),{direction,linux,device:location});
+  }
+  assert.deepEqual(parse(["status","job1"]),{id:"job1"});
+  assert.throws(()=>parse(["import","demo","relative"]));
+  const ctx={owner:"owner",workspace:"/project",threadId:"T",validate:()=>true};
+  const calls=[];
+  const agent=require("../core/host/terminal.cjs")({send:async req=>{calls.push(req);return {id:"x"};}});
+  const call=(verb,args)=>agent.call({name:"terminal_"+verb,arguments:args},ctx);
+  await call("open",{host:"linux"});
+  await call("exec",{host:"linux",command:"pwd"});
+  await call("transfer",{direction:"export",linux:"/work/out",device:"out"});
+  await call("transfer_status",{id:"x"});
+  await assert.rejects(call("transfer",{direction:"bad",device:"out",linux:"/work/out"}));
+  assert.deepEqual(calls.map(req=>req.verb),["open","exec","transfer","transfer_status"]);
+  assert.ok(calls.every(req=>req.thread==="T"&&req.cwd==="/project"&&req.owner==="owner"));
 });

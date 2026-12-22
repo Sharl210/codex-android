@@ -1,0 +1,3 @@
+#!/system/bin/sh
+RBIN="$(cd "${0%/*}" && pwd)"
+exec "$RBIN/node" "$RBIN/../host/sandbox.cjs" "$@"

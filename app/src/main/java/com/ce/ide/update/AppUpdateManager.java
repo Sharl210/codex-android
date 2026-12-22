@@ -210,7 +210,7 @@ public final class AppUpdateManager {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O
                     || appContext.getPackageManager().canRequestPackageInstalls()) {
                 pendingInstallAfterPermission = false;
-                mainHandler.postDelayed(() -> launchSystemPackageInstaller(activity), 350L);
+                mainHandler.postDelayed(this::applyUpdate, 350L);
             }
         }
     }
@@ -841,7 +841,7 @@ public final class AppUpdateManager {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                     && !appContext.getPackageManager().canRequestPackageInstalls()) {
                 pendingInstallAfterPermission = true;
-                showToast(tr("Permite 'Instalar apps desconocidas' para actualizar",
+                showToast(getLangCode().equals("zh")?"请允许安装未知应用，然后返回继续安装":tr("Permite 'Instalar apps desconocidas' para actualizar",
                         "Allow 'Install unknown apps' to apply update"));
                 Intent permIntent = new Intent(
                         Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -854,16 +854,22 @@ public final class AppUpdateManager {
             }
 
             pendingInstallAfterPermission = false;
-            Uri apkUri = UpdateApkProvider.buildUpdateUri(appContext);
-            Intent installIntent = new Intent(Intent.ACTION_VIEW);
-            installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
-            installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-            installIntent.putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true);
-            host.startActivity(installIntent);
-        } catch (Throwable t) {
-            Log.e(TAG, "Failed to launch system package installer: " + t.getMessage());
-            showToast(tr("No se pudo abrir el instalador: " + t.getMessage(),
-                    "Cannot launch installer: " + t.getMessage()));
+            new Thread(()->{
+                synchronized(stageLock){
+                    File apk=getStagedApkFile(appContext);
+                    if(!verifyStaged(apk)){checkForUpdates(true);return;}
+                    try{
+                        InstallResult.install(appContext,appContext.getPackageName(),new FileInputStream(apk),apk.length());
+                    }catch(Exception e){
+                        Log.e(TAG,"Install session failed",e);
+                        showToast(getLangCode().equals("zh")?"无法提交更新，请检查存储空间和安装权限":"Check storage and installation permissions");
+                    }
+                }
+            },"CeInstallSession").start();
+        } catch (RuntimeException e) {
+            Log.e(TAG,"Cannot open installer settings",e);
+            pendingInstallAfterPermission=false;
+            showToast(getLangCode().equals("zh")?"请在系统设置中允许安装未知应用":"Allow installing unknown apps in Settings");
         }
     }
 

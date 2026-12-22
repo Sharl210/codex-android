@@ -5,6 +5,8 @@ import android.content.Context;
 import android.widget.*;
 import com.ce.ide.ssh.Ssh;
 import com.ce.ide.core.RootProtection;
+import com.ce.ide.ssh.Linux;
+import com.ce.ide.ssh.TerminalTransfers;
 import org.json.JSONArray;
 import android.net.Uri;
 import android.widget.FrameLayout;
@@ -579,7 +581,7 @@ public final class TerminalPanel {
             rootMode=dest==null&&RootProtection.terminalEnabled(context);
             cwd=dest==null?workspace.getAbsolutePath():dest.optString("cwd",dest.optString("dir"));
             identity=dest==null?"":dest.optString("identity");
-            name=dest==null?(rootMode?"ROOT":tr("本机","Local")):dest.optString("name","SSH");
+            name=dest==null?(tr("真机终端","Device terminal")+(rootMode?" · ROOT":"")):dest.optString("name","SSH");
             lastStatus=remote!=null?"":name+" · "+tr("正在启动…","Starting…");
             requestedSize=new Size(80,24);
         }
@@ -682,7 +684,7 @@ public final class TerminalPanel {
                             main.post(()->{
                                 if(closed)return;
                                 send("status","");send("active",true);
-                                log(tr("SSH 已连接","SSH connected"));
+                                log(hostId.equals("linux")?"Linux 沙盒已连接":tr("SSH 已连接","SSH connected"));
                             });
                             writer=new Thread(()->writeRemote(stream,initial),"CeRemoteInput");
                             writer.start();
@@ -698,7 +700,7 @@ public final class TerminalPanel {
                             });
                         }else if(kind==3){
                             exit=Integer.parseInt(stream.value());
-                            finished(exit==125&&sessionName==null&&!cwd.isEmpty()?tr("请检查 SSH 起始目录和访问权限","Check the SSH start directory and permissions"):
+                            finished(exit==125&&sessionName==null&&!cwd.isEmpty()?tr("请检查起始目录和访问权限","Check the start directory and permissions"):
                                 exit<0?tr("连接中断，结果待确认","Disconnected, outcome unknown"):tr("已退出 · ","Exited · ")+exit);
                             break;
                         }else if(kind==1||kind==2)append(stream.data);
@@ -706,7 +708,7 @@ public final class TerminalPanel {
                 }
             }catch(Exception e){
                 if(!closed)finished(e instanceof IOException&&e.getMessage()!=null&&e.getMessage().matches("^[\\u4e00-\\u9fff].*")?
-                    e.getMessage():tr("SSH 连接中断，结果待确认","SSH disconnected, outcome unknown"));
+                    e.getMessage():tr("连接中断，结果待确认","Disconnected, outcome unknown"));
             }finally{
                 remoteStream=null;
                 if(writer!=null)writer.interrupt();
@@ -1006,11 +1008,11 @@ public final class TerminalPanel {
             try{hosts=Ssh.hosts(host,null);}catch(Exception e){main.post(()->send("status","无法读取主机列表"));}
             java.util.List<JSONObject> choices=new java.util.ArrayList<>();
             java.util.List<String> labels=new java.util.ArrayList<>();
-            labels.add(tr("本机","Local")+" · "+(RootProtection.terminalEnabled(host)?"ROOT":tr("常规","Standard")));
+            labels.add(tr("真机终端","Device terminal")+" · "+(RootProtection.terminalEnabled(host)?"ROOT":tr("常规","Standard")));
             for(int i=0;i<hosts.length();i++){
                 JSONObject item=hosts.optJSONObject(i);
                 choices.add(item);
-                labels.add(item.optString("name")+"\n"+item.optString("user")+"@"+item.optString("address")+" · "+item.optInt("port"));
+                labels.add(item.optBoolean("sandbox")?(item.optBoolean("installed")?"Linux 沙盒 · Debian 13":"Linux 沙盒 · 点击安装"):item.optString("name")+"\n"+item.optString("user")+"@"+item.optString("address")+" · "+item.optInt("port"));
             }
             labels.add(tr("历史记录","History"));
             main.post(()->{
@@ -1020,6 +1022,7 @@ public final class TerminalPanel {
                         if(RootProtection.busy())return;
                         attach(new Tab(this));
                     }else if(index==choices.size()+1)history();
+                    else if(choices.get(index-1).optBoolean("sandbox")&&!Linux.ready(host))Linux.prompt(host);
                     else attach(new Tab(host,workspace,choices.get(index-1),null));
                 }).show();
             });
@@ -1194,6 +1197,7 @@ public final class TerminalPanel {
         if(pid<1||!process.isAlive())return;
         if(core!=null&&core!=process)unregister(core);
         serverPid=pid;core=process;
+        TerminalTransfers.start(context.getApplicationContext());
         if(listening)return;
         listening=true;
         new Thread(()->{
@@ -1282,6 +1286,8 @@ public final class TerminalPanel {
     private static JSONObject dispatch(Context c,Process process,JSONObject request)throws Exception{
         String verb=request.getString("verb");
         JSONObject args=request.getJSONObject("args");
+        if("transfer".equals(verb)||"transfer_status".equals(verb))
+            return TerminalTransfers.agent(c,request,args,validatedWorkspace(c,request.getString("cwd")));
         if("exec".equals(verb)||"result".equals(verb))return RemoteJob.invoke(c,request,args);
         if("list".equals(verb)){
             JSONArray hosts;

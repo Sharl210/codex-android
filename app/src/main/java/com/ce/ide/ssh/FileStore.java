@@ -18,7 +18,15 @@ final class FileStore implements AutoCloseable {
     static FileStore open(Context ctx,JSONObject req,Progress progress)throws Exception{
         if(req.has("workspace")){
             String root=req.getString("workspace");
-            JSONArray items=Ssh.nativeRows("file-roots",null);
+            JSONArray items=null;
+            for(int i=0;i<60;i++){
+                progress.update(0);
+                try{items=Ssh.nativeRows("file-roots",null);}
+                catch(java.net.ConnectException e){if(i==59)throw e;}
+                if(items!=null&&items.length()>0)break;
+                Thread.sleep(250);
+            }
+            if(items==null)throw new IOException("项目列表尚未就绪");
             for(int i=0;i<items.length();i++)if(root.equals(items.getJSONObject(i).getString("path")))
                 return new FileStore(Paths.get(root),null,progress);
             throw new IOException("项目不可用，请重新选择");
@@ -42,15 +50,25 @@ final class FileStore implements AutoCloseable {
     static String child(String dir,String label)throws IOException{
         return (dir.equals("/")?"":dir)+"/"+name(label);
     }
-    private Path resolve(String path)throws Exception{
+    static void projectName(String part)throws IOException{
+        name(part);
+        if(part.matches("(?i)\\.git|\\.codex|\\.ce-browser.*|\\.ssh|\\.gnupg|\\.netrc|\\.npmrc|\\.pypirc|\\.env(?:\\..*)?|auth\\.json|credentials(?:\\.json)?|.*:.*"))
+            throw new IOException("目录中包含受保护的文件");
+    }
+    boolean contains(String parent,String name)throws Exception{
+        send("files",parent,true,4);
+        JSONArray entries=new JSONObject(link.value()).getJSONArray("entries");
+        for(int i=0;i<entries.length();i++)if(name.equals(entries.getJSONObject(i).getString("name")))return true;
+        return false;
+    }
+    Path resolve(String path)throws Exception{
         if(!path.startsWith("/")||path.equals("/")||path.endsWith("/"))throw new IOException("请选择项目内的文件或文件夹");
         Path p=root;
         if(p!=null&&(!p.isAbsolute()||p.getParent()==null||!p.toRealPath().equals(p)))throw new IOException("项目路径已变化");
         for(String part:path.substring(1).split("/",-1)){
             name(part);
             if(root==null)continue;
-            if(part.matches("(?i)\\.git|\\.codex|\\.ce-browser.*|\\.ssh|\\.gnupg|\\.netrc|\\.npmrc|\\.pypirc|\\.env(?:\\..*)?|auth\\.json|credentials(?:\\.json)?|.*:.*"))
-                throw new IOException("目录中包含受保护的文件");
+            projectName(part);
             p=p.resolve(part);
             if(Files.isSymbolicLink(p)||Files.exists(p,LinkOption.NOFOLLOW_LINKS)&&
                 !Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS)&&!Files.isDirectory(p,LinkOption.NOFOLLOW_LINKS))
@@ -62,6 +80,13 @@ final class FileStore implements AutoCloseable {
         byte[] data=new JSONObject().put("op",op).put("path",path).put("folder",directory).toString().getBytes(StandardCharsets.UTF_8);
         link.out.writeInt(data.length);link.out.write(data);link.out.flush();
         if(link.next()!=type)throw new IOException();
+    }
+    void commit(String from,String to)throws Exception{
+        Path stage=resolve(from),dest=resolve(to);
+        if(stage!=null){Files.move(stage,dest);return;}
+        byte[] data=new JSONObject().put("op","rename").put("path",from).put("dest",to).toString().getBytes(StandardCharsets.UTF_8);
+        link.out.writeInt(data.length);link.out.write(data);link.out.flush();
+        if(link.next()!=4)throw new IOException();
     }
     void create(String path,boolean folder)throws Exception{
         Path p=resolve(path);

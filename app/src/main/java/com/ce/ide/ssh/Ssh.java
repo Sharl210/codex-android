@@ -9,7 +9,6 @@ import android.widget.Toast;
 import com.ce.ide.core.CoreRuntimeState;
 import com.ce.ide.core.WakeProtection;
 import com.ce.ide.theme.AppDialogs;
-import com.ce.ide.update.UpdateApkProvider;
 import com.ce.ide.util.IoUtil;
 import org.json.*;
 import java.io.*;
@@ -101,7 +100,8 @@ public final class Ssh {
         }
         private void start(JSONObject request)throws Exception{
             if(!"hosts".equals(request.getString("op"))){WakeProtection.remote(1);held=true;}
-            bound=ctx.bindService(new Intent().setClassName(pkg(ctx),"com.ce.ssh.Broker"),link,Context.BIND_AUTO_CREATE);
+            Intent target="linux".equals(request.optString("host"))?Linux.target(ctx):new Intent().setClassName(pkg(ctx),"com.ce.ssh.Broker");
+            bound=ctx.bindService(target,link,Context.BIND_AUTO_CREATE);
             if(!bound||!ready.await(8,TimeUnit.SECONDS)||remote==null)throw new IOException("无法启动连接服务");
             ParcelFileDescriptor[] pair=ParcelFileDescriptor.createSocketPair();
             synchronized(this){
@@ -155,7 +155,10 @@ public final class Ssh {
     public static JSONArray hosts(Context ctx,JSONObject id)throws Exception{
         JSONObject req=new JSONObject().put("op","hosts");
         if(id!=null)asAgent(req,id);else req.put("recovery",true);
-        return call(ctx,req).getJSONArray("hosts");
+        JSONArray rows=call(ctx,req).getJSONArray("hosts");
+        boolean ready=Linux.ready(ctx);
+        if(id==null||ready)rows.put(Linux.entry(ready));
+        return rows;
     }
     public static JSONObject asAgent(JSONObject req,JSONObject id)throws Exception{
         return req.put("ai",true).put("thread",id.getString("thread")).put("owner",id.getString("owner")).put("project",id.getString("cwd"));

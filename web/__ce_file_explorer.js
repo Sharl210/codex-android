@@ -220,11 +220,12 @@
         const {hosts}=await remoteFiles({op:"hosts"});
         if(!box.open)return;
         for(const h of hosts){
-          const btn=option(box,h.name,()=>remote(h));
-          btn.append(element("small",null,h.user+"@"+h.address+" · "+h.port));
+          const btn=option(box,h.name,()=>h.sandbox&&!h.installed?remoteFiles({op:"installLinux"}):remote(h));
+          btn.append(element("small",null,h.sandbox?(h.installed?"Debian 13 · /work":lang("点击安装","Install")):h.user+"@"+h.address+" · "+h.port));
         }
       }finally{
         note.remove();
+        option(box,lang("传输列表","Transfers"),()=>remoteFiles({op:"transfers"}));
         option(box,lang("SSH 管理","Manage SSH"),manage);
       }
     }
@@ -274,7 +275,7 @@
     function endConnecting(){
       explorer.classList.remove("ce-connecting");
       actions.disabled=tree.inert=preview.inert=breadcrumb.inert=false;
-      location.textContent=host?host.name+" · "+host.user+"@"+host.address:lang("本机","Local");
+      location.textContent=host?host.sandbox?host.name:host.name+" · "+host.user+"@"+host.address:lang("本机","Local");
     }
     async function remote(target){
       if(target.choose)return selectLocation();
@@ -322,6 +323,7 @@
       box.append(name,ok);
       name.focus();name.select();
     }
+    window.addEventListener("ce:transfer-complete",()=>{if(initialized)refresh().catch(report);});
     function fileOps(box,h,path,folder,context=true){
       const at=switching,base=workspace, absolute="/"+path;
       const container=folder?path:parentOf(path);
@@ -334,8 +336,9 @@
           const key=base+absolute;
           if([...drafts.keys()].some(s=>s===key||s.startsWith(key+"/")))throw Error(lang("请先处理未保存的草稿","Resolve drafts first"));
         }
-        await remoteFiles({op,path:file,...(h?{host:h.id,identity:h.identity}:{workspace:base}),...extra});
+        const result=await remoteFiles({op,path:file,...(h?{host:h.id,identity:h.identity}:{workspace:base}),...extra});
         if(host!==h||workspace!==base)return;
+        if(result?.queued){notify(lang("已加入传输队列","Queued"));return;}
         notify(lang("操作完成","Done"));
         if(op==="download")return;
         if((op==="delete"||op==="rename")&&selected===path)leavePreview(parentOf(path));
@@ -615,7 +618,7 @@
         if (workspace !== base) return notify(copy.failed);
         try {
           if(host||entry.type==="directory"||(projects&&workspace!==window.__CE_INITIAL_WORKSPACE__)){
-            if(!window.__ceTextDraft?.((host?"SSH ["+host.name+"] ":"")+path,"path"))throw Error();
+            if(!window.__ceTextDraft?.((host?(host.sandbox?"Linux [":"SSH [")+host.name+"] ":"")+path,"path"))throw Error();
             window.__ceCloseFilePanel?.();
           }else attachFile({label:entry.name,path,fsPath:path});
         }
@@ -947,7 +950,7 @@
     }
     function reset(path,silent=false) {
       actions.hidden=false;
-      location.textContent=(host ? host.name+" · "+host.user+"@"+host.address : lang("本机","Local"));
+      location.textContent=(host ? host.sandbox?host.name:host.name+" · "+host.user+"@"+host.address : lang("本机","Local"));
       location.title=location.textContent;
       tree.replaceChildren(status(copy.loading));visibleItems.clear();
       loadingDirectories.clear();
