@@ -560,3 +560,43 @@ test("drawer keeps full native width; long press sleeps one tab and tap or hold 
   assert.deepEqual(changes,[["B1","sleep"],["B1","wake"],["B1","sleep"],["B1","wake"]]);
   view.visible(false);
 });
+
+test("a viewport resize during new-tab creation does not drop selection or the next queued tap",async t=>{
+  const {window:w}=new JSDOM("<main><section></section></main>",{runScripts:"outside-only",pretendToBeVisual:true});
+  t.after(()=>w.close());
+  const host=w.document.querySelector("section");
+  let resize;
+  w.ResizeObserver=class{
+    constructor(cb){this.cb=cb;}
+    observe(node){if(node.classList.contains("ce-b-screen"))resize=this.cb;}
+  };
+  w.eval(fs.readFileSync(path.join(__dirname,"../web/__ce_browser.js"),"utf8"));
+  const pages=[{tab:"B1",title:"first",version:"one",grants:[],url:"about:blank"}];
+  const open=[];
+  const view=w.__ceBrowser({host,panel:host.parentElement,locale:"zh",sessions:()=>[],thread:()=>null,
+    notify:assert.fail,api:async(_,q)=>{
+      if(q.action==="open"){
+        await new Promise(resolve=>open.push(resolve));
+        const tab="B"+(pages.length+1);
+        pages.push({tab,title:tab,version:tab,grants:[],url:"about:blank"});
+      }
+      return {state:"ready",tabs:structuredClone(pages),tab:pages.at(-1).tab};
+    }});
+  const wait=async fn=>{for(let i=0;i<60;i++){if(fn())return;await sleep(10);}assert.fail(String(fn));};
+  const selected=()=>host.querySelector(".ce-b-tab[aria-pressed=true]")?.dataset.tab;
+  view.visible(true);
+  await wait(()=>selected()==="B1");
+  const add=host.querySelector('[aria-label="新建标签"]');
+  add.click();add.click();
+  await wait(()=>open.length===1);
+  resize();open[0]();
+  await wait(()=>selected()==="B2"&&open.length===2);
+  resize();open[1]();
+  await wait(()=>selected()==="B3");
+  add.click();add.click();
+  await wait(()=>open.length===3);
+  view.visible(false);open[2]();
+  await sleep(40);
+  assert.equal(open.length,3,"hidden views must cancel queued opens");
+  assert.equal(selected(),"B3");
+});

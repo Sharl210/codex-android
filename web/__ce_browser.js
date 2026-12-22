@@ -67,10 +67,11 @@
     const ua=btn("UA",deviceSheet),bookmark=btn("",()=>editBookmark(),t("书签","Bookmark"));
     const footer=line(share,pick,ua,bookmark,fullscreen);
     footer.classList.add("ce-b-footer");
-    let opens=Promise.resolve();
+    // Resizing invalidates frame coordinates, not tab creation or sleep.
+    let opens=Promise.resolve(),panelEpoch=0;
     const newTab=btn("+",()=>{
-      const view=epoch;
-      opens=opens.then(()=>active()&&view===epoch?send("open"):undefined);
+      const view=panelEpoch;
+      opens=opens.then(()=>active()&&view===panelEpoch?send("open"):undefined);
     },t("新建标签","New tab"));
     const menu=btn("",more,t("更多","More"));
     symbol(menu,"M5 12h.4M12 12h.4M19 12h.4");
@@ -640,16 +641,16 @@
       if(select){quiet=Date.now()+1600;choose(id);render();}
       if(!!page.sleeping===sleeping){schedule(0);return;}
       changing.add(id);
-      const view=epoch;
+      const view=panelEpoch;
       revision++;
       if(id===selected){setPicking(false);cancelFrame();endStream();}
       try{
         const r=await bounded(request({...target(page),action:sleeping?"sleep":"wake"}),6500);
-        if(!active()||view!==epoch)return;
+        if(!active()||view!==panelEpoch)return;
         if(r.error||!r.tabs){notify(messages[r.error]||messages.unavailable);return;}
         revision++;
         accept(r);
-      }catch{if(active()&&view===epoch)notify(messages.unavailable);}
+      }catch{if(active()&&view===panelEpoch)notify(messages.unavailable);}
       finally{changing.delete(id);if(active())schedule(0);}
     }
     let cancelTabHold=()=>{};
@@ -865,12 +866,13 @@
         newTab.setAttribute("aria-busy","true");
       }
       if(action!=="scroll"){cancelFrame();endStream();clearTimeout(staleTimer);}
-      const original=page?.tab,view=epoch,pickAtStart=pickToken;
+      const original=page?.tab,view=epoch,session=panelEpoch,pickAtStart=pickToken;
       const nav=["reload","back","forward","navigate"].includes(action);
       if(nav&&navigation){schedule(0);return;}
       if(nav)setPicking(false);
       const id=action==="scroll"?actionId:++actionId;
-      const live=()=>active()&&view===epoch&&id===actionId&&(!original||selected===original)&&
+      const live=()=>active()&&(action==="open"?session===panelEpoch:view===epoch)&&
+        id===actionId&&(!original||selected===original)&&
         (action!=="pick"||pickAtStart===pickToken);
       if(action==="stop"){navigation=null;clearTimeout(navTimer);}
       if(nav){
@@ -1522,6 +1524,7 @@
       }
     };
     function update(){
+      panelEpoch++;
       cancelTabHold();
       setPicking(false);
       resetFeedback();cancelAnimationFrame(rateSample);rateSample=0;measuredHz=0;
