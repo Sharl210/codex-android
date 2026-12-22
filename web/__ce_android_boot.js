@@ -1670,6 +1670,7 @@
   var activeSubPanelId = null;
   var settingsFrameTimer = null;
   var settingsPanel = false;
+  let settingsPage=null;
   let loadingPrefs;
   window.__ceSettingsReady=()=>{
     clearTimeout(loadingPrefs);
@@ -1701,6 +1702,10 @@
     }
     clearTimeout(settingsFrameTimer);
     const samePanel = activeSubPanelId === panelId;
+    if (settingsPage) {
+      if (samePanel) return;
+      settingsPage.close();
+    }
     if (activeSubPanelId && !samePanel) {
       apiPost("/api/subpanel/close", {panelId:activeSubPanelId}).catch(() => {});
     }
@@ -1731,7 +1736,7 @@
 
   function closeSubPanelSheet(skipHistoryBack) {
     if (!subSheetEl || !subSheetEl.classList.contains("open")) return;
-    if (settingsPanel && subFrameEl.contentWindow?.__ceSettingsBack?.()) {
+    if (settingsPage ? settingsPage.back() : settingsPanel && subFrameEl.contentWindow?.__ceSettingsBack?.()) {
       if (skipHistoryBack===true) pushOverlayHistory("subpanel");
       return;
     }
@@ -1744,6 +1749,7 @@
   }
 
   function releaseSubPanel() {
+    settingsPage?.close();
     clearTimeout(settingsFrameTimer);
     const id = activeSubPanelId;
     activeSubPanelId = null;
@@ -2141,13 +2147,45 @@
     });
   }
 
+  function openSettingsPage(title, mount) {
+    if (IS_SUBPANEL || !settingsPanel || settingsPage || !subSheetEl?.classList.contains("open")) return;
+    const previousTitle=subTitleEl.textContent;
+    const actions=subTitleEl.nextElementSibling;
+    const list=subFrameEl.contentDocument?.querySelector("[data-settings-nav-scroll-container]");
+    const scroll=list?.scrollTop;
+    const page=optionNode(subSheetEl,"main");
+    page.className="ce-settings-page";
+    page.setAttribute("aria-label",title);
+    page.tabIndex=-1;
+    subTitleEl.textContent=title;
+    subFrameEl.hidden=true;
+    const view=mount(page,actions);
+    settingsPage={
+      back(){
+        if (!view.back()) this.close();
+        return true;
+      },
+      close(){
+        view.dispose();
+        settingsPage=null;
+        page.remove();
+        actions.replaceChildren();
+        subTitleEl.textContent=previousTitle;
+        subFrameEl.hidden=false;
+        if (list?.isConnected) {
+          list.scrollTop=scroll;
+          list.querySelector("[data-ce-linux]")?.focus({preventScroll:true});
+        }
+      }
+    };
+    page.focus({preventScroll:true});
+  }
+
   window.__ceLinuxSettings=function(){
-    if(IS_SUBPANEL)return;
     const tr=(cn,en)=>isZh?cn:en;
-    let cleanup,closed=false,timer,loading=false,editing=false,model={},packages=[],snapshot="";
+    let closed=false,timer,loading=false,editing=false,scroll=0,model={},packages=[],snapshot="";
     const size=n=>!(n>=0)?"—":n>=1073741824?(n/1073741824).toFixed(2)+" GiB":(n/1048576).toFixed(1)+" MiB";
-    openDialog(tr("Linux 沙盒","Linux sandbox"),(body,header)=>{
-      body.scrollTop=0;
+    openSettingsPage(tr("Linux 沙盒","Linux sandbox"),(body,header)=>{
       const box=optionNode(body,"section");
       box.className="ce-options ce-linux";
       const button=(parent,label,click)=>{
@@ -2236,9 +2274,10 @@
       function back(){
         editing=false;
         editor.replaceChildren();editor.hidden=true;dashboard.hidden=false;reload.disabled=false;
-        body.scrollTop=0;
+        body.scrollTop=scroll;
       }
       function edit(dir,key="",previous=null){
+        scroll=body.scrollTop;
         editing=true;
         editor.hidden=false;dashboard.hidden=true;reload.disabled=true;
         editor.replaceChildren();body.scrollTop=0;
@@ -2316,9 +2355,20 @@
       }
       const visible=()=>{if(!document.hidden&&!editing&&!closed)load({refresh:true});};
       document.addEventListener("visibilitychange",visible);
-      cleanup=()=>document.removeEventListener("visibilitychange",visible);
       load({refresh:true});
-    },()=>{closed=true;clearTimeout(timer);cleanup?.();dlgBodyEl.replaceChildren();});
+      return {
+        back(){
+          if (!editing) return false;
+          if (!editor.inert) { back();load(); }
+          return true;
+        },
+        dispose(){
+          closed=true;
+          clearTimeout(timer);
+          document.removeEventListener("visibilitychange",visible);
+        }
+      };
+    });
   };
 
   function syncMobileSettings() {
@@ -2338,18 +2388,6 @@
         break;
       }
       side=side.parentElement;
-    }
-    if (!list.querySelector("[data-ce-linux]")) {
-      const linux=document.createElement("button");
-      linux.type="button";
-      linux.dataset.ceLinux="";
-      const example=list.querySelector("[data-settings-panel-slug]");
-      linux.className=example?.className||"";
-      linux.style.cssText="display:flex;align-items:center;gap:10px;width:100%;min-height:46px;padding:8px 12px;text-align:start;color:inherit;background:transparent;border:0";
-      linux.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>';
-      linux.append(isZh?"Linux 沙盒":"Linux sandbox");
-      linux.onclick=()=>window.parent.__ceLinuxSettings();
-      list.append(linux);
     }
     if (nav.dataset.ceBound) return;
     nav.dataset.ceBound="true";
@@ -2436,8 +2474,11 @@
       handleShowOpenDialog(pkt);
     } else if (kind === "panel_disposed" && pkt.panelId && pkt.panelId === activeSubPanelId) {
       activeSubPanelId = null;
-      closeSubPanelSheet();
-      releaseSubPanel();
+      settingsPanel = false;
+      settingsPage?.close();
+      window.__ceSettingsReady();
+      if (subSheetEl?.classList.contains("open")) closeSubPanelSheet();
+      else releaseSubPanel();
     } else if (kind === "open_preview") {
       if (pkt.kind === "subpanel" && pkt.panelId) {
         openSubPanelSheet(pkt.panelId, pkt.title || "Codex");

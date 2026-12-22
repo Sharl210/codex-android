@@ -6,7 +6,7 @@ const path = require("node:path");
 const {JSDOM} = require("jsdom");
 const tick=()=>new Promise(r=>setImmediate(r));
 const hosts=["one","two"].map(id=>({id,name:"Builder",user:id,address:"test",identity:"key-"+id}));
-function view(t,extra,projects) {
+function view(t,extra,projects,targets=hosts) {
   const {window:w}=new JSDOM('<main class="ce-wb"></main>', {runScripts:"outside-only", pretendToBeVisual:true});
   t.after(()=>w.close());
   w.HTMLElement.prototype.scrollIntoView=()=>{};
@@ -16,7 +16,7 @@ function view(t,extra,projects) {
   const ui=w.document, calls=[],traces=[];
   const fake=async r=>{
     calls.push(r);
-    if(r.op==="hosts")return {hosts};
+    if(r.op==="hosts")return {hosts:targets};
     if(r.host)assert.equal(r.identity,"key-"+r.host);
     if(extra){const v=extra(r);if(v)return v;}
     if(r.op==="home")return {path:"/srv"};
@@ -36,6 +36,22 @@ function view(t,extra,projects) {
   const type=text=>{edit().value=text;edit().dispatchEvent(new w.Event("input"));};
   return {api,ui,edit,type,calls,traces};
 }
+
+test("file locations keep the device and Linux ahead of SSH in every workspace",async t=>{
+  const linux={id:"linux",name:"Linux 沙盒",identity:"key-linux",sandbox:true};
+  const {ui,api,calls}=view(t,null,null,[linux,...hosts]);
+  await api.refresh();
+  const location=ui.querySelector(".ce-fx-location button");
+  for(const [index,label,id] of [[1,"Linux 沙盒","linux"],[3,"Builder · two@test","two"],[0,"真机",null]]){
+    location.click();await tick();
+    const menu=[...ui.querySelectorAll(".ce-fx-menu button")];
+    assert.deepEqual(menu.map(row=>row.firstChild.textContent),
+      ["真机","Linux 沙盒","Builder","Builder","传输列表","SSH 管理"]);
+    menu[index].click();await tick();
+    assert.equal(location.textContent,label);
+    if(id)assert.equal(calls.filter(r=>r.op==="home").at(-1).host,id);
+  }
+});
 
 test("same path on two hosts: preserve separate drafts and never use a local viewer or save route",async t=>{
   const {api,ui,edit,type,calls,traces}=view(t);

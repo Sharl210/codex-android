@@ -159,8 +159,11 @@ public final class Ssh {
     public static JSONArray hosts(Context ctx,JSONObject id)throws Exception{
         JSONObject req=new JSONObject().put("op","hosts");
         if(id!=null)asAgent(req,id);else req.put("recovery",true);
-        JSONArray rows=call(ctx,req).getJSONArray("hosts");
-        rows.put(Linux.entry());
+        return withSandbox(call(ctx,req).getJSONArray("hosts"));
+    }
+    static JSONArray withSandbox(JSONArray ssh)throws Exception{
+        JSONArray rows=new JSONArray().put(Linux.entry());
+        for(int i=0;i<ssh.length();i++)rows.put(ssh.getJSONObject(i));
         return rows;
     }
     public static JSONObject asAgent(JSONObject req,JSONObject id)throws Exception{

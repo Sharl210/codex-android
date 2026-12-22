@@ -153,7 +153,10 @@
     let localRoot=workspace, host=null, switching=0;
     const positions = new Map();
     const bar = element("div","ce-fx-location");
-    const location = button("",lang("本机","Local"), () => selectLocation().catch(report));
+    const deviceLabel=lang("真机","Device");
+    const hostName=h=>h.sandbox?lang("Linux 沙盒","Linux sandbox"):h.name;
+    const locationLabel=()=>!host?deviceLabel:host.sandbox?hostName(host):host.name+" · "+host.user+"@"+host.address;
+    const location = button("",deviceLabel, () => selectLocation().catch(report));
     const actions = button("", "•••", () => folderActions(selected ? parentOf(selected) : breadcrumbPath));
     actions.setAttribute("aria-label",lang("目录操作","Folder actions"));
     function disclosure(control,box){
@@ -213,14 +216,14 @@
     async function selectLocation(){
       const box=popup(lang("文件位置","Location"));
       disclosure(location,box);
-      option(box,lang("本机","Local"),()=>local());
+      option(box,deviceLabel,()=>local());
       const note=element("bdi",null,copy.loading);
       box.append(note);
       try{
         const {hosts}=await remoteFiles({op:"hosts"});
         if(!box.open)return;
         for(const h of hosts){
-          const btn=option(box,h.name,()=>remote(h));
+          const btn=option(box,hostName(h),()=>remote(h));
           btn.append(element("small",null,h.sandbox?"Debian 13":h.user+"@"+h.address+" · "+h.port));
         }
       }finally{
@@ -232,7 +235,7 @@
     const roots=new Map();
     function localLabel(){return roots.get(workspace)||nameOf(workspace||"")||copy.files;}
     async function selectProject(){
-      const box=popup(lang("本机目录","Local folders"));
+      const box=popup(lang("真机目录","Device folders"));
       disclosure(breadcrumb.querySelector("button"),box);
       box.style.height="min(60dvh,420px)";
       const note=element("bdi",null,copy.loading);
@@ -275,14 +278,14 @@
     function endConnecting(){
       explorer.classList.remove("ce-connecting");
       actions.disabled=tree.inert=preview.inert=breadcrumb.inert=false;
-      location.textContent=host?host.sandbox?host.name:host.name+" · "+host.user+"@"+host.address:lang("本机","Local");
+      location.textContent=locationLabel();
     }
     async function remote(target){
       if(target.choose)return selectLocation();
       const serial=++switching;
       remember();
       explorer.classList.add("ce-connecting");
-      location.textContent=(target.name||"SSH")+" · "+lang("连接中…","Connecting…");
+      location.textContent=(hostName(target)||"SSH")+" · "+lang("连接中…","Connecting…");
       actions.disabled=tree.inert=preview.inert=breadcrumb.inert=true;
       try{
         const {hosts}=await remoteFiles({op:"hosts"});
@@ -950,7 +953,7 @@
     }
     function reset(path,silent=false) {
       actions.hidden=false;
-      location.textContent=(host ? host.sandbox?host.name:host.name+" · "+host.user+"@"+host.address : lang("本机","Local"));
+      location.textContent=locationLabel();
       location.title=location.textContent;
       tree.replaceChildren(status(copy.loading));visibleItems.clear();
       loadingDirectories.clear();

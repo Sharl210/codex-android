@@ -581,6 +581,15 @@ dialog.ce-retry-edit {margin:auto;max-width:90vw;border:1px solid var(--ce-borde
 @keyframes ce-visit {from {transform:translateX(-100%)} to {transform:translateX(250%)}}
 @media (prefers-reduced-motion:reduce) {.ce-browser form.ce-loading::after {animation:none;width:100%;}}
 
+#ce-subpanel-frame[hidden] { display:none!important; }
+.ce-settings-page {
+  flex:1; min-height:0; overflow:auto; overscroll-behavior:contain;
+  outline:none; color:var(--ce-fg-primary); font-family:var(--vscode-font-family,sans-serif);
+}
+.ce-settings-page .ce-linux {
+  box-sizing:border-box; max-width:720px; margin-inline:auto;
+  padding:16px clamp(16px,5vw,32px) calc(24px + env(safe-area-inset-bottom));
+}
 .ce-linux [hidden] { display:none!important; }
 .ce-linux :is(button,select,summary) { cursor:pointer; min-height:44px; }
 .ce-linux :is(button,select) { font:inherit; color:inherit; background:transparent; border:0; text-align:start; }
@@ -602,8 +611,8 @@ html[data-ce-theme=light] .ce-linux .ce-linux-reset { color:#bf2424; }
 .ce-linux form footer button[type=submit] { color:var(--ce-bg-primary,Canvas); background:var(--ce-fg-primary,CanvasText); }
 
 .ce-linux-refresh {
-  appearance:none; display:inline-grid; place-items:center; box-sizing:border-box;
-  width:44px; height:44px; padding:0; margin:-4px 0; border:0; border-radius:50%;
+  appearance:none; display:grid; place-items:center; box-sizing:border-box;
+  width:44px; height:44px; padding:0; margin:0; margin-inline-start:auto; border:0; border-radius:50%;
   color:inherit; background:transparent; cursor:pointer; touch-action:manipulation;
   -webkit-tap-highlight-color:transparent;
 }

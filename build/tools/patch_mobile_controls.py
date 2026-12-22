@@ -3,12 +3,13 @@
 COMPOSER = "assets/async/752753.e8e1981423.js"
 REQUEST = "assets/async/464700.d2fd7c3d8f.js"
 SETTINGS = "assets/async/143703.4c9dfb54f7.js"
+SETTINGS_NAV = "assets/async/658077.5fc57c707d.js"
 CATALOG = "assets/async/442182.c2d21c93a6.js"
 NAVIGATION = "assets/async/759087.1b87c92763.js"
 MENU = "assets/async/391223.eff55bab8c.js"
 MESSAGE = "assets/async/781686.322fd84077.js"
 TURNS = "assets/async/504169.cf353b438f.js"
-ASSETS = (TURNS, MESSAGE, COMPOSER, REQUEST, SETTINGS, CATALOG, NAVIGATION, MENU)
+ASSETS = (TURNS, MESSAGE, COMPOSER, REQUEST, SETTINGS, SETTINGS_NAV, CATALOG, NAVIGATION, MENU)
 
 # The dropdown owns its trigger, focus trap and post-close command queue.
 APPEARANCE = br"""
@@ -199,9 +200,33 @@ function CeFold({content,style}) {
 }
 """
 
-# The pre-hydration textarea is swapped for a scoped editor. Transfer its
-# queue along the same path as the extension's initial image attachments.
+# Use the settings navigation's own row and icon sizing in both grouped and flat layouts.
+LINUX_NAV = br"""
+const ceGroup=tu.find(group=>group.key==="integrations")??tu.find(group=>group.key==="app")??tu[0];
+const ceLabel=/^zh([-_]|$)/i.test(window.__CE_HOST_LOCALE__||document.documentElement.lang||navigator.language)
+  ?"Linux \u6c99\u76d2":"Linux sandbox";
+const ceLinux=window.__CE_IS_SUBPANEL__&&(0,i.jsx)(P.m,{
+  content:ceLabel,side:"right",sideOffset:12,disabled:!eh,
+  children:(0,i.jsx)(ec.j,{
+    "data-ce-linux":"", "data-settings-panel-slug":b?"ce-linux":void 0,
+    "aria-label":ceLabel, label:ceLabel, hideLabel:f?eh:void 0, weightClassName:"font-normal",
+    icon:(0,i.jsxs)("svg",{className:"icon-xs browser:icon-base",viewBox:"0 0 16 16",
+      fill:"none",stroke:"currentColor",strokeWidth:1.15,strokeLinecap:"round",strokeLinejoin:"round","aria-hidden":true,
+      children:[(0,i.jsx)("rect",{x:1.5,y:2,width:13,height:12,rx:2.75}),
+        (0,i.jsx)("path",{d:"m4.5 5.75 2.25 2.2-2.25 2.2M8.5 10.25h3"})]}),
+    onClick:()=>window.parent.__ceLinuxSettings()
+  })
+},"ce-linux");
+"""
+
 CHANGES = {
+    SETTINGS_NAV: [
+        (b'let tp=b?"account":"settings";', LINUX_NAV + b'let tp=b?"account":"settings";'),
+        (b'}),null!=t&&e.key===tp?(0,i.jsx)(ec.j,',
+         b'}),e===ceGroup?ceLinux:null,null!=t&&e.key===tp?(0,i.jsx)(ec.j,'),
+    ],
+    # The pre-hydration textarea is swapped for a scoped editor. Transfer its
+    # queue along the same path as the extension's initial image attachments.
     TURNS: [
         (b'u=(eE||(null==N?eb:A.turnId===N))&&null!=H',
          b'u=(window.__CE_WORKBENCH_ENABLED__||eE||(null==N?eb:A.turnId===N))&&null!=H'),
