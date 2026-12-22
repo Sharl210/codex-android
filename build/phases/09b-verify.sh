@@ -85,7 +85,8 @@ with zipfile.ZipFile(apk, "r") as z:
 
     for file in ("LICENSE", "NOTICE", "LICENSE-MITNC", "LICENSING.md"):
         entry = "assets/licenses/" + file
-        original = (project / file).read_bytes()
+        source = {"LICENSE": "upstream/LICENSE", "LICENSE-MITNC": "LICENSE"}.get(file, file)
+        original = (project / source).read_bytes()
         if not original.strip() or entry not in names or z.read(entry) != original:
             sys.exit("[verify] FAIL missing or altered license document: " + entry)
 

@@ -50,3 +50,46 @@ test("a page without a composer still refreshes once", () => {
   s.elapsed(); s.idle(); s.interactive(); s.idle();
   assert.deepEqual(s.calls,[{disableBackgroundCacheRefresh:true},"network"]);
 });
+
+test("startup waits for a visible history title and signals exactly once", () => {
+  const boot = fs.readFileSync(path.join(__dirname, "../web/__ce_android_boot.js"), "utf8");
+  const body = boot.slice(boot.indexOf("function watchHome("), boot.lastIndexOf("if (document.readyState"));
+  let tick, mutation, timeout, ready = 0, stopped = 0, hidden = false;
+  class Observer {
+    constructor(fn) { mutation = fn; }
+    observe() {}
+    disconnect() { stopped++; }
+  }
+  const doc = {hidden:false};
+  const node = {getClientRects:()=>hidden ? [] : [{}], closest:()=>null, textContent:"新聊天"};
+  const watch = Function("document","MutationObserver","requestAnimationFrame","setTimeout","clearTimeout",
+    body+";return watchHome;")(doc,Observer,fn=>{tick=fn;},fn=>{timeout=fn;},()=>{});
+  watch({querySelector:()=>node,querySelectorAll:()=>[node]},()=>ready++);
+  tick();
+  node.textContent="Recent project";
+  hidden=true;
+  mutation();tick();
+  hidden=false;
+  doc.hidden=true;
+  mutation();tick();
+  assert.equal(ready,0);
+  doc.hidden=false;
+  mutation();tick();timeout();
+  assert.equal(stopped,1);
+  assert.equal(ready,1);
+});
+
+test("native recent history routes one selected thread through the normal session opener", () => {
+  const page = fs.readFileSync(path.join(__dirname, "../web/__ce_workbench.js"), "utf8");
+  const uuid = page.match(/const UUID = .*;/)[0];
+  const body = page.slice(page.indexOf("fromStartup(target) {"), page.indexOf("pages, validPage,"));
+  const calls = [];
+  const open = Function("openSession","left","activate","root","threadId",uuid+"return ({"+body+"}).fromStartup;")(
+    id=>calls.push(id),{outer:{inert:true}},kind=>calls.push(kind),
+    {querySelector:()=>({focus:()=>calls.push("focus")})},null);
+  const id="019923ab-95a1-7b12-abcd-000000000001";
+  for (const bad of ["",null,{},[id],"/other",id+"/extra"]) open(bad);
+  assert.deepEqual(calls,[]);
+  open("list");open(id);open("new");
+  assert.deepEqual(calls,["left",id,"focus"]);
+});

@@ -50,6 +50,13 @@ public final class UiBridge {
         return true;
     }
 
+    public void onHomeReady() {
+        final MainActivity host = activity;
+        if (host != null) host.runOnUiThread(() -> {
+            if (host == activity && !host.isDestroyed() && !host.isFinishing()) host.onHomeReady();
+        });
+    }
+
     public void onComposerReady() {
         final MainActivity host = activity;
         if (host != null) host.runOnUiThread(() -> {

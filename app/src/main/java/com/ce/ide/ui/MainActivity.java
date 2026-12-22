@@ -77,6 +77,7 @@ public class MainActivity extends Activity
     private AndroidBridge androidBridge;
     private WebViewHost webViewHost;
     private SplashController splash;
+    private RecentHome recentHome;
     private static final int REQUEST_SHORTCUT = 8142;
     private FrameLayout rootLayout;
 
@@ -192,6 +193,7 @@ public class MainActivity extends Activity
     private void watchCore() {
         String error = CoreRuntimeState.lastError;
         if (error != null) {
+            if (recentHome != null) recentHome.close();
             if (CoreRuntimeState.restarting) {
                 splash.showTransient(error);
             } else {
@@ -224,7 +226,7 @@ public class MainActivity extends Activity
         }
         if (CoreRuntimeState.serverUrl == null && !splash.isFatalShown()
                 && System.currentTimeMillis() > splashDeadline) {
-            splash.showFatalError("core did not start within " + (SPLASH_TIMEOUT_MS / 1000) + "s");
+            showFatalError("core did not start within " + (SPLASH_TIMEOUT_MS / 1000) + "s");
         }
     }
 
@@ -239,12 +241,6 @@ public class MainActivity extends Activity
         themeManager.applyToActivity(this);
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(themeManager.getBackgroundColor()));
 
-        oauthManager = new OAuthManager();
-        runtimeManager = new RuntimeManager(this);
-        shizukuBridge = new ShizukuBridge(this);
-        androidBridge = new AndroidBridge(this, runtimeManager, shizukuBridge, oauthManager, themeManager);
-        androidBridge.setActivity(this);
-
         rootLayout = new FrameLayout(this);
         rootLayout.setBackgroundColor(themeManager.getBackgroundColor());
         setContentView(rootLayout);
@@ -254,13 +250,37 @@ public class MainActivity extends Activity
         rootLayout.addView(splash.view(), ViewParams.full());
         splash.loadInitial();
 
-        splash.installExitAnimation(this);
+        boolean recent = Intent.ACTION_MAIN.equals(getIntent().getAction())
+                && !getIntent().hasExtra(EXTRA_APPLY_OTA_UPDATE) && !DesktopModePrefs.isDesktopMode(this)
+                && new java.io.File(getFilesDir(), ".codex/auth.json").isFile()
+                && new java.io.File(getFilesDir(), ".codex/state_5.sqlite").isFile();
+        if (recent) {
+            recentHome = new RecentHome(this, themeManager, new RecentHome.Listener() {
+                @Override public void displayed() {
+                    Log.i(TAG, "Recent list drawn ms=" + (android.os.SystemClock.elapsedRealtime() - startup));
+                }
+
+                @Override public void closed() { recentHome = null; }
+
+                @Override public void open(String destination) {
+                    WebView web = getWebView();
+                    if (web == null || !com.ce.ide.util.LoopbackHost.isCoreOriginUrl(
+                            web.getUrl(), androidBridge.getEnginePort())) return;
+                    web.evaluateJavascript("window.__ceOpenStartup?.(" +
+                            org.json.JSONObject.quote(destination) + ")", null);
+                }
+            });
+            rootLayout.addView(recentHome, ViewParams.full());
+        } else {
+            splash.installExitAnimation(this);
+        }
 
         splashDeadline = System.currentTimeMillis() + SPLASH_TIMEOUT_MS;
         startCoreService();
         requestStoragePermissions();
         // Before attachment, View.post queues work for the end of the first traversal.
-        rootLayout.post(this::attachWorkbench);
+        if (recentHome != null) rootLayout.postOnAnimation(() -> rootLayout.post(this::attachWorkbench));
+        else rootLayout.post(this::attachWorkbench);
         handleUpdateNotificationIntent(getIntent());
     }
 
@@ -276,6 +296,11 @@ public class MainActivity extends Activity
 
     private void attachWorkbench() {
         if (isDestroyed() || isFinishing() || webViewHost != null) return;
+        oauthManager = new OAuthManager();
+        runtimeManager = new RuntimeManager(this);
+        shizukuBridge = new ShizukuBridge(this);
+        androidBridge = new AndroidBridge(this, runtimeManager, shizukuBridge, oauthManager, themeManager);
+        androidBridge.setActivity(this);
         webViewHost = new WebViewHost(this, themeManager, oauthManager, androidBridge, this);
         webViewHost.setListener(this);
         WebView web = webViewHost.getWebView();
@@ -304,6 +329,7 @@ public class MainActivity extends Activity
 
     /** Keep the splash visible and replace it with a readable failure message. */
     public void showFatalError(String message) {
+        if (recentHome != null) recentHome.close();
         splash.showFatalError(message);
     }
 
@@ -346,6 +372,27 @@ public class MainActivity extends Activity
         if (splash == null || splash.isDismissed() || splash.isFatalShown() || isDestroyed()) return;
         Log.i(TAG, "First UI ms=" + (android.os.SystemClock.elapsedRealtime() - startup));
         splash.dismiss();
+        if (recentHome != null) {
+            splash.view().setVisibility(android.view.View.GONE);
+            // The login and recovery pages never send a home signal.
+            handler.postDelayed(() -> {
+                if (recentHome != null && !recentHome.isReady()) recentHome.close();
+            }, 10000);
+        }
+    }
+
+    public void onHomeReady() {
+        if (recentHome == null || splash.isFatalShown() || !appLoaded) return;
+        dismissSplash();
+        WebView web = getWebView();
+        if (web == null) return;
+        web.postVisualStateCallback(loadedGeneration, new WebView.VisualStateCallback() {
+            @Override public void onComplete(long generation) {
+                if (generation != loadedGeneration || recentHome == null || isDestroyed()) return;
+                Log.i(TAG, "Workbench history drawn ms=" + (android.os.SystemClock.elapsedRealtime() - startup));
+                recentHome.workbenchReady();
+            }
+        });
     }
 
     public void onComposerReady() {
@@ -397,6 +444,7 @@ public class MainActivity extends Activity
             androidBridge.setActivity(null);
         }
         AppLifecycle.destroy(handler);
+        if (recentHome != null) recentHome.close();
         if (splash != null) splash.destroy();
         if (webViewHost != null) {
             webViewHost.destroy();
@@ -491,9 +539,9 @@ public class MainActivity extends Activity
     }
 
     private void refreshOptions() {
-        BackgroundProtection.refresh();
         WebView view = getWebView();
         if (view == null) return;
+        BackgroundProtection.refresh();
         BackgroundProtection.applyLayer(view);
         if (terminalPanel != null) terminalPanel.refreshLayer();
         org.json.JSONObject data = new org.json.JSONObject();
@@ -606,6 +654,10 @@ public class MainActivity extends Activity
 
     @Override
     public void onBackPressed() {
+        if (recentHome != null && recentHome.getParent() != null) {
+            if (!recentHome.back()) moveTaskToBack(true);
+            return;
+        }
         backNavigator.handle(this, webViewHost == null ? null : webViewHost.getWebView());
     }
 

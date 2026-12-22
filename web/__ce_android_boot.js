@@ -2631,9 +2631,15 @@
         if (info && info.workspace) setWorkspaceState(info.workspace);
       }).catch(function () {});
 
+      if (workbench && window.__CE_INITIAL_AUTH__?.authenticated) {
+        window.__ceOpenStartup = target => workbench.fromStartup(target);
+      }
       var b = getBridge();
       if (b && typeof b.onUiReady === "function") {
         performance.mark("ce-boot");
+        if (window.__ceOpenStartup && b.onHomeReady) {
+          watchHome(rootNode, () => b.onHomeReady());
+        }
         let released=false;
         const ready=()=>{
           if (released) return;
@@ -2665,6 +2671,7 @@
               measure.disconnect();
               clearTimeout(stop);
               document.removeEventListener("visibilitychange",check);
+              workbench?.sync();
               performance.mark("ce-composer-interactive");
               ready();
               b.onComposerReady?.();
@@ -2684,6 +2691,37 @@
         setTimeout(ready,2200);
       }
     }
+  }
+
+  function watchHome(root, ready) {
+    let pending = false, finished = false;
+    const observer = new MutationObserver(schedule);
+    function finish() {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timeout);
+      observer.disconnect();
+      ready();
+    }
+    function schedule() {
+      if (pending || finished) return;
+      pending = true;
+      requestAnimationFrame(() => {
+        pending = false;
+        if (finished || document.hidden) return;
+        const title = root.querySelector(".ce-home-title, [data-ce-outline-title]");
+        if (!title?.getClientRects().length) return;
+        if ([...root.querySelectorAll("[data-thread-title]")].some(node =>
+              node.getClientRects().length && !node.closest("[inert]") &&
+              !/^(?:新聊天|新对话|New chat|New thread)?$/i.test(node.textContent.trim()))) {
+          finish();
+        }
+      });
+    }
+    // Empty or renamed histories may have no matching title.
+    const timeout = setTimeout(finish, 8000);
+    observer.observe(root, {childList:true,subtree:true,characterData:true});
+    schedule();
   }
 
   if (document.readyState === "loading") {

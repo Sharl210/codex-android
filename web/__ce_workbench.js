@@ -1551,6 +1551,16 @@
 
     return {
       sync,
+      fromStartup(target) {
+        if (target === "list") {
+          if (left.outer.inert) activate("left");
+        } else if (target === "new") {
+          if (threadId) return createSession(workspace);
+          root.querySelector('[data-codex-composer="true"]')?.focus();
+        } else if (typeof target === "string" && UUID.test(target)) {
+          return openSession(target);
+        }
+      },
       pages, validPage,
       savePages(entries) {
         if (!entries.every(validPage)) return false;
