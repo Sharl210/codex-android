@@ -82,4 +82,23 @@ cp -f "$WEBVIEW_PAK_SRC" "$STAGED_WEBVIEW_PAK"
 gzip -t "$STAGED_CORE_ARCHIVE" || die "staged codex-core.tar.gz failed gzip integrity test"
 CORE_SHA256="$(sha256sum "$STAGED_CORE_ARCHIVE" | awk '{print $1}')"
 printf '%s\n' "$CORE_SHA256" > "$RT/core-archive.sha256"
+# The per-member digests allow an upgrade to re-use unchanged native files.
+"$PYTHON_BIN" - "$STAGED_CORE_ARCHIVE" "$RT/core-files.json" <<'PY'
+import hashlib, json, re, sys, tarfile
+files = {}
+with tarfile.open(sys.argv[1], "r|gz") as source:
+    for entry in source:
+        if entry.isdir():
+            continue
+        name = entry.name.removeprefix("./")
+        if not entry.isfile() or not re.fullmatch(r"(?:bin|node-lib)/[\w.+-]+", name) or name in files:
+            raise ValueError(f"Unexpected native payload: {entry.name}")
+        digest = hashlib.sha256()
+        stream = source.extractfile(entry)
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+        files[name] = digest.hexdigest()
+with open(sys.argv[2], "w", encoding="utf-8") as out:
+    json.dump(files, out, sort_keys=True)
+PY
 log "  staged codex-core.tar.gz ok (sha256=${CORE_SHA256:0:16}...)"

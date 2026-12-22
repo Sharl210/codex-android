@@ -128,6 +128,8 @@ public final class RuntimeManager {
 
     public void applyEnvironment(ProcessBuilder pb) {
         CoreEnvironment.apply(this, pb);
+        try { CoreInstaller.webBundle(appContext, pb); }
+        catch (java.io.IOException e) { throw new IllegalStateException("Cannot open WebView assets", e); }
     }
 
     public void startNetworkMonitor() {

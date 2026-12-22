@@ -4,7 +4,7 @@ import android.app.Activity;
 import android.view.View;
 
 /**
- * Cross-fades the system splash icon out into the 3-dot overlay (API31+).
+ * Cross-fades the system splash icon out into the native overlay (API31+).
  *
  * The bundled android.jar exposes the Android 12 preview callback signature
  * (onSplashScreenExit(SplashScreenView)); production devices ship
@@ -74,7 +74,7 @@ public final class SplashAnim31 {
             } else {
                 reflectVoid(provider, "remove");
             }
-            if (dotSplash != null) {
+            if (dotSplash != null && dotSplash.getVisibility() == View.VISIBLE) {
                 dotSplash.setAlpha(0f);
                 dotSplash.animate().alpha(1f).setDuration(280).start();
             }

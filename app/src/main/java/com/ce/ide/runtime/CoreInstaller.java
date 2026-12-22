@@ -11,13 +11,13 @@ import com.ce.ide.util.FileModeUtil;
 import com.ce.ide.util.IoUtil;
 import com.ce.ide.util.Sha256;
 
-import java.io.BufferedOutputStream;
+import android.content.res.AssetFileDescriptor;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
+import java.util.HashSet;
+import java.util.Set;
 
 /** Phase 1: extract + verify OpenAI Codex Extension host, static ARM64 codex CLI, and Bionic Node. */
 public final class CoreInstaller {
@@ -34,9 +34,10 @@ public final class CoreInstaller {
         boolean upToDate = isRuntimeUpToDate(rm, expectedHash);
 
         if (!upToDate) {
-            Log.i(TAG, "extracting assets/runtime + codex-core + webview-bundle.pak");
+            Set<File> keep = verifiedNative(ctx, runtimeDir);
+            Log.i(TAG, "Refreshing runtime, verified native files retained=" + keep.size());
             try {
-                wipe(rm, runtimeDir);
+                wipe(rm, runtimeDir, keep);
                 AssetUnpacker.unpackTree(ctx.getAssets(), RuntimePaths.RUNTIME_ASSET, runtimeDir);
             } catch (IOException e) {
                 throw new IllegalStateException(
@@ -48,24 +49,12 @@ public final class CoreInstaller {
                 throw new IllegalStateException("runtime integrity check failed: " + manifestError);
             }
 
-            try (InputStream coreStream = ctx.getAssets().open(RuntimePaths.CORE_ARCHIVE_ASSET)) {
-                TarExtractor.untarGz(coreStream, runtimeDir);
-            } catch (IOException e) {
-                throw new IllegalStateException(
-                        "cannot extract " + RuntimePaths.CORE_ARCHIVE_ASSET + ": " + e.getMessage(), e);
-            }
-
-            File pakOut = new File(runtimeDir, "webview-bundle.pak");
-            try (InputStream pakIn = ctx.getAssets().open(RuntimePaths.WEBVIEW_PAK_ASSET);
-                 OutputStream fos = new BufferedOutputStream(new FileOutputStream(pakOut), 262144)) {
-                byte[] buf = new byte[262144];
-                int n;
-                while ((n = pakIn.read(buf)) > 0) {
-                    fos.write(buf, 0, n);
+            if (keep.isEmpty()) {
+                try (InputStream coreStream = ctx.getAssets().open(RuntimePaths.CORE_ARCHIVE_ASSET)) {
+                    TarExtractor.untarGz(coreStream, runtimeDir);
+                } catch (IOException e) {
+                    throw new IllegalStateException("cannot extract " + RuntimePaths.CORE_ARCHIVE_ASSET, e);
                 }
-            } catch (IOException e) {
-                throw new IllegalStateException(
-                        "cannot copy " + RuntimePaths.WEBVIEW_PAK_ASSET + ": " + e.getMessage(), e);
             }
 
             FileModeUtil.recursiveSetReadableExecutable(rm.getBinDir());
@@ -164,8 +153,8 @@ public final class CoreInstaller {
         File codexElf = new File(rm.getBinDir(), "codex.elf");
         File codeModeHost = new File(rm.getBinDir(), "codex-code-mode-host");
         File nodeElf = new File(rm.getBinDir(), "node.elf");
-        File pakFile = new File(rm.getRuntimeDir(), "webview-bundle.pak");
-        if (!marker.isFile() || !core.isFile() || !codexElf.isFile() || !codeModeHost.isFile() || !nodeElf.isFile() || !pakFile.isFile()) {
+        File index = new File(rm.getRuntimeDir(), "host/webview-index.json");
+        if (!marker.isFile() || !core.isFile() || !codexElf.isFile() || !codeModeHost.isFile() || !nodeElf.isFile() || !index.isFile()) {
             return false;
         }
         try (FileInputStream fis = new FileInputStream(marker)) {
@@ -193,7 +182,50 @@ public final class CoreInstaller {
         }
     }
 
-    private static void wipe(RuntimeManager rm, File dir) throws IOException {
+    // The build verifies that this asset is stored without ZIP compression.
+    static void webBundle(Context context, ProcessBuilder pb) throws IOException {
+        File apk = new File(context.getApplicationInfo().sourceDir);
+        try (AssetFileDescriptor asset = context.getAssets().openFd(RuntimePaths.WEBVIEW_PAK_ASSET)) {
+            long start = asset.getStartOffset(), length = asset.getLength();
+            if (start < 0 || length <= 0 || start > apk.length() - length)
+                throw new IOException("Invalid WebView asset range");
+            pb.environment().put("CE_WEB_APK", apk.getAbsolutePath());
+            pb.environment().put("CE_WEB_START", Long.toString(start));
+            pb.environment().put("CE_WEB_SIZE", Long.toString(length));
+        }
+    }
+
+    // Only run the large-file comparison on an upgrade, never on ordinary starts.
+    private static Set<File> verifiedNative(Context ctx, File dir) {
+        Set<File> none = java.util.Collections.emptySet();
+        if (!new File(dir, RuntimePaths.RUNTIME_MARKER).isFile()
+                || java.nio.file.Files.isSymbolicLink(dir.toPath())) return none;
+        try (InputStream stream = ctx.getAssets().open("runtime/core-files.json")) {
+            org.json.JSONObject files = new org.json.JSONObject(IoUtil.readAll(stream, "UTF-8"));
+            if (!files.has("bin/codex.elf") || !files.has("bin/node.elf")
+                    || !files.has("bin/codex-code-mode-host")) return none;
+            HashSet<File> keep = new HashSet<>();
+            java.util.Iterator<String> names = files.keys();
+            while (names.hasNext()) {
+                String name = names.next();
+                File file = new File(dir, name);
+                if (!name.matches("(bin|node-lib)/[a-zA-Z0-9_.+-]+")
+                        || java.nio.file.Files.isSymbolicLink(file.getParentFile().toPath())
+                        || !java.nio.file.Files.isRegularFile(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                        || android.system.Os.lstat(file.getAbsolutePath()).st_nlink != 1
+                        || !files.getString(name).equals(Sha256.of(file))) return none;
+                keep.add(file);
+                keep.add(file.getParentFile());
+            }
+            keep.add(dir);
+            return keep;
+        } catch (Exception e) {
+            Log.w(TAG, "Native files require extraction", e);
+            return none;
+        }
+    }
+
+    private static void wipe(RuntimeManager rm, File dir, Set<File> keep) throws IOException {
         if (dir == null) {
             return;
         }
@@ -214,6 +246,7 @@ public final class CoreInstaller {
                 return;
             }
         }
+        if (keep.contains(dir) && dir.isFile()) return;
         assertSafeToWipe(rm, dir);
         if (!dir.exists()) {
             return;
@@ -222,11 +255,11 @@ public final class CoreInstaller {
             File[] children = dir.listFiles();
             if (children != null) {
                 for (File child : children) {
-                    wipe(rm, child);
+                    wipe(rm, child, keep);
                 }
             }
         }
-        if (!dir.delete()) {
+        if (!keep.contains(dir) && !dir.delete()) {
             throw new IOException("cannot delete " + dir);
         }
     }

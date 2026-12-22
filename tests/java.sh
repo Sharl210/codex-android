@@ -16,7 +16,7 @@ public final class BuildConfig {
  public static final int PORT=443, MIN_API=28;
 }
 EOF
-echo 'package com.ce.ide; public final class R {public static final class style { public static final int CeDialogDark=1,CeDialogLight=2; }}' > "$out/R.java"
+echo 'package com.ce.ide; public final class R {public static final class drawable { public static final int splash_logo=3; } public static final class style { public static final int CeDialogDark=1,CeDialogLight=2; }}' > "$out/R.java"
 mapfile -d '' sources < <(find app/src/main/java ssh/src/com/ce/ssh -name '*.java' -print0)
 javac -encoding UTF-8 -cp "$CE_TEST_CP" -d "$out" "$out/BuildConfig.java" "$out/R.java" \
   "${sources[@]}" tests/terminal/*.java tests/ssh/*.java tests/browser/*.java tests/update/*.java

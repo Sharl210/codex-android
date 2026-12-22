@@ -169,7 +169,7 @@ function createToolHost({registry,session,accountId,monitor,startTimeoutMs=1500}
       _meta:{"io.modelcontextprotocol/serverInfo":serverInfo},ttlMs:0,cacheScope:"private"
     }):error(-32602,"Protocol version required");
     if(method==="initialize")return send({protocolVersion:supported.includes(params?.protocolVersion)?params.protocolVersion:supported[0],
-      serverInfo,capabilities:{tools:{}}});
+      serverInfo,capabilities:{tools:{}},...(entry.instructions?{instructions:entry.instructions}:{})});
     if(method==="ping")return send({});
     if(method==="tools/list")return send({tools:entry.tools});
     if(method!=="tools/call")return error(-32601,"Unknown method");

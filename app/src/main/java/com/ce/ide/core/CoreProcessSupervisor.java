@@ -153,10 +153,11 @@ public final class CoreProcessSupervisor {
             if (CoreReadyProbe.probeOnce(port, csrf)) {
                 CoreReadyProbe.warmDefaultWorkspace(runtime.getDefaultWorkspaceDir());
                 CoreRuntimeState.sessionToken = csrf;
-                CoreRuntimeState.serverUrl = CoreUrl.startUrl(port, csrf);
                 CoreRuntimeState.lastError = null;
                 CoreRuntimeState.restarting = false;
                 CoreRuntimeState.readyGeneration++;
+                CoreRuntimeState.serverUrl = CoreUrl.startUrl(port, csrf);
+                com.ce.ide.ui.MainActivity.onCoreReady();
                 Log.i(TAG, "Codex ready on port " + port);
                 CoreLogWriter.writeLine(log, "Codex ready on port " + port);
                 return true;

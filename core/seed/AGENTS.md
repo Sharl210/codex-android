@@ -1,6 +1,7 @@
 # Codex Android Agent Rules & Environment Guidelines
 
-- **Device terminal platform:** Native Android (`aarch64` / ARM64, Linux kernel 6.1+, zero PRoot).
+- **Linux sandbox (Linux 沙盒)**: The app provides a Debian 13 terminal for agent work on the phone, distinct from Android Shell and V8. It uses PRoot and shares the Android kernel. It is not a cloud VM or a hard security boundary. When asked about your own sandbox, mention Debian and check the terminal tools.
+- **Device terminal platform:** Native Android (`aarch64` / ARM64). The following device paths and package manager do not describe Debian.
 - **App Sandbox (`$HOME`):** `/data/user/0/com.ce.ide/files`
 - **Bionic Userspace (`$PREFIX`):** `/data/user/0/com.ce.ide/files/usr` (`$PREFIX/bin` is on `$PATH`)
 - **Runtime Binaries:** `/data/user/0/com.ce.ide/files/runtime/bin` (`codex`, `node`, `rg`, `rish`, `xdg-open`)

@@ -21,6 +21,7 @@
     terminal: "M3 4h18v16H3z M7 8l4 4-4 4 M13 16h4",
     file: "M6 3h8l4 4v14H6z M14 3v5h4",
     chat: "M3 4h18v13H9l-5 4v-4H3z",
+    settings: "M10 2h4l.55 2.36 1.9.8 2.06-1.26 2.83 2.83-1.26 2.06.8 1.9L23 11v2l-2.12.31-.8 1.9 1.26 2.06-2.83 2.83-2.06-1.26-1.9.8L14 22h-4l-.55-2.36-1.9-.8-2.06 1.26-2.83-2.83 1.26-2.06-.8-1.9L1 13v-2l2.12-.31.8-1.9-1.26-2.06L5.49 3.9l2.06 1.26 1.9-.8z M15.5 12a3.5 3.5 0 1 0-7 0 3.5 3.5 0 1 0 7 0",
     automation: "M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0 M12 6v6l4 2",
     more: "M5 12h.1m6.9 0h.1m6.9 0h.1",
     web: "M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0 M3 12h18 M12 3c-5 5-5 13 0 18 5-5 5-13 0-18",
@@ -856,6 +857,13 @@
     }
 
 
+    const settingsLabel=({zh:"设置",es:"Configuración",ar:"الإعدادات"})[locale] || "Settings";
+    function openSettings() {
+      if (!wide.matches) closeDrawer("left");
+      const api=window.__CE_VSCODE_API__;
+      if (!api?.postMessage) return showError();
+      api.postMessage({type:"show-settings",section:"general"});
+    }
     // The isolated pages process receives display labels and opaque row numbers.
     let shortcuts=[];
     function openShortcut(page) {
@@ -869,6 +877,7 @@
       add(plugins,()=>{closeDrawer("left");options.openPlugins();});
       add(locale==="zh"?"SSH 管理":"SSH hosts",()=>openSsh(),0,false,"",true);
       add(locale==="zh"?"自动化":"Automations",()=>options.openAutomations(threadId));
+      add(settingsLabel,openSettings);
       for (const link of pages()) add(link.name,()=>openShortcut(link),0,link.url===page.url);
       const threads=(entries,level=1)=>{
         for (const entry of entries) add(entry.title || untitled,()=>openSession(entry.id),level,false,dateLabel(entry.updatedAt));
@@ -920,7 +929,8 @@
         button(locale==="zh"?"SSH 管理":"SSH hosts",openSsh,"terminal","action"),
         button(locale === "zh" ? "自动化" : locale === "ar" ? "الأتمتة" : "Automations", () => {
           options.openAutomations(threadId);
-        }, "automation", "action")
+        }, "automation", "action"),
+        button(settingsLabel,openSettings,"settings","action")
       );
       if (!left.header.hidden) for (const page of pages()) {
         list.append(button(page.name, () => openShortcut(page), "web", "action"));

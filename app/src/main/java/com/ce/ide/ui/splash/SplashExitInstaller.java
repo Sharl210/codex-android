@@ -6,7 +6,7 @@ import android.view.View;
 
 /**
  * API31+: intercept the system splash exit so the icon fades/scales out and
- * the 3-dot overlay fades in, instead of a hard cut to the first app frame.
+ * the native overlay fades in, instead of a hard cut to the first app frame.
  */
 public final class SplashExitInstaller {
 

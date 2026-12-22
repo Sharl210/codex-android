@@ -1,155 +1,126 @@
 package com.ce.ide.ui.splash;
 
+import android.animation.ObjectAnimator;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Color;
+import android.view.Gravity;
 import android.view.View;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 
+import com.ce.ide.R;
 import com.ce.ide.theme.ThemeManager;
 
-/**
- * Owns the 3-dot splash WebView: shows the loading animation, transient
- * restart status, and fail-closed errors; dismisses it when the UI paints.
- */
+/** Native startup surface. The diagnostics page is constructed only on failure. */
 public final class SplashController {
-
     public static final int MODE_LOADING = 0;
     public static final int MODE_TRANSIENT = 1;
     public static final int MODE_ERROR = 2;
 
-    private final Context context;
-    private final WebView view;
+    private final FrameLayout view;
+    private final ImageView mark;
+    private final ObjectAnimator pulse;
     private final ThemeManager theme;
-    private final FrameLayout root;
-
+    private WebView diagnostics;
     private SplashRetryListener retryListener;
-    private boolean dismissed = false;
-    private boolean fatalShown = false;
+    private boolean dismissed;
     private int mode = MODE_LOADING;
 
-    public SplashController(Context context, ThemeManager theme, FrameLayout root) {
-        this.context = context;
+    public SplashController(Context context, ThemeManager theme) {
         this.theme = theme;
-        this.root = root;
-        this.view = new WebView(context);
-        this.view.setBackgroundColor(Color.TRANSPARENT);
-        android.webkit.WebSettings settings = this.view.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
+        view = new FrameLayout(context);
+        view.setClickable(true);
+        mark = new ImageView(context);
+        mark.setImageResource(R.drawable.splash_logo);
+        int size = Math.round(62 * context.getResources().getDisplayMetrics().density);
+        view.addView(mark, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
+        pulse = ObjectAnimator.ofFloat(mark, View.ALPHA, .72f, 1f);
+        pulse.setDuration(1100);
+        pulse.setRepeatCount(ObjectAnimator.INFINITE);
+        pulse.setRepeatMode(ObjectAnimator.REVERSE);
+        refresh();
     }
 
-    public WebView view() {
-        return view;
-    }
+    public View view() { return view; }
+    public int mode() { return mode; }
+    public boolean isFatalShown() { return mode == MODE_ERROR; }
+    public boolean isDismissed() { return dismissed; }
+    public void setRetryListener(SplashRetryListener listener) { retryListener = listener; }
 
-    public int mode() {
-        return mode;
-    }
+    public void loadInitial() { showLoading(); }
 
-    public boolean isFatalShown() {
-        return fatalShown;
-    }
-
-    public void setRetryListener(SplashRetryListener listener) {
-        this.retryListener = listener;
-        SplashRetryBridge.bind(view, context, listener);
-    }
-
-    /** First render of the loading splash (before any show* call). */
-    public void loadInitial() {
-        mode = MODE_LOADING;
-        SplashLoadingHtml.load(view, foreground(), background());
-    }
-
-    /** Show the animated loading splash again (startup or post-restart ready). */
     public void showLoading() {
         setVisible();
-        if (mode != MODE_LOADING) {
-            mode = MODE_LOADING;
-            SplashLoadingHtml.load(view, foreground(), background());
-        }
+        mode = MODE_LOADING;
+        if (diagnostics != null) diagnostics.setVisibility(View.GONE);
+        mark.setVisibility(View.VISIBLE);
+        if (!pulse.isStarted() && android.animation.ValueAnimator.areAnimatorsEnabled()) pulse.start();
     }
 
-    /** Non-fatal status (auto-restart running): overlay without a Retry button. */
     public void showTransient(String message) {
-        if (fatalShown) {
-            return;
-        }
-        setVisible();
-        if (mode != MODE_TRANSIENT) {
-            mode = MODE_TRANSIENT;
-            SplashOverlayHtml.show(view, "Restarting Codex", message,
-                    foreground(), background(), false);
-        }
+        if (mode == MODE_LOADING) showProblem(MODE_TRANSIENT, "Restarting Codex", message);
     }
 
-    /** Fail-closed startup failure: readable message with a Retry action. */
     public void showFatalError(String message) {
-        if (fatalShown) {
-            return;
-        }
-        fatalShown = true;
-        mode = MODE_ERROR;
+        if (!isFatalShown()) showProblem(MODE_ERROR, "Codex failed to start", message);
+    }
+
+    private void showProblem(int next, String title, String message) {
+        mode = next;
         setVisible();
-        SplashRetryBridge.bind(view, context, retryListener);
-        SplashOverlayHtml.show(view, "Codex failed to start", message,
-                foreground(), background(), retryListener != null);
+        pulse.cancel();
+        mark.setVisibility(View.GONE);
+        if (diagnostics == null) {
+            diagnostics = new WebView(view.getContext());
+            diagnostics.getSettings().setJavaScriptEnabled(true);
+            SplashRetryBridge.bind(diagnostics, view.getContext(), retryListener);
+            view.addView(diagnostics, new FrameLayout.LayoutParams(-1, -1));
+        }
+        diagnostics.setVisibility(View.VISIBLE);
+        SplashOverlayHtml.show(diagnostics, title, message, theme.getForegroundHex(),
+                theme.getBackgroundHex(), next == MODE_ERROR && retryListener != null);
     }
 
-    /** Called when a fresh ready generation begins; errors can be shown again. */
     public void clearFatal() {
-        fatalShown = false;
+        if (isFatalShown()) showLoading();
     }
 
-    public void setVisible() {
+    private void setVisible() {
         dismissed = false;
+        view.animate().cancel();
         view.setAlpha(1f);
-        if (view.getVisibility() != View.VISIBLE) {
-            view.setVisibility(View.VISIBLE);
-        }
-        if (root != null) {
-            root.bringChildToFront(view);
-        }
+        view.setVisibility(View.VISIBLE);
+        view.bringToFront();
     }
 
-    /** Idempotent; called by AndroidBridge.onUiReady() on the main thread. */
     public void dismiss() {
-        if (dismissed) {
-            return;
-        }
+        if (dismissed || isFatalShown()) return;
         dismissed = true;
-        view.animate()
-                .alpha(0f)
-                .setDuration(280)
-                .withEndAction(new Runnable() {
-                    @Override
-                    public void run() {
-                        view.setVisibility(View.GONE);
-                    }
-                })
-                .start();
+        pulse.cancel();
+        view.animate().cancel();
+        view.animate().alpha(0f).setDuration(100).withEndAction(() -> {
+            if (dismissed) view.setVisibility(View.GONE);
+        }).start();
     }
 
-    /** Re-render the splash after a theme/configuration change. */
     public void refresh() {
-        view.setBackgroundColor(Color.TRANSPARENT);
-        if (mode == MODE_LOADING && !dismissed) {
-            SplashLoadingHtml.load(view, foreground(), background());
+        view.setBackgroundColor(theme.getBackgroundColor());
+        mark.setColorFilter(Color.parseColor(theme.getForegroundHex()));
+    }
+
+    public void destroy() {
+        pulse.cancel();
+        view.animate().cancel();
+        if (diagnostics != null) {
+            view.removeView(diagnostics);
+            diagnostics.destroy();
+            diagnostics = null;
         }
     }
 
-    /** API31+: cross-fade the system splash into this overlay. */
     public void installExitAnimation(Activity activity) {
         SplashExitInstaller.install(activity, view);
-    }
-
-    private String foreground() {
-        return theme.getForegroundHex();
-    }
-
-    private String background() {
-        return theme.getBackgroundHex();
     }
 }

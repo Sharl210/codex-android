@@ -260,6 +260,26 @@ test("sandbox discovery preserves project context and only augments local turns"
     assert.equal(agent.forTurn(msg),msg);
 });
 
+test("sandbox state follows installation and reset without opening a terminal",t=>{
+  const linuxHome=fs.mkdtempSync(path.join(require("node:os").tmpdir(),"ce-state-"));
+  t.after(()=>fs.rmSync(linuxHome,{recursive:true,force:true}));
+  const agent=require("../core/host/terminal.cjs")({linuxHome});
+  const packet={type:"mcp-request",request:{method:"turn/start",params:{threadId:"a"}}};
+  const context=()=>agent.forTurn(packet).request.params.additionalContext.ce_android_terminals.value;
+  assert.match(context(),/首次使用会按需初始化/);
+  assert.deepEqual(fs.readdirSync(linuxHome),[]);
+  for (const file of ["debian-13/usr/bin/bash","tools-v2/proot"]){
+    const full=path.join(linuxHome,"active",file);
+    fs.mkdirSync(path.dirname(full),{recursive:true});
+    fs.writeFileSync(full,"fixture");
+  }
+  assert.match(context(),/已检测到初始化/);
+  fs.unlinkSync(path.join(linuxHome,"active/tools-v2/proot"));
+  assert.match(context(),/运行文件不全/);
+  fs.renameSync(path.join(linuxHome,"active"),path.join(linuxHome,"previous"));
+  assert.match(context(),/首次使用会按需初始化/);
+});
+
 test("sandbox CLI and terminal tool preserve both transfer directions and conversation scope",async()=>{
   const {parse}=require("../core/host/sandbox.cjs");
   const location=path.join(fs.realpathSync("."),"demo");

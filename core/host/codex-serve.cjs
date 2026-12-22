@@ -384,6 +384,7 @@ const codexBinaryPath = resolveCodexBinaryPath();
 // Indexed `webview-bundle.pak` Reader (Sync boot fallback + Async HTTP serving)
 // -----------------------------------------------------------------------------
 let pakFd = null;
+let pakBase = 0, pakSize = 0;
 let pakIndex = Object.create(null);
 
 function initWebviewPak() {
@@ -395,17 +396,37 @@ function initWebviewPak() {
     path.join(EXTENSION_DIR, "webview-index.json"),
     path.join(RUNTIME_DIR, "webview-index.json"),
   ];
-  const pakFile = pakCandidates.find((p) => fs.existsSync(p));
+  const apk = process.env.CE_WEB_APK;
+  const start = Number(process.env.CE_WEB_START);
+  const size = Number(process.env.CE_WEB_SIZE);
+  delete process.env.CE_WEB_APK;
+  delete process.env.CE_WEB_START;
+  delete process.env.CE_WEB_SIZE;
+  const pakFile = apk || pakCandidates.find((p) => fs.existsSync(p));
   const idxFile = idxCandidates.find((p) => fs.existsSync(p));
+  if (apk && !idxFile) throw Error("Missing WebView asset index");
   if (!pakFile || !idxFile) return;
   try {
-    pakIndex = JSON.parse(fs.readFileSync(idxFile, "utf8"));
+    pakIndex = Object.assign(Object.create(null), JSON.parse(fs.readFileSync(idxFile, "utf8")));
+    const length = fs.statSync(pakFile).size;
+    pakBase = apk ? start : 0;
+    pakSize = apk ? size : length;
+    if (!Number.isSafeInteger(pakBase) || pakBase < 0 ||
+        !Number.isSafeInteger(pakSize) || pakSize <= 0 || pakBase > length - pakSize)
+      throw Error("Invalid web bundle bounds");
     pakFd = fs.openSync(pakFile, "r");
   } catch (err) {
+    if (apk) throw err;
     console.error("[codex-host] failed to open webview-bundle.pak:", err.message);
   }
 }
 initWebviewPak();
+
+function pakPosition(offset, length) {
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) ||
+      length < 0 || offset > pakSize - length) throw Error("Invalid web asset bounds");
+  return pakBase + offset;
+}
 
 function readPakBuffer(relPath, gunzipIfCompressed = false) {
   if (pakFd === null) return null;
@@ -413,8 +434,9 @@ function readPakBuffer(relPath, gunzipIfCompressed = false) {
   const meta = pakIndex[clean];
   if (!meta) return null;
   const [offset, length, isGz] = meta;
+  const pos = pakPosition(offset, length);
   const buf = Buffer.allocUnsafe(length);
-  const bytesRead = fs.readSync(pakFd, buf, 0, length, offset);
+  const bytesRead = fs.readSync(pakFd, buf, 0, length, pos);
   const slice = bytesRead === length ? buf : buf.subarray(0, bytesRead);
   if (gunzipIfCompressed && isGz === 1) {
     try { return zlib.gunzipSync(slice); } catch (_) { return slice; }
@@ -424,8 +446,9 @@ function readPakBuffer(relPath, gunzipIfCompressed = false) {
 
 function readPakSliceAsync(offset, length) {
   return new Promise((resolve, reject) => {
+    const pos = pakPosition(offset, length);
     const buf = Buffer.allocUnsafe(length);
-    fs.read(pakFd, buf, 0, length, offset, (err, bytesRead) => {
+    fs.read(pakFd, buf, 0, length, pos, (err, bytesRead) => {
       if (err) return reject(err);
       resolve(bytesRead === length ? buf : buf.subarray(0, bytesRead));
     });
@@ -719,7 +742,9 @@ const processMonitor = require("./process-monitor.cjs").monitor({
   }
 });
 const accountId = () => require("./tool-host.cjs").account(CODEX_DIR);
-const terminalHost=require("./terminal.cjs")({auth:configCap,session:async id=>await workbenchSessions.get(id)||workbenchAgents.lookup(id)});
+const linuxHome=process.env.CE_LINUX_HOME;
+delete process.env.CE_LINUX_HOME;
+const terminalHost=require("./terminal.cjs")({auth:configCap,linuxHome,session:async id=>await workbenchSessions.get(id)||workbenchAgents.lookup(id)});
 const toolRegistry = new Map([
   ["android_automations",require("./automation-mcp.cjs")(workbenchAutomations)],
   ["android_terminal",terminalHost],

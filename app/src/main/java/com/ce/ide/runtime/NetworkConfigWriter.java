@@ -25,7 +25,7 @@ public final class NetworkConfigWriter {
     private NetworkConfigWriter() {
     }
 
-    public static void write(Context appContext) {
+    public static synchronized void write(Context appContext) {
         Set<String> servers = new LinkedHashSet<>();
         for (String ip : DnsCollector.collectDnsServers(appContext)) {
             if (ip != null && !ip.trim().isEmpty()) {
@@ -49,15 +49,31 @@ public final class NetworkConfigWriter {
         writeEtcDir(new File(filesDir, "usr/glibc/etc"), resolvTxt, hostsTxt, nssTxt);
     }
 
+    private static void update(File file, String content) {
+        byte[] expected = content.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        java.nio.file.Path path = file.toPath();
+        if (java.nio.file.Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                && file.length() == expected.length) {
+            try (java.io.InputStream input = new java.io.FileInputStream(file)) {
+                byte[] current = new byte[expected.length];
+                if (com.ce.ide.util.IoUtil.readFully(input, current) == current.length
+                        && java.util.Arrays.equals(expected, current)) return;
+            } catch (java.io.IOException ignored) {
+                // Replace an unreadable configuration using the normal atomic writer.
+            }
+        }
+        AtomicFileWriter.writeText(file, content);
+    }
+
     private static void writeEtcDir(File dir, String resolvTxt, String hostsTxt, String nssTxt) {
         try {
             if (!dir.exists() && !dir.mkdirs()) {
                 Log.w(TAG, "cannot create " + dir);
                 return;
             }
-            AtomicFileWriter.writeText(new File(dir, "resolv.conf"), resolvTxt);
-            AtomicFileWriter.writeText(new File(dir, "hosts"), hostsTxt);
-            AtomicFileWriter.writeText(new File(dir, "nsswitch.conf"), nssTxt);
+            update(new File(dir, "resolv.conf"), resolvTxt);
+            update(new File(dir, "hosts"), hostsTxt);
+            update(new File(dir, "nsswitch.conf"), nssTxt);
         } catch (Exception e) {
             Log.w(TAG, "DNS config write warning for " + dir + ": " + e.getMessage());
         }

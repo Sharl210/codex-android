@@ -53,7 +53,25 @@ function exchange(request) {
     });
   });
 }
-module.exports = ({auth,send=exchange,session})=>({
+// The Android service publishes active/ only after installing the Debian tree.
+function sandboxState(home) {
+  if (!home) return "初始化状态未知";
+  const fs=require("node:fs"),path=require("node:path");
+  try {
+    const active=path.join(home,"active");
+    if (!fs.lstatSync(active,{throwIfNoEntry:false})) return "尚未检测到活动目录，首次使用会按需初始化";
+    if (["debian-13/usr/bin/bash","tools-v2/proot"].every(file=>
+      fs.lstatSync(path.join(active,file),{throwIfNoEntry:false})?.isFile()))
+      return "已检测到初始化后的 Bash 与 PRoot 文件";
+    return "活动目录中的运行文件不全";
+  } catch { return "暂时无法核实初始化状态"; }
+}
+
+const sandboxGuide="本应用内置可供 AI 使用的 Linux 沙盒终端（Debian 13，host=linux）。"+
+  "问“你自己的终端、非真机环境、沙盒”时先说明这个选项。它在手机上通过 PRoot 提供独立的用户空间和工作目录，共用 Android 内核，不提供独立云主机或虚拟机级隔离。"+
+  "Android Shell 是真机终端，V8 是 JavaScript 工具宿主，两者都不能代替 Debian。";
+module.exports = ({auth,send=exchange,session,linuxHome})=>({
+  instructions:sandboxGuide,
   tools,
   forTurn(message) {
     const request=message?.request;
@@ -61,7 +79,10 @@ module.exports = ({auth,send=exchange,session})=>({
       request?.method!=="turn/start" || !request.params?.threadId)return message;
     const additionalContext={...request.params.additionalContext,ce_android_terminals:{
       kind:"application",
-      value:'This Android app includes a local Debian 13 Linux sandbox (Linux 沙盒, PRoot, shared kernel, separate filesystem view). Android Shell is the device, V8 is JavaScript. Check android_terminal.terminal_list for host "linux" before reporting availability, even if no tab exists. In code mode look up mcp__android_terminal__terminal_list in ALL_TOOLS. Use terminal_linux_sandbox_exec then terminal_result, or terminal_linux_sandbox_open for a persistent tab. Prefer Linux for experiments, apt, builds and tests. Use the device for user paths and delivery. Honor explicit targets. If tools are missing, fail or require approval, report the specific limitation separately from installation. Do not claim execution without results.'
+      value:sandboxGuide+" 当前沙盒状态："+sandboxState(linuxHome)+"。"+
+        "核实可用性先调用 android_terminal.terminal_list，查看 hosts 中的 linux，tabs 为空也能新建。代码模式下在 ALL_TOOLS 中查找 mcp__android_terminal__terminal_list 等工具。"+
+        "单次命令用 terminal_linux_sandbox_exec，再用 terminal_result 读结果；持久终端用 terminal_linux_sandbox_open。仅询问环境时无需执行命令。"+
+        "按用户指定的目标操作。实验、安装和编译优先用沙盒，用户文件和交付用真机。工具缺失、权限不足或调用失败时说明具体限制，不能据此否认内置环境，未取得结果不要声称已执行。"
     }};
     return {...message,request:{...request,params:{...request.params,additionalContext}}};
   },

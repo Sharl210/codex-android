@@ -44,7 +44,7 @@ import com.ce.ide.util.ViewParams;
 
 /**
  * Activity host: builds the WebView, starts CoreServerService, shows the
- * three-dot splash until the core UI has rendered, and wires theming/OAuth.
+ * native splash until the core UI has rendered, and wires theming/OAuth.
  * All logic lives in the helper classes; this only wires them and polls.
  */
 public class MainActivity extends Activity
@@ -212,7 +212,7 @@ public class MainActivity extends Activity
                 handler.postDelayed(new Runnable() {
                     @Override
                     public void run() {
-                        if (appLoaded && !splash.isFatalShown()) {
+                        if (appLoaded && generation == loadedGeneration && !splash.isFatalShown() && !splash.isDismissed()) {
                             Log.w(TAG, "watchdog: auto-dismissing splash after timeout");
                             dismissSplash();
                         }
@@ -243,17 +243,12 @@ public class MainActivity extends Activity
         shizukuBridge = new ShizukuBridge(this);
         androidBridge = new AndroidBridge(this, runtimeManager, shizukuBridge, oauthManager, themeManager);
         androidBridge.setActivity(this);
-        webViewHost = new WebViewHost(this, themeManager, oauthManager, androidBridge, this);
-        webViewHost.setListener(this);
-        com.ce.ide.update.AppUpdateManager.getInstance(this).attachWebView(webViewHost.getWebView());
 
         rootLayout = new FrameLayout(this);
         rootLayout.setBackgroundColor(themeManager.getBackgroundColor());
         setContentView(rootLayout);
 
-        rootLayout.addView(webViewHost.getWebView(), ViewParams.full());
-
-        splash = new SplashController(this, themeManager, rootLayout);
+        splash = new SplashController(this, themeManager);
         splash.setRetryListener(this::retryCore);
         rootLayout.addView(splash.view(), ViewParams.full());
         splash.loadInitial();
@@ -261,11 +256,40 @@ public class MainActivity extends Activity
         splash.installExitAnimation(this);
 
         splashDeadline = System.currentTimeMillis() + SPLASH_TIMEOUT_MS;
-        requestStoragePermissions();
         startCoreService();
-
-        handler.postDelayed(pollServer, 30);
+        requestStoragePermissions();
+        // Before attachment, View.post queues work for the end of the first traversal.
+        rootLayout.post(this::attachWorkbench);
         handleUpdateNotificationIntent(getIntent());
+    }
+
+    public static void onCoreReady() {
+        MainActivity activity = activeActivity;
+        if (activity == null) return;
+        activity.handler.post(() -> {
+            if (activity != activeActivity || !activity.foreground || activity.isDestroyed()
+                    || activity.isFinishing() || activity.webViewHost == null) return;
+            activity.watchCore();
+        });
+    }
+
+    private void attachWorkbench() {
+        if (isDestroyed() || isFinishing() || webViewHost != null) return;
+        webViewHost = new WebViewHost(this, themeManager, oauthManager, androidBridge, this);
+        webViewHost.setListener(this);
+        WebView web = webViewHost.getWebView();
+        rootLayout.addView(web, 0, ViewParams.full());
+        com.ce.ide.update.AppUpdateManager.getInstance(this).attachWebView(web);
+        Log.i(TAG, "WebView attached ms=" + (android.os.SystemClock.elapsedRealtime() - startup));
+        if (foreground) {
+            AppLifecycle.resume(web);
+            syncDisplayRate();
+            refreshOptions();
+            handler.removeCallbacks(pollServer);
+            pollServer.run();
+        } else {
+            AppLifecycle.pauseTimers(web);
+        }
     }
 
     private void startCoreService() {
@@ -318,6 +342,7 @@ public class MainActivity extends Activity
 
     /** Idempotent; called by AndroidBridge.onUiReady() on the main thread. */
     public void dismissSplash() {
+        if (splash == null || splash.isDismissed() || splash.isFatalShown() || isDestroyed()) return;
         Log.i(TAG, "First UI ms=" + (android.os.SystemClock.elapsedRealtime() - startup));
         splash.dismiss();
     }
@@ -363,6 +388,7 @@ public class MainActivity extends Activity
             androidBridge.setActivity(null);
         }
         AppLifecycle.destroy(handler);
+        if (splash != null) splash.destroy();
         if (webViewHost != null) {
             webViewHost.destroy();
             webViewHost = null;
@@ -445,9 +471,8 @@ public class MainActivity extends Activity
         handler.post(pollServer);
         if (webViewHost != null) {
             AppLifecycle.resume(webViewHost.getWebView());
-            com.ce.ide.update.AppUpdateManager.getInstance(this)
-                    .onActivityResumed(this, webViewHost.getWebView());
         }
+        com.ce.ide.update.AppUpdateManager.getInstance(this).onActivityResumed(this, getWebView());
         refreshTheme();
         refreshOptions();
     }

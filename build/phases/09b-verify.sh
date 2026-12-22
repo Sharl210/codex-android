@@ -138,17 +138,26 @@ with zipfile.ZipFile(apk, "r") as z:
         sys.exit("[verify] FAIL codex-core.tar.gz sha256 mismatch")
 
     core_members = set()
+    native_files = json.loads(z.read("assets/runtime/core-files.json"))
+    checked_files = {}
     dns_checked = {}
     with z.open("assets/core-archive/codex-core.tar.gz") as f:
         with tarfile.open(fileobj=f, mode="r|gz") as tf:
             for m in tf:
                 core_members.add(m.name)
-                if m.isfile() and m.name in ("bin/codex.elf", "bin/codex-code-mode-host"):
+                if not m.isfile():
+                    continue
+                if m.name in ("bin/codex.elf", "bin/codex-code-mode-host"):
                     raw = tf.extractfile(m).read()
                     dns_checked[m.name] = (
                         b"/data/data/com.ce." in raw and b"/files/etc/resolv.conf\x00" in raw
                     )
+                    checked_files[m.name] = hashlib.sha256(raw).hexdigest()
                     del raw
+                else:
+                    checked_files[m.name] = sha256(tf.extractfile(m))
+    if checked_files != native_files:
+        sys.exit("[verify] FAIL native file manifest mismatch")
 
     for core_req in ("bin/node.elf", "bin/codex.elf", "bin/codex-code-mode-host"):
         if core_req not in core_members:

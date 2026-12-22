@@ -214,6 +214,24 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   assert.ok(home.every(b=>b[1]>=44&&b[2]>=44));
   assert.equal(home[0][4],"3");
   assert.equal(home.at(-1)[4],"15");
+  await run(`
+    window.settingsCalls=[];
+    window.__CE_VSCODE_API__={postMessage:m=>settingsCalls.push(m)};
+    window.__ceShowChats();
+    true;
+  `);
+  await waitFor('document.querySelector(".ce-wb-left .ce-wb-action")');
+  const settingsRow=await run(`(()=>{
+    const list=[...document.querySelectorAll(".ce-wb-left .ce-wb-action")];
+    const row=list.find(b=>b.textContent==="设置");
+    const result=[list.filter(b=>b.textContent==="设置").length,!!row.querySelector("svg path"),
+      row.offsetHeight===list[0].offsetHeight, row.previousElementSibling.textContent];
+    row.click();
+    return result;
+  })()`);
+  assert.deepEqual(settingsRow,[1,true,true,"自动化"]);
+  assert.deepEqual(await run("settingsCalls"),[{type:"show-settings",section:"general"}]);
+  await waitFor('!document.querySelector(".ce-wb-left.ce-wb-visible")');
   // Force layout while the opposite panel is still in its closing transition.
   for(const width of [320,360,393,430]) {
     await resize(width);

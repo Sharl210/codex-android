@@ -111,6 +111,18 @@ async function main(deferStart,readOnly=false) {
     await done;
     assert.match(contexts[0],/terminal_linux_sandbox_exec/);
     assert.match(contexts[0],/Linux 沙盒/);
+    if(!deferStart&&!readOnly){
+      const prior=(await rpc("thread/turns/list",{threadId:thread.id,limit:1,sortDirection:"desc",itemsView:"full"})).data[0];
+      await rpc("thread/revert",{threadId:thread.id,beforeTurnId:prior.id});
+      const retry=new Promise(resolve=>{finished=resolve;});
+      const text="你有自己的终端环境吗就是不是我真机的是你自己的沙盒那种";
+      await rpc("turn/start",{threadId:thread.id,input:[{type:"text",text,text_elements:[]}]});
+      await retry;
+      const messages=JSON.parse(contexts.at(-1));
+      assert(messages.some(m=>m.role==="developer" && m.content.some(c=>c.text?.includes("独立的用户空间")&&c.text.includes("terminal_linux_sandbox_open"))));
+      assert.equal(messages.at(-1).content[0].text,text);
+      console.log("regenerated turn includes on-device Debian context");
+    }
     const parent=thread.id;
     const latest=(await rpc("thread/turns/list",{threadId:parent,limit:1,sortDirection:"desc",itemsView:"full"})).data[0];
     const opts={threadId:parent,cwd:home,runtimeWorkspaceRoots:[home],threadSource:"side_chat",
