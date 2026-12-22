@@ -420,6 +420,7 @@
   function clearWait(){
     clearTimeout(prefetchTimer);warm=null;pageRequest++;
     clearTimeout(waitTimer);waiting=false;
+    if(reader)reader.pull=0;
   }
   // Read visible lines immediately. Freeze the rest only before xterm can
   // recycle them on output, resize or tab change.
@@ -700,6 +701,12 @@
       layer.replaceChildren();
       Object.assign(reader,{first:top,end:top,pick:range,h,unit,rows:term.rows,origin:top});
       layer.style.lineHeight=h+"px";
+      // The DOM renderer rounds cells to device pixels. Mirror its fitted
+      // tracking, otherwise long coloured runs shrink on entry to history.
+      const style=getComputedStyle(viewport.querySelector(".xterm-rows"));
+      layer.style.letterSpacing=style.letterSpacing;
+      layer.style.fontFamily=style.fontFamily;
+      layer.style.fontSize=style.fontSize;
     }
     if(reader.pick!==range){
       const old=reader.pick;
@@ -764,7 +771,7 @@
     waiting=false;clearTimeout(waitTimer);
     if(!data?.rows?.length||reader.pane&&reader.pane!==data.pane||data.offset!==reader.loaded){
       reader.more=!!(tmux&&(!data||data.error));
-      if(finger)finger.pull=0;
+      reader.pull=0;
       anchor();
       if(!reader.top){
         const zh=document.documentElement.lang.startsWith("zh");
@@ -778,9 +785,9 @@
     reader.lines.unshift(...data.rows);reader.top+=data.rows.length;reader.first=-1;
     if(range)range=range.map(n=>n+data.rows.length*reader.cols);
     if(finger?.start!=null)finger.start+=data.rows.length*reader.cols;
-    if(finger?.pull&&reader.top===data.rows.length){
-      reader.top=Math.max(0,reader.top-finger.pull/height());
-      finger.pull=0;
+    if(reader.pull&&reader.top===data.rows.length){
+      reader.top=Math.max(0,reader.top-reader.pull/height());
+      reader.pull=0;
     }
     paint();
   }
@@ -792,13 +799,14 @@
       if(!b.baseY&&!tmux){if(!endedTab)showStatus("已到历史开头");return;}
       reader={source:b,lines:new Array(b.length),cols:term.cols,top:b.baseY,loaded:0,more:tmux};
     }
-    if(finger?.pull&&dy>0){
-      const used=Math.min(finger.pull,dy);
-      finger.pull-=used;dy-=used;
+    // Keep pending drag distance across touchend until the remote rows arrive.
+    if(reader.pull&&dy>0){
+      const used=Math.min(reader.pull,dy);
+      reader.pull-=used;dy-=used;
       if(!dy)return;
     }
     const top=nativeScroll?nativeTop/height():reader.top+dy/height();
-    if(!nativeScroll&&finger&&top<0&&reader.more)finger.pull=(finger.pull||0)-top*height();
+    if(!nativeScroll&&finger&&top<0&&reader.more)reader.pull=(reader.pull||0)-top*height();
     if(top<Math.max(20,term.rows*1.5)&&reader.more&&active&&tmux&&!waiting){
       waiting=true;
       const cached=warm?.offset===reader.loaded&&performance.now()-warm.at<12000?warm:null;
@@ -813,6 +821,9 @@
     }
     if(dy>0&&top*height()>=Math.max(0,reader.lines.length-term.rows)*height()-.6){bottom();return;}
     if(top<0&&endedTab&&remoteTab&&reader.top>0)showStatus(document.documentElement.lang.startsWith("zh")?"已到本机记录开头，重连可读取远程历史":"Start of local history. Reconnect for more.");
+    // A tmux alternate buffer may have no local rows above the live
+    // prompt. Keep the live frame until the first remote rows are ready.
+    if(top<=0&&reader.lines.length<=term.rows&&waiting&&!range)return;
     reader.top=Math.max(0,top);paint();
     if(reader.top<term.rows*3)warmHistory();
   }
@@ -862,7 +873,7 @@
     clearTimeout(f.timer);f.moved=true;
     if(f.native){
       if(y>f.last&&nativeTop<1&&tmux&&active&&(!reader||reader.more))scrolled(f.last-y);
-      if(y<f.last)f.pull=0;
+      if(y<f.last&&reader)reader.pull=0;
       f.last=y;
       return;
     }
@@ -882,7 +893,7 @@
       if(tap&&!f.stopped&&performance.now()-f.time<420)openKeyboard();
       return;
     }
-    if(f.native||!reader||f.start!=null||performance.now()-f.time>100)return;
+    if(f.native||!reader||reader.pull||f.start!=null||performance.now()-f.time>100)return;
     let last=performance.now();
     const roll=now=>{
       const dt=Math.max(1,Math.min(48,now-last));last=now;

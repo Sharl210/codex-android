@@ -135,6 +135,12 @@ test("Android host uses bundled modules, no Chrome on discovery and no cross-cha
   assert.equal((await invoke("B")).tabs.length,0);
   assert.ok((await browser.ui({...info,action:"frame"})).image);
   await assert.rejects(invoke("B","bookmarks"),/Share a tab/);
+  await browser.ui({...info,action:"sleep"});
+  const blocked=await invoke("A","tab_close",{tab:a.tab});
+  assert.equal(blocked.executed,false);
+  assert.equal(blocked.tabs,undefined);
+  assert.equal((await invoke("A")).tabs[0].sleeping,true);
+  await browser.ui({...info,action:"wake"});
   await assert.rejects(invoke("A","tab_close"),/Specify a tab/);
   await assert.rejects(invoke("A","tab_close",{tab:b.tab}),/writable/);
   await assert.rejects(invoke("A","bookmark_add",{tab:b.tab}),/writable/);
@@ -407,6 +413,12 @@ test("Live Chromium checks every shared document tool and verifies effects",
   assert.equal((await runTool("input",{text:"blocked"})).executed,false);
   assert.ok((await runTool("styles",{selector})).rect.width);
   await browser.ui({action:"resume",...info,controlRevision:held.controlRevision});
+  const asleep=await browser.ui({action:"sleep",...info});
+  assert.equal(asleep.tabs.find(v=>v.tab===info.tab).sleeping,true);
+  assert.equal((await runTool("input",{text:"blocked"})).executed,false);
+  const awake=await browser.ui({action:"wake",...info});
+  assert.equal(awake.tabs.find(v=>v.tab===info.tab).sleeping,false);
+  assert.equal((await runTool("evaluate",{expression:"document.querySelector('#entry').value"})).value,"中文测");
   const nav=await runTool("navigate",{url:url+"/next"});
   assert.equal(nav.status,"confirmed");
   assert.ok((await invoke("A","tabs")).tabs.length>0);
@@ -493,5 +505,58 @@ test("native placement recovers lost updates, cancels picking, and respects user
   await wait(()=>mounted?.id===tab.surface&&mounted.ai&&!mounted.picking);
   press("接手");await wait(manual);
   assert.deepEqual(ops.filter(a=>a==="take"||a==="resume"),["take","resume","take"]);
+  view.visible(false);
+});
+
+test("drawer keeps full native width; long press sleeps one tab and tap or hold wakes it",async t=>{
+  const {window:w}=new JSDOM("<main><section></section></main>",{runScripts:"outside-only",pretendToBeVisual:true});
+  t.after(()=>w.close());
+  const host=w.document.querySelector("section"),panel=host.parentElement;
+  w.eval(fs.readFileSync(path.join(__dirname,"../web/__ce_browser.js"),"utf8"));
+  const tabs=["B1","B2"].map(tab=>({tab,title:tab,version:tab,surface:"ce-"+tab,width:300,height:558,
+    url:"https://example.org/",grants:[],control:"manual",controlRevision:1}));
+  const changes=[];
+  let mounted,left=950;
+  const view=w.__ceBrowser({host,panel,locale:"zh",sessions:()=>[],thread:()=>null,
+    positionBrowser:(...args)=>{mounted=args;return true;},notify:assert.fail,api:async(_,q)=>{
+      if(["sleep","wake"].includes(q.action)){
+        changes.push([q.tab,q.action]);
+        tabs.find(p=>p.tab===q.tab).sleeping=q.action==="sleep";
+      }
+      return {state:"ready",tabs:structuredClone(tabs)};
+    }});
+  host.querySelector(".ce-b-screen").getBoundingClientRect=()=>({left,top:42,right:left+300,bottom:600,width:300,height:558});
+  const until=async fn=>{for(let i=0;i<100;i++){if(fn())return;await sleep(20);}assert.fail(String(fn));};
+  view.visible(true);
+  await until(()=>mounted?.[0]);
+  panel.classList.add("ce-tracking");
+  for(left of [950,710,60]){
+    view.reposition();
+    await until(()=>mounted[3]===Math.round(10000*left/w.innerWidth)&&mounted[1]);
+    assert.equal(mounted[5],Math.round(10000*300/w.innerWidth));
+  }
+  panel.classList.remove("ce-tracking");view.reposition();
+  await until(()=>!mounted[1]);
+  const button=()=>host.querySelector('.ce-b-tab[data-tab="B1"] button');
+  const sleeping=()=>button().parentElement.classList.contains("sleeping");
+  const press=()=>button().onpointerdown({button:0,isPrimary:true,clientX:10,clientY:10});
+  const sheet=host.querySelector(".ce-b-sheet");
+  const menu=async label=>{
+    press();
+    await until(()=>!sheet.hidden);
+    button().onpointerup();
+    button().click();
+    const command=Array.from(sheet.querySelectorAll("button")).find(b=>b.textContent===label);
+    assert.ok(command);command.click();
+  };
+  press();button().onpointermove({clientX:45,clientY:11});
+  await sleep(490);assert.ok(sheet.hidden);
+  await menu("休眠标签页");await until(sleeping);
+  view.visible(false);view.visible(true);
+  await sleep(100);assert.ok(sleeping());
+  button().click();await until(()=>!sleeping());
+  await menu("休眠标签页");await until(sleeping);
+  await menu("唤醒标签页");await until(()=>!sleeping());
+  assert.deepEqual(changes,[["B1","sleep"],["B1","wake"],["B1","sleep"],["B1","wake"]]);
   view.visible(false);
 });

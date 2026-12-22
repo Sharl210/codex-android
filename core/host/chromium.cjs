@@ -38,6 +38,28 @@ register("debug","With debug access, inspect this document’s network events, c
 register("styles","With debug access inspect a CSS selector in this document: computed styles, bounding rectangle, matched node count and clipping.",{tab,version,selector:string});
 register("evaluate","Evaluate JavaScript in this shared document with write and debug access. Promises are awaited. Return JSON-serializable data. Use for page logic, e.g. document.querySelectorAll(\u0027button\u0027).length.",{tab,version,expression:string},false);
 register("accessibility","Inspect the accessible role, name and states of a matching node using the Chromium accessibility tree. Requires debug access.",{tab,version,selector:string});
+// Chromium handles pinch/scroll and all pointer streams. Relax only the
+// top-level page's zoom caps, keeping its layout and touch-action intact.
+function enablePinch(){
+  if(window!==top)return;
+  const adjust=meta=>{
+    if(meta.name.toLowerCase()!=="viewport")return;
+    const next=meta.content.replace(/(?:^|[,;]\s*|\s+)(?:maximum-scale|minimum-scale|user-scalable)\s*=\s*[^,;\s]+/gi,"")
+      .replace(/^\s*[,;]\s*/,"");
+    if(next!==meta.content)meta.content=next;
+  };
+  const observer=new MutationObserver(changes=>{
+    for(const c of changes){
+      if(c.target instanceof HTMLMetaElement)adjust(c.target);
+      for(const node of c.addedNodes){
+        if(node instanceof HTMLMetaElement)adjust(node);
+        else if(node instanceof HTMLHeadElement)node.querySelectorAll("meta").forEach(adjust);
+      }
+    }
+  });
+  observer.observe(document,{childList:true,subtree:true,attributes:true,attributeFilter:["content","name"]});
+  document.querySelectorAll("meta").forEach(adjust);
+}
 function create(options) {
   const native=!options.launch||options.native;
   const pages=new Map(),targets=new Map(),sessions=new Map();
@@ -61,7 +83,10 @@ function create(options) {
     if(navigation){cancelDrag(p);endCast(p);}
     if(url && originOf(url)!==originOf(p.url)){p.marker=null;p.log=[];p.picked=null;}
     if(navigation){p.version=randomUUID();p.picked=null;p.log=[];p.marker=null;}
-    if(url&&!url.startsWith("chrome-error:"))p.url=url;
+    if(url&&!url.startsWith("chrome-error:")){
+      if(p.sleeping&&p.url!==url)p.playing=null;
+      p.url=url;
+    }
     if(navigation&&!url?.startsWith("chrome-error:"))p.retry=null;
   }
   function remove(p) {
@@ -175,6 +200,8 @@ function create(options) {
             sessions.set(p.session,p);
             change(p,t.url,true);
             await send(p,"Page.enable");
+            if(p.sleeping)await send(p,"Page.setWebLifecycleState",{state:"frozen"});
+            await installViewport(p);
             await send(p,"Network.enable");
             if([...p.grants.values()].some(g=>g.debug)){await send(p,"Runtime.enable");await send(p,"Performance.enable");}
             historyState(p);
@@ -261,6 +288,9 @@ function create(options) {
       await new Promise(resolve=>setTimeout(resolve,25));
     }
   }
+  async function installViewport(p){
+    await send(p,"Page.addScriptToEvaluateOnNewDocument",{worldName:"ce-viewport",source:"("+enablePinch+")()"});
+  }
   async function open(url,settings) {
     const address=urlFor(url);
     creating++;
@@ -277,6 +307,7 @@ function create(options) {
       await send(p,"Page.enable");
       if(native){
         await awaitSurface(p);
+        await installViewport(p);
         p.url="about:blank";
       }else await send(p,"Page.setInterceptFileChooserDialog",{enabled:true});
       await device(p,settings,true);
@@ -299,7 +330,7 @@ function create(options) {
     }finally{creating--;if(!pages.size&&!creating)await stop();}
   }
   function info(p,local=false){
-    const base={tab:p.tab,version:p.version,control:control(p),title:p.title,url:local?p.url:publicAddress(p.url),width:p.width,height:p.height};
+    const base={tab:p.tab,version:p.version,sleeping:!!p.sleeping,control:control(p),title:p.title,url:local?p.url:publicAddress(p.url),width:p.width,height:p.height};
     return local?{...base,surface:p.surface,canBack:!!p.canBack,canForward:!!p.canForward,controlRevision:p.generation,loading:!!p.loading,failed:!!p.failed,retry:p.retry,layout:p.layout,mode:p.mode,ua:p.custom,marker:p.marker,last:p.last,dialog:p.dialog,pending:p.pending,
       active:p.active,writer:p.writers,paused:p.paused,dpr:p.dpr,density:p.density,grants:[...p.grants.values()].map(({key,debug,project,threadId,all,label})=>({key,debug,project,threadId,all,label,write:p.writers===key}))}:base;
   }
@@ -415,13 +446,7 @@ function create(options) {
   async function drag(p,a,guard){
     const id=a.gesture,dx=a.horizontal||0,dy=a.delta;
     if(!Number.isSafeInteger(id)||!Number.isFinite(dx)||!Number.isFinite(dy))throw Error("Invalid gesture");
-    if(native){
-        const view=await js(p,"({width:visualViewport.width,height:visualViewport.height,left:visualViewport.offsetLeft,top:visualViewport.offsetTop})");
-        guard();
-        p.width=Math.ceil(view.width);p.height=Math.ceil(view.height);
-        if(op==="pick"&&a.relative)a={...a,x:a.x*view.width,y:a.y*view.height};
-      }
-      const x=coord(a.x,p.width),y=coord(a.y,p.height);
+    const x=coord(a.x,p.width),y=coord(a.y,p.height);
     const sample=()=>deadline(js(p,"("+String(scrollOffsets)+")("+x+","+y+")"),500);
     if(p.drag&&p.drag.id!==id)cancelDrag(p);
     const g=p.drag||={id,x,y,dx:0,dy:0,method:p.mobile?"touch":"wheel"};
@@ -558,6 +583,12 @@ function create(options) {
       return send(p,"Input.dispatchKeyEvent",{type:"keyUp",...key});
     }
     if(op==="click"||op==="pick"){
+      if(native&&op==="pick"&&a.relative){
+        const view=await js(p,"({width:visualViewport.width,height:visualViewport.height,left:visualViewport.offsetLeft,top:visualViewport.offsetTop,w:innerWidth,h:innerHeight})");
+        guard();
+        p.width=view.w;p.height=view.h;
+        a={...a,x:view.left+a.x*view.width,y:view.top+a.y*view.height};
+      }
       const x=coord(a.x,p.width),y=coord(a.y,p.height);
       if(op==="pick"){
         p.marker={x,y,time:Date.now()};
@@ -723,6 +754,28 @@ function create(options) {
       if(p.visit===visit){p.failed=true;p.loading=false;}
     });
   }
+  // Explicit sleep is orthogonal to the grant and input owner. Keep the
+  // renderer and DOM, with no background input or polling through a frozen tab.
+  async function lifecycle(p,a,sleeping){
+    if(p.transition||p.active||p.dialog)return {error:"busy",tabs:list()};
+    if(!!p.sleeping===sleeping)return {tabs:list()};
+    if(a.controlRevision!=null&&a.controlRevision!==p.generation)throw Error("Page changed");
+    p.transition=true;
+    try{
+      cancelDrag(p);endCast(p);
+      const playing=sleeping?await js(p,"Array.from(document.querySelectorAll('audio,video'),(v,i)=>!v.paused&&!v.ended?[i,v.currentSrc]:null).filter(Boolean)").catch(()=>[]):p.playing;
+      if(page(a)!==p)throw Error("Page changed");
+      await send(p,"Page.setWebLifecycleState",{state:sleeping?"frozen":"active"});
+      p.sleeping=sleeping;
+      p.generation++;
+      p.playing=sleeping?playing:null;
+      if(!sleeping&&playing?.length&&p.version===a.version){
+        const media=JSON.stringify(playing);
+        await js(p,"(()=>{const all=document.querySelectorAll('audio,video');for(const [i,src] of "+media+"){const v=all[i];if(v&&v.currentSrc===src&&v.paused&&!v.ended)v.play().catch(()=>{});}})()").catch(()=>{});
+      }
+      return {tabs:list()};
+    }finally{p.transition=false;}
+  }
   async function ui(a,agent) {
     const op=a.action;
     if(native&&pages.size&&!starting)await ensure();
@@ -753,6 +806,10 @@ function create(options) {
     }
     const p=op==="take"?pages.get(a.tab):page(a);
     if(!p)throw Error("Tab unavailable");
+    if(!agent&&(op==="sleep"||op==="wake"))return lifecycle(p,a,op==="sleep");
+    if((p.sleeping||p.transition)&&(agent||!["close","share","revoke","take","resume"].includes(op)))
+      return agent?{status:"sleeping",executed:false,message:"标签页正在休眠，请先唤醒标签页"}:
+        {error:"sleeping",executed:false,tabs:list()};
     if((op==="take"||op==="resume")&&a.controlRevision!=null&&a.controlRevision!==p.generation)throw Error("Page changed");
     if(a.stream&&p.layout!==a.layout)throw Error("Page changed");
     const alters=["navigate","back","forward","reload","stop","click","input","key","scroll","device","dialog","zoom","close"].includes(op);
@@ -847,6 +904,7 @@ function create(options) {
     const access=grant(p,ctx);
     if(write&&access?.held)return takeover();
     if(write&&!access?.write)throw Error("Tab permission unavailable");
+    if(access&&(p.sleeping||p.transition))return {status:"sleeping",executed:false,message:"标签页正在休眠，请先唤醒标签页"};
     if(p.active)throw Error("Tab is busy");
     let generation=p.generation;
     const guard=()=>{
@@ -921,7 +979,7 @@ function create(options) {
     });
     }finally{if(p.active===activity)p.active=null;}
   }
-  return {tools,ui,call,stop,version:"26.51215.32",localCookie(a){
+  return {tools,ui,call,stop,version:"26.51215.33",localCookie(a){
     if(!["cookieDetail","removeCookie","editCookie"].includes(a.action))throw Error("Invalid operation");
     return siteCookies(a);
   }};

@@ -25,7 +25,7 @@ FORK_REPLACEMENT = br"""await (async () => {
       i.getHostId() !== "local" || r.request.threadSource !== "side_chat") {
     return i.sendRequest("thread/fork",r.request,v);
   }
-  if (o.lastTurnId) {
+  if (o.lastTurnId && !o.ceSeed) {
     try { return await i.sendRequest("thread/fork",r.request,v); }
     catch (error) {
       const reason=String(error?.message ?? error);
@@ -35,7 +35,7 @@ FORK_REPLACEMENT = br"""await (async () => {
   const ceRecovery = {};
   __CE_RECOVERY__
   return ceRecovery.__ceRecoverFork({...r.request,path:undefined}, (method, params) => i.sendRequest(method, params, v),
-    {lastTurnId:o.lastTurnId});
+    o.ceSeed ? {prefix:o.ceSeed} : {lastTurnId:o.lastTurnId});
 })()"""
 
 # vLpE owns tSEg.G, the route scope read by LocalConversationSideChatTab.
@@ -61,7 +61,7 @@ function CeAndroidSide() {
     const manager = () => n("Dgwo").V(scope, "local");
     const bridge = {
       mount: setChat,
-      async create({lastTurnId}, settings) {
+      async create({lastTurnId,seed}, settings) {
         let stage="context";
         try {
           const mode=scope.get(l.dX,parent);
@@ -84,7 +84,7 @@ function CeAndroidSide() {
           if(routes.get(parent)!==bridge)throw Object.assign(Error("Route changed"),{ceStage:"context"});
           stage="fork";
           const child=await n("HScd").y(scope,"local",{
-            ceOpening:true,lastTurnId,sourceConversationId:parent,threadSource:"side_chat",cwd,workspaceRoots,
+            ceOpening:true,ceSeed:seed,lastTurnId,sourceConversationId:parent,threadSource:"side_chat",cwd,workspaceRoots,
             collaborationMode:mode,model:mode?.settings?.model || settings?.model || undefined,
             reasoningEffort:mode?.settings?.reasoning_effort ?? settings?.effort,
             ephemeral:true,addForkedSyntheticItem:false,sideConversation:true,
@@ -289,6 +289,17 @@ def patch_asset(name, original):
     if name == MANAGER_ASSET:
         if original.count(FORK_ANCHOR) != 1:
             raise ValueError(f"Missing side chat fork request in {name}")
+        # A new local side chat seeded from a complete turn does not fork
+        # persisted history. Leave all real forks and attached chats untouched.
+        parent = b'let u=i.getConversation(o.sourceConversationId);if(u?.ephemeral===!0)throw Error('
+        history = b'||lf(u?.historyMode,"Forking");'
+        if original.count(parent) != 1 or original.count(history) != 1:
+            raise ValueError(f"Missing side chat history preparation in {name}")
+        original = original.replace(parent,
+            b'let u=i.getConversation(o.sourceConversationId),ceSeeded=o.ceOpening&&o.sideConversation&&'
+            b'o.ephemeral&&!o.attachToSource&&o.threadSource==="side_chat"&&i.getHostId()==="local"&&'
+            b'Array.isArray(o.ceSeed)&&o.ceSeed.length>0;if(!ceSeeded&&u?.ephemeral===!0)throw Error(', 1)
+        original = original.replace(history, b'||ceSeeded' + history, 1)
         source = (Path(__file__).resolve().parents[2] / "web/__ce_recover_fork.js").read_bytes()
         recovery = source.replace(b"window.__ceRecoverFork =", b"ceRecovery.__ceRecoverFork =").replace(
             b"window.__ceSideHistory =", b"ceRecovery.__ceSideHistory =")

@@ -498,7 +498,7 @@ test("side chat recovery in manager without a DOM uses the captured turn boundar
 });
 
 test("side chat bridge works without desktop configuration and rejects a replaced route",async ()=>{
-  const src=fragment(read("build/tools/patch_workbench_webview.py"),"async create({lastTurnId}","history: async");
+  const src=fragment(read("build/tools/patch_workbench_webview.py"),"async create({lastTurnId,seed}","history: async");
   const parent="parent",routes=new Map(),seen=[];
   const scope={get(){return null;},value:{pathname:"/local/parent"}};
   const modules={V0vl:{},GaA7:{},ybHr:{I:()=>"side instructions"},HScd:{y:async(s,host,p)=>{
@@ -540,4 +540,42 @@ test("switch to read leaves the draft alone and stops guarding on deliberate inp
   pointer(editor,"down",60);editor.focus();
   assert.equal(w.document.activeElement,editor);
   assert.equal(editor.value,"draft");
+});
+
+test("single completed turn seeds a new local side chat once without a saved fork",async t=>{
+  const w=page();t.after(()=>w.close());
+  const recovery=read("web/__ce_recover_fork.js");
+  w.eval(recovery);
+  const code=fragment(read("web/__ce_workbench.js"),"async function snapshotParent","async function saveBase");
+  const snapshot=w.eval('(()=>{const rpc=async()=>window.records;'+code+'return snapshotParent})()');
+  const only={id:"only",status:"completed",items:[
+    {type:"userMessage",content:[{type:"text",text:"数字"}]},{type:"agentMessage",text:"9"}]};
+  const bridge={history:async()=>null};
+  w.records={data:[only]};
+  const result=await snapshot("parent",bridge,false);
+  assert.equal(result.lastTurnId,"only");
+  assert.equal(result.prefix.length,0);
+  assert.equal(result.seed.length,2);
+  const source=read("build/tools/patch_workbench_webview.py").match(/FORK_REPLACEMENT = br"""([\s\S]+?)"""/)[1]
+    .replace("__CE_RECOVERY__",()=>recovery.replaceAll("window.__ce","ceRecovery.__ce"));
+  const open=Function("o","r","i","v","return (async()=>"+source+")()");
+  const calls=[];
+  const manager={getHostId:()=>"local",sendRequest:async(method,params)=>{
+    calls.push({method,params});return {thread:{id:"child",ephemeral:true}};
+  }};
+  const options={ceOpening:true,sideConversation:true,ephemeral:true,ceSeed:result.seed,lastTurnId:result.lastTurnId};
+  const request={threadId:"parent",threadSource:"side_chat",ephemeral:true,cwd:"/work"};
+  assert.equal((await open(options,{request},manager)).thread.id,"child");
+  assert.deepEqual(calls.map(c=>c.method),["thread/start","thread/inject_items"]);
+  assert.equal(calls[0].params.cwd,"/work");
+  assert.equal(calls[1].params.threadId,"child");
+  assert.deepEqual(Array.from(calls[1].params.items,m=>[m.role,m.content[0].text]),[["user","数字"],["assistant","9"]]);
+  await open({...options,ceOpening:false},{request},manager);
+  assert.equal(calls[2].method,"thread/fork");
+  for(const records of [{data:[only],nextCursor:"more"},{data:[only,{id:"old"}]},
+      {data:[{...only,itemsView:"notLoaded"}]},
+      {data:[{...only,items:[{type:"userMessage",content:[{type:"unknown"}]},only.items[1]]}]}]){
+    w.records=records;
+    assert.equal((await snapshot("parent",bridge,true)).seed,undefined);
+  }
 });

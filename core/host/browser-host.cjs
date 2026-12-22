@@ -172,7 +172,7 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
     if(!input)throw Error("Choose an available tab action");
     if(page.active)throw Error("Tab is busy");
     const reply=await instance.ui({...target,...input,controlRevision:page.controlRevision},ctx);
-    if(reply.status==="user_takeover")return reply;
+    if(reply.status==="user_takeover"||reply.executed===false)return reply;
     if(!ctx.validate())throw Error("Browser request expired");
     if(action==="tab_close")recent.delete(page.tab);
     else record(page.tab);

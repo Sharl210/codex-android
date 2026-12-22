@@ -1039,6 +1039,7 @@
           if (opening) activate(edge==="left"?"left":"tools");
           else closeDrawer(edge);
         }
+        if(edge==="right")browser?.reposition?.();
         layoutTerminal();
       };
       window.addEventListener("resize",()=>end(true));
@@ -1085,6 +1086,7 @@
           if (d.opening && d.edge==="left" && !sessionBody.hasChildNodes()) renderSessions();
           if (d.opening && d.edge==="right") {
             chatBody.hidden=tool!=="chat";
+            browserBody.hidden=tool!=="browser";
             toolBody.hidden=false;
             if (!tool || tool==="files") fileBody.hidden=workspaceFailed || workspaceSwitching;
           }
@@ -1099,6 +1101,7 @@
         d.samples.push({x:d.offset,t:now});
         while (d.samples.length>2 && now-d.samples[0].t>85) d.samples.shift();
         d.panel.style.transform="translate3d("+d.sign*(d.offset-d.width)+"px,0,0)";
+        if(d.edge==="right"&&tool==="browser")browser?.reposition?.();
         scrim.style.opacity=String(d.offset/d.width);
       },{capture:true,passive:false});
       document.addEventListener("touchend",()=>end(false),true);
@@ -1191,13 +1194,15 @@
       let cached;
       try {
         cached = await bridge.history(parentId,force).catch(() => null);
+        let single;
         let turns = cached?.turns?.slice(-2).reverse();
         if (force||!turns?.length||turns.length===1&&(!cached.isComplete||turns[0].status!=="inProgress")) {
           const page = await rpc("thread/turns/list", {
-            threadId:parentId, limit:2, sortDirection:"desc", itemsView:"full"
+            threadId:parentId, limit:2, sortDirection:"desc", itemsView:"full", deferImages:false
           });
           const id=turn=>turn?.turnId??turn?.id;
           if(!Array.isArray(page.data))throw Error(error);
+          if(page.data.length===1&&!page.nextCursor)single=page.data[0];
           if(!turns?.length||force&&turns[0].status!=="inProgress")turns=page.data;
           else if(id(turns[0])&&id(turns[0])===id(page.data[0])&&turns[0].status!=="inProgress")turns=page.data;
           else if(id(turns[0])&&id(turns[0])===id(page.data[0]))turns.push(...page.data.slice(1));
@@ -1221,6 +1226,17 @@
         if (boundary && !lastTurnId) throw Error(error);
         const prefix=active?[...window.__ceSideHistory.messages(latest)]:[];
         if(!lastTurnId&&!prefix.length)throw Error(error);
+        // A complete one-turn thread can be resumed without a persisted
+        // fork point. Keep lastTurnId separately for Save as conversation.
+        if(!active&&single?.status==="completed"&&(single.turnId??single.id)===lastTurnId&&
+           Array.isArray(single.items)&&single.itemsView!=="notLoaded"&&!single.itemsPagination?.metadataItemIds?.length&&
+           single.items.some(i=>i.type==="userMessage")&&single.items.some(i=>i.type==="agentMessage"&&i.text)){
+          // Preserve native fork handling for unsupported attachment formats.
+          let seed;
+          try{seed=Array.from(window.__ceSideHistory.messages(single));}
+          catch{return {lastTurnId,prefix};}
+          if(seed.some(m=>m.role==="user")&&seed.some(m=>m.role==="assistant"))return {lastTurnId,prefix,seed};
+        }
         return {lastTurnId,prefix};
       } finally {
         cached?.[Symbol.dispose]?.();
@@ -1272,7 +1288,7 @@
         create:["无法创建临时会话","Cannot start a side chat"],inject:["无法载入当前轮次","Cannot load the current turn"],
         context:["主对话的工作区尚未就绪","Workspace not ready"],
         instructions:["未能加载当前项目的对话指令","Project instructions unavailable"],
-        fork:["无法从当前轮次创建侧聊，请等待主对话加载完成后重试","Could not fork this turn. Wait for the main chat to load and retry."],
+        fork:["无法创建侧聊，重试将重新读取对话记录","Could not create a side chat. Retry to refresh the conversation."],
         boundary:["主对话轮次已变化，请重新打开主对话后重试","Turn changed. Reopen the conversation and retry."],
         invalid:["临时会话信息不完整","Incomplete side chat response"],
         sync:["临时会话同步失败，重试将继续使用此会话","Side chat sync failed. Retry to reconnect."],

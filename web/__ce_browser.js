@@ -506,7 +506,7 @@
     let stillRequest;
     function freezeSurface(){
       const p=current();
-      if(!positionBrowser||!p?.surface||!popup.hidden)return;
+      if(!positionBrowser||!p?.surface||p.sleeping||!popup.hidden)return;
       stillRequest?.abort();
       const job=stillRequest=new AbortController();
       still.textContent=p.title||address.value;
@@ -596,13 +596,19 @@
     function mount(){
       if(!positionBrowser)return;
       const p=current(),rect=screen.getBoundingClientRect();
-      const show=active()&&popup.hidden&&hint.hidden&&p?.surface&&rect.width&&rect.height&&!panel.inert;
+      const tracking=panel.classList.contains("ce-tracking");
+      const moving=panel.getAnimations?.().some(a=>a.transitionProperty==="transform"&&a.playState==="running");
+      const sliding=!host.hidden&&!document.hidden&&(tracking||moving);
+      const show=(active()&&!panel.inert||sliding)&&popup.hidden&&hint.hidden&&p?.surface&&!p.sleeping&&rect.width&&rect.height;
       const fraction=(v,n)=>Math.round(10000*Math.min(1,Math.max(0,v/n)));
-      const x=fraction(rect.left,innerWidth),y=fraction(rect.top,innerHeight);
-      const args=show?[p.surface,watching(),picking,x,y,fraction(rect.right,innerWidth)-x,fraction(rect.bottom,innerHeight)-y]:["",true,false,0,0,0,0];
+      // Animate the same full-width viewport. Clipping its width to the
+      // visible strip on every frame forces Chromium to reflow and clear.
+      const x=Math.sign(rect.left)*fraction(Math.abs(rect.left),innerWidth),y=fraction(rect.top,innerHeight);
+      const args=show?[p.surface,watching()||sliding,picking&&!sliding,x,y,fraction(rect.width,innerWidth),fraction(rect.bottom,innerHeight)-y]:["",true,false,0,0,0,0];
       // Posting to Android does not confirm delivery. Reconcile on each
       // visible list refresh. The native panel skips unchanged placements.
       positionBrowser(...args);
+      if(sliding&&moving)reposition();
     }
     function reposition(){
       if(!positionBrowser)return;
@@ -614,7 +620,7 @@
         const [,surface,x,y]=value.split(":");
         if(current()?.surface===surface)pickAt({x:Number(x),y:Number(y),relative:true});
       };
-      panel.addEventListener("transitionend",reposition);
+      for(const event of ["transitionrun","transitionend","transitioncancel"])panel.addEventListener(event,reposition);
       window.addEventListener("resize",reposition);
       window.addEventListener("pagehide",()=>{
         cancelAnimationFrame(placementFrame);
@@ -627,11 +633,58 @@
       const failed=stage==="unavailable"||stage==="failed";
       hint.replaceChildren(el("strong","",failed?t("浏览器启动失败","Browser unavailable"):t("正在启动浏览器…","Starting browser…")));
     }
+    const changing=new Set();
+    async function setSleep(id,sleeping,select=false){
+      const page=items.find(p=>p.tab===id);
+      if(!page||changing.has(id))return;
+      if(select){quiet=Date.now()+1600;choose(id);render();}
+      if(!!page.sleeping===sleeping){schedule(0);return;}
+      changing.add(id);
+      const view=epoch;
+      revision++;
+      if(id===selected){setPicking(false);cancelFrame();endStream();}
+      try{
+        const r=await bounded(request({...target(page),action:sleeping?"sleep":"wake"}),6500);
+        if(!active()||view!==epoch)return;
+        if(r.error||!r.tabs){notify(messages[r.error]||messages.unavailable);return;}
+        revision++;
+        accept(r);
+      }catch{if(active()&&view===epoch)notify(messages.unavailable);}
+      finally{changing.delete(id);if(active())schedule(0);}
+    }
+    let cancelTabHold=()=>{};
+    function tabActions(group,b,id){
+      let timer,down,held=false;
+      const cancel=()=>{clearTimeout(timer);down=null;};
+      const menu=()=>{
+        cancel();
+        const page=items.find(p=>p.tab===id);
+        if(!active()||!popup.hidden||!page||!b.isConnected)return;
+        held=true;
+        const sleep=!page.sleeping;
+        const label=sleep?t("休眠标签页","Sleep tab"):t("唤醒标签页","Wake tab");
+        sheet(page.title||t("新标签","New tab"),btn(label,()=>{dismiss();void setSleep(id,sleep);}));
+      };
+      b.onpointerdown=e=>{
+        cancelTabHold();held=false;
+        if(e.button!==0||e.isPrimary===false)return;
+        down=e;cancelTabHold=cancel;timer=setTimeout(menu,440);
+      };
+      b.onpointermove=e=>{
+        if(down&&Math.hypot(down.clientX-e.clientX,down.clientY-e.clientY)>9)cancel();
+      };
+      b.onpointerup=b.onpointercancel=b.onlostpointercapture=b.onpointerleave=cancel;
+      b.oncontextmenu=e=>{e.preventDefault();menu();};
+      group.onclick=e=>{
+        if(held){held=false;e.preventDefault();return;}
+        void setSleep(id,false,true);
+      };
+    }
     function render(){
       const p=current();
       const engine=active()&&engineStatus ? engineStatus() : "ready";
       const ready=state==="ready"&&engine==="ready";
-      const structure=JSON.stringify(items.map(v=>[v.tab,v.title,v.writer,v.grants.length,v.control]));
+      const structure=JSON.stringify(items.map(v=>[v.tab,v.title,v.writer,v.grants.length,v.control,!!v.sleeping]));
       const changed=tabs.dataset.active!==selected;
       const resized=tabs.dataset.state!==structure;
       const oldButton=resized&&tabs.querySelector('[aria-pressed=true]');
@@ -644,10 +697,12 @@
           const group=el("div","ce-b-tab");
           group.dataset.tab=v.tab;
           const title=v.title||t("新标签","New tab");
-          group.onclick=()=>{quiet=Date.now()+1600;choose(v.tab);render();schedule(0);};
+          group.classList.toggle("sleeping",!!v.sleeping);
           const b=btn(title,null,title);
           b.dataset.tab=v.tab;
-          b.classList.toggle("shared",!!v.grants.length);
+          b.setAttribute("aria-haspopup","dialog");
+          if(v.sleeping)b.setAttribute("aria-label",title+t("，已休眠",", sleeping"));
+          tabActions(group,b,v.tab);
           const remove=btn("",e=>{e.stopPropagation();void closeTab(v.tab);},t("关闭标签","Close tab")+" · "+title);
           remove.disabled=watching(v);
           symbol(remove,"M6 6l12 12M18 6L6 18");
@@ -666,7 +721,7 @@
         }
         if(changed||keepVisible)revealTab();
       }
-      const locked=watching(p);
+      const locked=watching(p)||!!p?.sleeping;
       if(locked&&!ime.readOnly){
         focusTicket++;canvas.onpointercancel();ime.blur();address.blur();draft=false;awaiting=null;
       }
@@ -676,7 +731,7 @@
       forward.disabled=locked||!p?.canForward||!!navigation||!!p?.loading;
       refresh.disabled=locked||!p;
       share.hidden=!p;footer.hidden=!ready&&!panel.classList.contains("ce-browser-full");
-      pick.disabled=!p;ua.disabled=!p||locked;bookmark.disabled=!p||!/^https?:/.test(p.url);
+      pick.disabled=!p||!!p.sleeping;ua.disabled=!p||locked;bookmark.disabled=!p||!/^https?:/.test(p.url);
       if(awaiting&&p&&(p.version!==awaiting.version||p.url!==awaiting.url)){draft=false;awaiting=null;}
       if(!draft&&document.activeElement!==address)address.value=p&&p.url!=="about:blank"?new URL(p.url).host:"";
       const saved=!!p&&library.books.some(row=>row.url===p.url);
@@ -693,14 +748,17 @@
         refresh.title=label;refresh.setAttribute("aria-label",label);
         symbol(refresh,loading?"M6 6l12 12M18 6L6 18":"M20 5v6h-6M20 11a8 8 0 1 0-1 5");
       }
-      hint.hidden=!!p&&p.url!=="about:blank"&&!p.dialog&&!p.failed;
+      hint.hidden=!!p&&!p.sleeping&&p.url!=="about:blank"&&!p.dialog&&!p.failed;
       if(showing&&(showing!==p?.version||shownLayout!==p?.layout)){
         endStream();dropFrame();canvas.onpointercancel();marker.hidden=true;
         if(!p||p.url!==paintedUrl)showing="";
         validated=false;previous="";canvas.style.pointerEvents="none";
       }
       frame.hidden=!hint.hidden||!showing;
-      if(!hint.hidden && engine!=="ready"){
+      if(p?.sleeping){
+        delete hint.dataset.engine;
+        hint.replaceChildren(btn(t("唤醒标签页","Wake tab"),()=>setSleep(p.tab,false)));
+      }else if(!hint.hidden && engine!=="ready"){
         preparation(engine);
       }else if(!hint.hidden){
         delete hint.dataset.engine;
@@ -728,8 +786,8 @@
       }
       share.title=groups.join("、")||share.textContent;
       restoreView(p);
-      details.textContent=locked?(p.active?t("AI 操作中","AI active"):t("AI 控制","AI control")):p.paused?t("我已接手","In control"):p.writer?t("手动","Manual"):a?t("最近操作","Last action"):t("仅查看","View only");
-      details.hidden=!a&&!p.paused&&!locked;
+      details.textContent=watching(p)?(p.active?t("AI 操作中","AI active"):t("AI 控制","AI control")):p.paused?t("我已接手","In control"):p.writer?t("手动","Manual"):a?t("最近操作","Last action"):t("仅查看","View only");
+      details.hidden=!a&&!p.paused&&!watching(p);
       details.disabled=!a;
       details.onclick=()=>sheet(p.active?t("正在操作","Active"):t("最近操作","Last activity"),
         el("p","",identity),el("small","",new Date(a.time).toLocaleTimeString()+" · "+(actions[a.op]||a.op)),
@@ -738,7 +796,7 @@
       takeover.title=p.paused?t("允许 AI 操作","Allow AI input"):t("仅我可以操作，AI 仍可查看","Keep AI in read-only mode");
       takeover.hidden=!p.writer&&!p.paused;
       takeover.setAttribute("aria-label",takeover.textContent);
-      takeover.classList.toggle("ce-b-active",locked);
+      takeover.classList.toggle("ce-b-active",watching(p));
       share.setAttribute("aria-pressed",String(!!p.grants.length));
       if(focusPage&&focusPage.version!==p.version)ime.blur();
       if(p.pending&&p.pending!==pending&&popup.hidden){
@@ -782,12 +840,14 @@
       if(!current())choose(items[0]?.tab||"");
       if(follow){
         const latest=items.filter(p=>p.last?.time>lastActivity).sort((a,b)=>b.last.time-a.last.time)[0];
-        if(latest){lastActivity=latest.last.time;
+        if(latest&&!latest.sleeping){lastActivity=latest.last.time;
           if(active()&&!gesture&&!focusPage&&popup.hidden&&!current()?.paused&&document.activeElement!==address&&Date.now()>quiet)choose(latest.tab);}
       }
       render();
     }
     const messages={
+      busy:t("标签页正在操作中，请稍后重试","Tab busy. Try again shortly"),
+      sleeping:t("请先唤醒标签页","Wake the tab first"),
       aiControl:t("请先接手再操作","Take control first"),
       bookError:t("书签暂时不可用，请重试","Bookmarks unavailable. Try again."),
       bookChanged:t("书签已变化，请重新打开","Bookmark changed. Reopen it."),
@@ -1108,11 +1168,11 @@
       const job=inflight=new AbortController();
       const fetchFrame=data=>bounded(request(data,job.signal),data.action==="frame"?2800:1800,job.signal);
       const serial=revision,view=epoch,p=current();
-      const capture=p&&p.url!=="about:blank"&&!p.dialog&&!p.failed;
+      const capture=p&&!p.sleeping&&p.url!=="about:blank"&&!p.dialog&&!p.failed;
       let delay=capture?12:p?.loading?90:1100;
       try{
         const size=viewport();
-        if(p&&!p.dialog&&size.width&&p.width&&p.height){
+        if(p&&!p.sleeping&&!p.dialog&&size.width&&p.width&&p.height){
           const expected=p.mode==="desktop"||p.mode==="custom"&&p.width===1280?1280:size.width;
           if(p.dpr!==size.dpr||p.width!==expected||Math.abs(p.height-Math.round(size.height*expected/size.width))>1){
             if(Date.now()<resizeUntil){delay=resizeUntil-Date.now();return;}
@@ -1462,6 +1522,7 @@
       }
     };
     function update(){
+      cancelTabHold();
       setPicking(false);
       resetFeedback();cancelAnimationFrame(rateSample);rateSample=0;measuredHz=0;
       cancelFrame();cool();endStream();clearTimeout(timer);clearTimeout(expire);epoch++;watch();
@@ -1483,7 +1544,7 @@
     }
     document.addEventListener("visibilitychange",update);
     window.addEventListener("ce:display-rate",measureRate);
-    return {visible(value){if(visible!==value){visible=value;update();}},
+    return {reposition,visible(value){if(visible!==value){visible=value;update();}},
       back(){
         if(!visible)return false;
         if(!popup.hidden){outside();return true;}

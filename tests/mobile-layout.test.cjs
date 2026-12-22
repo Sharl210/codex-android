@@ -106,6 +106,8 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   assert.equal(await run('getComputedStyle(paper.querySelector("span")).color'),"rgb(39, 90, 161)");
   assert.equal(await run('getComputedStyle(paper.querySelector("span")).userSelect==="none"'),true);
   assert.equal(await run('paper.dispatchEvent(new Event("selectstart",{bubbles:true,cancelable:true}))'),false);
+  const spacing=await run('[paper,document.querySelector(".xterm-rows")].map(e=>getComputedStyle(e).letterSpacing)');
+  assert.equal(spacing[0],spacing[1]);
   const pos=await run('paper.style.transform');
   await run('touch("touchmove",209);new Promise(r=>requestAnimationFrame(()=>r(true)))');
   assert.notEqual(await run('paper.style.transform'),pos);
@@ -135,6 +137,9 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     await new Promise(requestAnimationFrame);
   })()`);
   await waitFor('packets.some(p=>p.type==="scrollback")');
+  assert.equal(await run('paper.hidden'),true,"live rendering remains until SSH history arrives");
+  await run('touch("touchend")');
+  await pause(70);
   await run('emit("scrollback",{request:packets.findLast(p=>p.type==="scrollback").request,rows:Array(100).fill("\\x1b[31mretained output\\x1b[0m"),pane:"%1",offset:0,size:100})');
   await waitFor('!paper.hidden&&paper.textContent.includes("retained output")');
   const displacement=await run(`[...paper.children].find(e=>e.textContent.includes("live rows")).getBoundingClientRect().top-document.querySelector(".xterm-screen").getBoundingClientRect().top`);

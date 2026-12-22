@@ -194,7 +194,7 @@ public final class AndroidBridge {
     public boolean positionBrowser(String token,String id,boolean locked,boolean pick,int x,int y,int w,int h){
         MainActivity host=MainActivity.activeActivity;
         if(host==null||!isAuthorized(token)||id==null||!id.isEmpty()&&!id.matches("ce-[a-f0-9-]{36}")||
-            Math.min(Math.min(x,y),Math.min(w,h))<0||(long)x+w>10000||(long)y+h>10000)return false;
+            Math.abs((long)x)>10000||y<0||w<0||w>10000||h<0||(long)y+h>10000)return false;
         mainHandler.post(()->{
             if(isAuthorized(token)&&host==MainActivity.activeActivity)host.positionBrowser(id,locked,pick,x,y,w,h);
         });

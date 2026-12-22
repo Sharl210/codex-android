@@ -22,7 +22,7 @@ public final class ChromiumPanel extends FrameLayout {
     private ViewGroup manager;
     private Object window, tracker;
     private boolean ready, disposed, switching, blocked=true, pick;
-    private boolean forwardingTouch, pickingTouch;
+    private boolean forwardingTouch, pickingTouch, parked;
     private String wanted="";
 
     private static Class<?> type(String name) throws Exception {
@@ -47,6 +47,7 @@ public final class ChromiumPanel extends FrameLayout {
         activity=a;signal=callback;
         setVisibility(INVISIBLE);
         setFocusableInTouchMode(true);
+        setMotionEventSplittingEnabled(false);
         try {
             // Resolve before the asynchronous launcher can fail outside this try block.
             if (android.os.Build.VERSION.SDK_INT >= 37) {
@@ -59,7 +60,9 @@ public final class ChromiumPanel extends FrameLayout {
             Class<?> cmd=type("base.CommandLine");
             if(!(boolean)call(cmd,"isInitialized"))
                 call(cmd,"init",(Object)new String[]{"codex","--remote-debugging-socket-name="+SOCKET,
-                    "--disable-geolocation","--renderer-process-limit=3","--disable-background-networking"});
+                    "--disable-geolocation","--renderer-process-limit=3","--disable-background-networking",
+                    "--disable-background-timer-throttling","--disable-renderer-backgrounding",
+                    "--disable-background-media-suspend"});
             call(type(CONTENT+"DeviceUtils"),"updateDeviceSpecificUserAgentSwitch",activity);
             call(call(type("base.library_loader.LibraryLoader"),"getInstance"),"ensureInitialized");
             manager=(ViewGroup)type("content_shell.ShellManager").getConstructor(
@@ -121,6 +124,8 @@ public final class ChromiumPanel extends FrameLayout {
             String key=url.substring(url.indexOf('#')+1);
             if(tabs.get(key)==shell)return;
             if(tabs.containsKey(key)){call(shell,"close");return;}
+            Object gestures=call(type(CONTENT+"GestureListenerManager"),"fromWebContents",contents);
+            call(gestures,"updateMultiTouchZoomSupport",true);
             tabs.put(key,shell);
             shell.findViewById(0x7f010232).setVisibility(GONE);
             // A new Shell can expose its pending URL before its renderer can run
@@ -147,6 +152,15 @@ public final class ChromiumPanel extends FrameLayout {
             while(it.hasNext())if((boolean)call(it.next(),"isDestroyed"))it.remove();
             View target=tabs.get(wanted),current=(View)call(manager,"getActiveShell");
             if(target==null){
+                // Slide the last live surface out of the hit area. Hiding its
+                // WebContents pauses video and recreates the SurfaceView on return.
+                if(wanted.isEmpty()&&current!=null&&tabs.containsValue(current)&&getVisibility()==VISIBLE){
+                    parked=true;
+                    setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+                    setTranslationX(-Math.max(getResources().getDisplayMetrics().widthPixels,getRootView().getWidth())-getWidth());
+                    return;
+                }
+                parked=false;
                 if(current!=null)visibility(current,false);
                 setVisibility(INVISIBLE);
                 return;
@@ -158,6 +172,9 @@ public final class ChromiumPanel extends FrameLayout {
                     invoke(manager,"showShell",target);
                 }finally{switching=false;}
             }
+            parked=false;
+            setTranslationX(0);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_AUTO);
             target.setVisibility(VISIBLE);
             setVisibility(VISIBLE);
             visibility(target,true);
@@ -178,10 +195,18 @@ public final class ChromiumPanel extends FrameLayout {
         boolean nextPick=!hidden&&selecting;
         boolean nextBlocked=hidden||ai||nextPick;
         boolean sameInput=surface.equals(wanted)&&blocked==nextBlocked&&pick==nextPick;
+        if(sameInput&&bounds!=null&&getLayoutParams() instanceof LayoutParams&&getVisibility()==VISIBLE&&
+                surface.equals(wanted)&&!parked&&bounds.width==getWidth()&&bounds.height==getHeight()&&
+                bounds.topMargin==((LayoutParams)getLayoutParams()).topMargin){
+            LayoutParams previous=(LayoutParams)getLayoutParams();
+            int offset=bounds.leftMargin-previous.leftMargin;
+            bounds.leftMargin=previous.leftMargin;
+            setTranslationX(offset);
+        }
         boolean sameSize=sameBounds(bounds);
         int focus=nextBlocked?FOCUS_BLOCK_DESCENDANTS:FOCUS_AFTER_DESCENDANTS;
         if(sameInput&&sameSize&&getDescendantFocusability()==focus&&
-                getVisibility()==(hidden?INVISIBLE:VISIBLE))return;
+                (hidden?parked||getVisibility()==INVISIBLE:!parked&&getVisibility()==VISIBLE))return;
         if(!sameInput){
             // Never leave a press in Chromium or deliver the tail of it to a new tab.
             if(forwardingTouch){
@@ -205,6 +230,7 @@ public final class ChromiumPanel extends FrameLayout {
     }
     @Override public boolean dispatchTouchEvent(MotionEvent e){
         int action=e.getActionMasked();
+        if(action==MotionEvent.ACTION_POINTER_DOWN)pickingTouch=false;
         if(action==MotionEvent.ACTION_DOWN){
             forwardingTouch=!blocked;
             pickingTouch=pick;
@@ -216,6 +242,7 @@ public final class ChromiumPanel extends FrameLayout {
         }
         if(report&&getWidth()>0&&getHeight()>0)
             signal.accept("pick:"+wanted+":"+e.getX()/getWidth()+":"+e.getY()/getHeight());
+        if(forward&&action==MotionEvent.ACTION_POINTER_DOWN)requestDisallowInterceptTouchEvent(true);
         return !forward||super.dispatchTouchEvent(e);
     }
     @Override public boolean dispatchGenericMotionEvent(MotionEvent e){
