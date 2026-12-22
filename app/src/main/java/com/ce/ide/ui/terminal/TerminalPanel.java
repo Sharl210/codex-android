@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.widget.*;
 import com.ce.ide.ssh.Ssh;
+import com.ce.ide.ssh.Linux;
 import com.ce.ide.core.RootProtection;
 import com.ce.ide.ssh.TerminalTransfers;
 import org.json.JSONArray;
@@ -1289,7 +1290,7 @@ public final class TerminalPanel {
         if("exec".equals(verb)||"result".equals(verb))return RemoteJob.invoke(c,request,args);
         if("list".equals(verb)){
             JSONArray hosts;
-            try{hosts=Ssh.hosts(c,request);}catch(Exception unavailable){hosts=new JSONArray();}
+            try{hosts=Ssh.hosts(c,request);}catch(Exception unavailable){hosts=new JSONArray().put(Linux.entry());}
             JSONObject result=new JSONObject().put("hosts",hosts);
             return onUi(()->{
                 check(process,request);
@@ -1302,7 +1303,8 @@ public final class TerminalPanel {
             File project=validatedWorkspace(c,request.getString("cwd"));
             String hostId=args.optString("host");
             JSONObject server=null;
-            if(!hostId.isEmpty()){
+            if("linux".equals(hostId))server=Linux.entry().put("cwd",args.optString("cwd"));
+            else if(!hostId.isEmpty()){
                 JSONArray hosts=Ssh.hosts(c,request);
                 for(int i=0;i<hosts.length();i++){
                     JSONObject entry=hosts.getJSONObject(i);

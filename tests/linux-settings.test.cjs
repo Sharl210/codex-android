@@ -16,7 +16,7 @@ test("Linux settings use the page header and unwind the editor, page and list in
   w.fetch=async()=>({ok:true,json:async()=>({})});
   w.AndroidBridge={remoteFilesAuth(token,id,json){
     calls.push(JSON.parse(json));
-    w.__ceOnPluginOpDone(id,{storage:128,pss:123,processes:2,sampled:2,sessions:{},env:{HOME:"/root"},
+    w.__ceOnPluginOpDone(id,{storage:102174720,storagePartial:calls.length===1,pss:14050918,processes:2,sampled:2,sessions:{},env:{HOME:"/root"},
       cwd:"/work",packages:[["bash","5","arm64",1200]],count:1});
     return true;
   }};
@@ -41,11 +41,16 @@ test("Linux settings use the page header and unwind the editor, page and list in
   assert.equal($(".ce-sub-hdr > span:nth-child(2)").textContent,"Linux 沙盒");
   assert.equal($(".ce-linux-reset").textContent,"重置沙盒");
   assert.equal($("#ce-dialog-backdrop.open"),null);
+  assert.equal($(".ce-linux-stats strong").textContent,"97.4 MiB");
+  assert.equal($(".ce-linux-stats > div:last-child strong").textContent,"13.4 MiB");
+  assert.equal($(".ce-linux-stats strong + small").textContent,"仅计可读部分");
+  assert.equal($(".ce-linux-stats strong + small").hidden,false);
   assert.equal(calls.length,1);
   assert.equal(calls[0].op,"linuxSettings");
   $(".ce-sub-hdr .ce-linux-refresh").click();await tick();
   assert.equal(calls.at(-1).refresh,true);
   assert.equal(calls.length,2);
+  assert.equal($(".ce-linux-stats strong + small").hidden,true);
   page.scrollTop=101;
   $(".ce-linux-var").click();
   assert.equal($(".ce-linux form").hidden,false);

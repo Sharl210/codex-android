@@ -719,9 +719,10 @@ const processMonitor = require("./process-monitor.cjs").monitor({
   }
 });
 const accountId = () => require("./tool-host.cjs").account(CODEX_DIR);
+const terminalHost=require("./terminal.cjs")({auth:configCap,session:async id=>await workbenchSessions.get(id)||workbenchAgents.lookup(id)});
 const toolRegistry = new Map([
   ["android_automations",require("./automation-mcp.cjs")(workbenchAutomations)],
-  ["android_terminal",require("./terminal.cjs")({auth:configCap,session:async id=>await workbenchSessions.get(id)||workbenchAgents.lookup(id)})],
+  ["android_terminal",terminalHost],
 ]);
 const browserHost=require("./browser-host.cjs").createBrowserHost({
   directory:CODEX_DIR,registry:toolRegistry,socket:chromiumSocket,surfaceCache,
@@ -2064,7 +2065,7 @@ server.on("upgrade", (req, socket) => {
             const targetId = pkt.panelId || panelId;
             const panel = shim.getPanels().get(targetId);
             if (panel && panel.webview && pkt.message) {
-              panel.webview._receiveFromClient(pkt.message);
+              panel.webview._receiveFromClient(terminalHost.forTurn(pkt.message));
             }
           } catch (_) {}
         },

@@ -979,7 +979,7 @@ function create(options) {
     });
     }finally{if(p.active===activity)p.active=null;}
   }
-  return {tools,ui,call,stop,version:"26.51215.36",localCookie(a){
+  return {tools,ui,call,stop,version:"26.51215.37",localCookie(a){
     if(!["cookieDetail","removeCookie","editCookie"].includes(a.action))throw Error("Invalid operation");
     return siteCookies(a);
   }};

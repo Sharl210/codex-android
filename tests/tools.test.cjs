@@ -175,6 +175,13 @@ test("terminal tool adapter: persistent local PTY and one-shot job contract",{sk
   const agent=require("../core/host/terminal.cjs")({session:async()=>null,send:async request=>{
     const {verb,args}=request;
     assert.equal(request.thread,"A");
+    if(args.host==="linux"){
+      assert.equal(args.cwd,"/work");
+      if(verb==="open")return {tab:2};
+      assert.equal(verb,"exec");
+      assert.equal(args.command,"pwd");
+      return {job:"linux-test"};
+    }
     if(verb==="list")return {tabs:child?[1]:[]};
     if(verb==="open"){
       child=spawn("script",["-qefc","/bin/sh","/dev/null"],{cwd:context.workspace,env:{PATH:"/usr/bin:/bin",PS1:"$ "}});
@@ -229,9 +236,28 @@ test("terminal tool adapter: persistent local PTY and one-shot job contract",{sk
   assert.equal(queued.queued,true);
   assert.equal((await call("transfer_status",{id:queued.id})).state,"completed");
   await assert.rejects(call("transfer",{direction:"invalid",device:"file",linux:"/work/file"}));
+  assert.equal((await call("linux_sandbox_open",{cwd:"/work"})).tab,2);
+  assert.equal((await call("linux_sandbox_exec",{cwd:"/work",command:"pwd"})).job,"linux-test");
+  await assert.rejects(call("linux_sandbox_exec",{command:"pwd",host:"fixture"}),/Invalid/);
+  await assert.rejects(call("linux_sandbox_open",{cwd:"relative"}),/absolute/);
   const j=await call("exec",{host:"fixture",command:"test-output"});
   assert.deepEqual(await call("result",j),{stdout:"ordinary",stderr:"diagnostic"});
   assert.deepEqual(seen,new Set(agent.tools.map(t=>t.name)));
+});
+
+test("sandbox discovery preserves project context and only augments local turns",()=>{
+  const agent=require("../core/host/terminal.cjs")({});
+  const request={method:"turn/start",params:{threadId:"A",additionalContext:{project:{kind:"application",value:"project"}}}};
+  const packet={type:"mcp-request",hostId:"local",request};
+  const turn=agent.forTurn(packet);
+  const extra=turn.request.params.additionalContext;
+  assert.equal(extra.project.value,"project");
+  assert.equal(extra.ce_android_terminals.kind,"application");
+  assert.match(extra.ce_android_terminals.value,/terminal_list.*terminal_linux_sandbox_exec/);
+  assert.deepEqual(agent.forTurn(turn),turn);
+  assert.equal(request.params.additionalContext.ce_android_terminals,undefined);
+  for(const msg of [{...packet,hostId:"remote"},{...packet,request:{...request,method:"thread/start"}}])
+    assert.equal(agent.forTurn(msg),msg);
 });
 
 test("sandbox CLI and terminal tool preserve both transfer directions and conversation scope",async()=>{

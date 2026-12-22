@@ -9,7 +9,7 @@ const {createInterface}=require("node:readline");
 const {once}=require("node:events");
 const {createToolHost,configure}=require("../core/host/tool-host.cjs");
 
-async function main(deferStart) {
+async function main(deferStart,readOnly=false) {
   let pendingStart,waitingForStart=false;
   function deliverStart() {
     if(!waitingForStart||!pendingStart)return;
@@ -18,9 +18,9 @@ async function main(deferStart) {
     waitingForStart=false;
   }
   const home=fs.mkdtempSync(path.join(require("node:os").tmpdir(),"ce-test-"));
-  const requests=[],notifications=[],sent=[],acted=[];
+  const requests=[],notifications=[],sent=[],acted=[],contexts=[];
   const registry=new Map([
-    ["android_terminal",require("../core/host/terminal.cjs")({send:async request=>{acted.push(request);return {tabs:[]};}})],
+    ["android_terminal",require("../core/host/terminal.cjs")({send:async request=>{acted.push(request);return request.verb==="list"?{tabs:[],hosts:[{id:"linux"}]}:{job:"fixture",host:request.args.host};}})],
     ["android_automations",require("../core/host/automation-mcp.cjs")(()=>[])],
   ]);
   const tools=createToolHost({registry,session:async()=>({workspace:home}),accountId:()=>"test",
@@ -50,6 +50,7 @@ async function main(deferStart) {
       const names=(input.tools||[]).map(t=>t.name);
       const number=sent.length;
       if(!number)console.log(input.tools.filter(x=>x.name?.includes("android_terminal")).map(x=>[x.type,x.name,x.tools?.map(t=>t.name)]));
+      contexts.push(JSON.stringify(input.input));
       sent.push(names);
       console.log("model turn",number,names.filter(n=>/terminal|automations/.test(n)));
       const emit=event=>res.write("event: "+event.type+"\ndata: "+JSON.stringify(event)+"\n\n");
@@ -57,6 +58,8 @@ async function main(deferStart) {
       const response={id:"resp_"+number,object:"response",model:"gpt-5.4",status:"in_progress",output:[]};
       emit({type:"response.created",response});
       const item=number===0 ? {type:"function_call",id:"fc_1",namespace:"mcp__android_terminal",name:"terminal_list",arguments:"{}",call_id:"call_test1",status:"completed"}:
+        number===1 ? {type:"function_call",id:"fc_2",namespace:"mcp__android_terminal",name:"terminal_linux_sandbox_exec",
+          arguments:JSON.stringify({command:"cat /etc/debian_version"}),call_id:"call_test2",status:"completed"}:
         {type:"message",id:"m2",role:"assistant",content:[{type:"output_text",text:"done"}],status:"completed"};
       emit({type:"response.output_item.added",output_index:0,item});
       emit({type:"response.output_item.done",output_index:0,item});
@@ -80,7 +83,8 @@ async function main(deferStart) {
   const rpc=(method,params={})=>new Promise((resolve,reject)=>{
     const id=++sequence;
     pending.set(id,reply=>reply.error?reject(Error(method+" "+JSON.stringify(reply.error))):resolve(reply.result));
-    write({id,method,params});
+    const packet=registry.get("android_terminal").forTurn({type:"mcp-request",hostId:"local",request:{id,method,params}});
+    write(packet.request);
   });
   createInterface({input:child.stdout}).on("line",line=>{
     const msg=JSON.parse(line);
@@ -100,11 +104,13 @@ async function main(deferStart) {
   const run=async()=>{
     await rpc("initialize",{clientInfo:{name:"ce_test",title:"Test",version:"0.0.1"},capabilities:{experimentalApi:true}});
     write({method:"initialized"});
-    const thread=(await rpc("thread/start",{cwd:home,approvalPolicy:"never",sandbox:"read-only"})).thread;
+    const thread=(await rpc("thread/start",{cwd:home,approvalPolicy:"never",sandbox:readOnly?"read-only":"danger-full-access"})).thread;
     const status=await rpc("mcpServerStatus/list");
     console.log(status.data.map(s=>[s.name,Object.keys(s.tools||{}).length]));
     await rpc("turn/start",{threadId:thread.id,input:[{type:"text",text:"List attached terminals.",text_elements:[]}]});
     await done;
+    assert.match(contexts[0],/terminal_linux_sandbox_exec/);
+    assert.match(contexts[0],/Linux 沙盒/);
     const parent=thread.id;
     const latest=(await rpc("thread/turns/list",{threadId:parent,limit:1,sortDirection:"desc",itemsView:"full"})).data[0];
     const opts={threadId:parent,cwd:home,runtimeWorkspaceRoots:[home],threadSource:"side_chat",
@@ -118,6 +124,7 @@ async function main(deferStart) {
     await rpc("turn/start",{threadId:side.id,input:[{type:"text",text:"Check side chat.",text_elements:[]}]});
     await answer;
     assert.equal(notifications.at(-1)[1],"agentMessage");
+    assert.match(contexts.at(-1),/terminal_linux_sandbox_open/);
     const saved=(await rpc("thread/fork",{...opts,threadSource:"user",ephemeral:false})).thread;
     assert.equal(saved.ephemeral,false);
     assert.notEqual(saved.id,side.id);
@@ -133,10 +140,18 @@ async function main(deferStart) {
     const terminal=status.data.find(s=>s.name==="android_terminal");
     assert(terminal,"android_terminal not registered");
     assert.deepEqual(Object.keys(terminal.tools||{}).sort(),[
-      "terminal_close","terminal_exec","terminal_input","terminal_key","terminal_list","terminal_open",
+      "terminal_close","terminal_exec","terminal_input","terminal_key","terminal_linux_sandbox_exec","terminal_linux_sandbox_open","terminal_list","terminal_open",
       "terminal_read","terminal_result","terminal_run","terminal_transfer","terminal_transfer_status","terminal_wait"
     ]);
-    assert.equal(acted.length,1);
+    if(readOnly){
+      assert.equal(acted.length,1);
+      assert.match(contexts[2],/requires approval/);
+    }else{
+      assert.equal(acted.length,2);
+      assert.equal(acted[1].thread,thread.id);
+      assert.equal(acted[1].verb,"exec");
+      assert.deepEqual(acted[1].args,{host:"linux",command:"cat /etc/debian_version"});
+    }
     assert.equal(acted[0].thread,thread.id);
     assert.equal(acted[0].verb,"list");
   };
@@ -150,4 +165,4 @@ async function main(deferStart) {
     fs.rmSync(home,{recursive:true,force:true});
   }
 }
-main(false).then(()=>main(true)).catch(e=>{console.error(e.message);process.exitCode=1;});
+main(false).then(()=>main(true)).then(()=>main(false,true)).catch(e=>{console.error(e.message);process.exitCode=1;});

@@ -13,7 +13,7 @@ public final class Linux {
 
     static Intent target(Context context){return new Intent(context,LinuxService.class);}
 
-    static JSONObject entry()throws Exception{
+    public static JSONObject entry()throws Exception{
         return new JSONObject().put("id","linux").put("name","Linux 沙盒").put("identity","debian-13")
             .put("dir","/work").put("sandbox",true).put("installed",true);
     }

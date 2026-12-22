@@ -2216,7 +2216,8 @@
         optionNode(col,"small",label);
         return optionNode(col,"strong","—");
       }
-      const disk=metric(tr("占用空间","Storage")),ram=metric(tr("运行内存 · PSS","Memory · PSS"));
+      const disk=metric(tr("存储占用","Storage")),ram=metric(tr("运行内存 · PSS","Memory · PSS"));
+      const diskNote=optionNode(disk.parentElement,"small");
       const details=optionNode(dashboard,"details");
       const count=optionNode(details,"summary");
       const search=optionNode(details,"input");
@@ -2303,7 +2304,11 @@
       function render(data){
         model=data;
         dashboard.hidden=false;
-        disk.textContent=size(data.storage);ram.textContent=size(data.pss);
+        const measured=Number.isFinite(data.storage)&&data.storage>0;
+        disk.textContent=measured?size(data.storage):tr("暂不可用","Unavailable");
+        diskNote.hidden=measured&&!data.storagePartial;
+        diskNote.textContent=measured?tr("仅计可读部分","Readable files only"):tr("请点右上角刷新","Tap refresh to retry");
+        ram.textContent=size(data.pss);
         status.textContent="Debian 13 · "+data.processes+tr(" 个进程"," processes")+
           (data.sampled<data.processes?tr(" · 部分内存不可读"," · Partial PSS"):"");
         count.textContent=tr("已安装软件包","Installed packages")+" · "+(data.count??"—");

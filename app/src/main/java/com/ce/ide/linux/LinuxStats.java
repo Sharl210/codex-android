@@ -11,11 +11,12 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
 final class LinuxStats {
     static final String DEFAULTS="HOME=/root\nLANG=C.UTF-8\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nSHELL=/bin/bash\nTERM=xterm-256color\nTMPDIR=/tmp\n";
-    private long measured,storage=-1;
+    private long measured;
+    private Usage storage;
     private String stamp="";
     private JSONArray packages;
 
-    synchronized void clear(){measured=0;storage=-1;stamp="";packages=null;}
+    synchronized void clear(){measured=0;storage=null;stamp="";packages=null;}
 
     static void replace(Path dest,String text)throws IOException{
         Path tmp=Files.createTempFile(dest.getParent(),".ce-",null);
@@ -84,12 +85,60 @@ final class LinuxStats {
         return result;
     }
 
-    private static long usage(Path home)throws Exception{
-        Process child=new ProcessBuilder("/system/bin/du","-sk",home.toString()).redirectError(new File("/dev/null")).start();
-        try(BufferedReader in=new BufferedReader(new InputStreamReader(child.getInputStream()))){
-            String row=in.readLine();
-            return child.waitFor()==0&&row!=null?Long.parseLong(row.split("\\s+")[0])*1024:-1;
-        }finally{child.destroy();}
+    static final class Usage {
+        long bytes;
+        boolean partial;
+
+        static Usage fromDu(String row,int code){
+            if(row==null)return null;
+            try{
+                long kib=Long.parseLong(row.trim().split("\\s+",2)[0]);
+                if(kib<=0||kib>Long.MAX_VALUE/1024)return null;
+                Usage result=new Usage();
+                result.bytes=kib*1024;
+                result.partial=code!=0;
+                return result;
+            }catch(NumberFormatException e){return null;}
+        }
+
+        // st_blocks uses 512-byte units, even on devices with 4 or 16 KiB pages.
+        static Usage scan(Path home){
+            Usage result=new Usage();
+            Set<String> links=new HashSet<>();
+            Deque<Path> dirs=new ArrayDeque<>();
+            dirs.push(home);
+            while(!dirs.isEmpty()){
+                Path dir=dirs.pop();
+                try{
+                    android.system.StructStat root=android.system.Os.lstat(dir.toString());
+                    if(!android.system.OsConstants.S_ISDIR(root.st_mode)){result.partial=true;continue;}
+                    result.bytes+=root.st_blocks*512L;
+                    try(DirectoryStream<Path> files=Files.newDirectoryStream(dir)){
+                        for(Path file:files){
+                            try{
+                                android.system.StructStat st=android.system.Os.lstat(file.toString());
+                                if(android.system.OsConstants.S_ISDIR(st.st_mode))dirs.push(file);
+                                else if(st.st_nlink<=1||links.add(st.st_dev+":"+st.st_ino))result.bytes+=st.st_blocks*512L;
+                            }catch(android.system.ErrnoException e){result.partial=true;}
+                        }
+                    }
+                }catch(IOException|DirectoryIteratorException|android.system.ErrnoException e){result.partial=true;}
+            }
+            return result;
+        }
+    }
+
+    private static Usage usage(Path home)throws InterruptedException{
+        try{
+            Process child=new ProcessBuilder("/system/bin/du","-sk",home.toString()).redirectError(new File("/dev/null")).start();
+            try(BufferedReader in=new BufferedReader(new InputStreamReader(child.getInputStream()))){
+                Usage result=Usage.fromDu(in.readLine(),child.waitFor());
+                if(result!=null)return result;
+            }finally{child.destroy();}
+        }catch(IOException|SecurityException e){
+            android.util.Log.w("CodexLinux","System du unavailable",e);
+        }
+        return Usage.scan(home);
     }
 
     // Count only the dedicated service process and its descendants, not the whole app UID.
@@ -125,11 +174,11 @@ final class LinuxStats {
     synchronized JSONObject report(Path home,Path root,JSONObject req)throws Exception{
         JSONObject data=new JSONObject();
         boolean force=req.optBoolean("refresh");
-        if(force||storage<0||SystemClock.elapsedRealtime()-measured>=10000){
+        if(force||storage==null||SystemClock.elapsedRealtime()-measured>=10000){
             storage=usage(home);
             measured=SystemClock.elapsedRealtime();
         }
-        data.put("storage",storage);
+        data.put("storage",storage.bytes).put("storagePartial",storage.partial);
         Set<Integer> ids=descendants();
         long memory=0;int sampled=0;
         for(int pid:ids){

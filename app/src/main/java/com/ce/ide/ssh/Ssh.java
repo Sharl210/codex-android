@@ -159,7 +159,11 @@ public final class Ssh {
     public static JSONArray hosts(Context ctx,JSONObject id)throws Exception{
         JSONObject req=new JSONObject().put("op","hosts");
         if(id!=null)asAgent(req,id);else req.put("recovery",true);
-        return withSandbox(call(ctx,req).getJSONArray("hosts"));
+        try{return withSandbox(call(ctx,req).getJSONArray("hosts"));}
+        catch(IOException|JSONException|SecurityException failure){
+            android.util.Log.w("CeTerminal","SSH list unavailable",failure);
+            return withSandbox(new JSONArray());
+        }
     }
     static JSONArray withSandbox(JSONArray ssh)throws Exception{
         JSONArray rows=new JSONArray().put(Linux.entry());
