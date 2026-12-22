@@ -83,6 +83,12 @@ with zipfile.ZipFile(apk, "r") as z:
     if missing:
         sys.exit("[verify] FAIL missing required APK entries: %r" % missing)
 
+    for file in ("LICENSE", "NOTICE"):
+        entry = "assets/licenses/" + file
+        original = (project / file).read_bytes()
+        if not original.strip() or entry not in names or z.read(entry) != original:
+            sys.exit("[verify] FAIL missing or altered license document: " + entry)
+
     if any(name.endswith(".apk") and name.startswith("assets/") for name in names):
         sys.exit("[verify] FAIL nested application")
     for item in ("proot","loader","script","libandroid-shmem.so","libtalloc.so.2","sources.json","session.bash"):
