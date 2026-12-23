@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.41.md">本次更新</a>
+    <a href="docs/releases/v26.51215.42.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -60,11 +60,11 @@
 
 </details>
 
-## ✨ v26.51215.41
+## ✨ v26.51215.42
 
-- **直接让 AI 打开网页**　即使侧栏关闭、没有共享标签，AI 也能在内置 Chromium 里新建标签页。打开右侧「浏览器」即可查看或接手。
-- **共用内置浏览器**　移除旧版无头浏览器入口。新标签页默认供当前对话和子代理使用，原有页面的共享范围保持不变。
-- **图标跟随外观**　桌面图标和通知卡片标志支持浅色、深色和跟随系统。更改外观后返回桌面即可查看新图标。
+- **长按对话更跟手**　按住左栏的对话约 350 毫秒即可打开菜单。轻微手抖也能识别，明显上下滑动仍可滚动列表。
+- **按任务选择终端**　AI 可以分别打开真机、Linux 沙盒和 SSH 终端。手机文件与交付使用真机，编译和测试优先使用 Debian 沙盒。
+- **按名称指定服务器**　在对话中说出 SSH 管理里保存的名称，AI 可通过应用连接已授权的主机，无需在聊天中提供密码。
 
 <details>
 <summary><strong>🛠️ 源码、构建与扩展</strong></summary>

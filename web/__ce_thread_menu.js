@@ -250,6 +250,7 @@
       }
       if (!has("fork-into-local")) add(item("fork",tr("分叉","Fork"),()=>host.fork(entry)));
 
+      if (!has("archive-thread")) add(item("archive-thread",tr("归档","Archive"),()=>archive([id],false,title)));
       if (!has("delete-thread")) result.push(item("delete-thread",tr("永久删除","Permanently delete"),
         ()=>archive([id],true,title),{tone:"destructive"}));
       return result;
@@ -276,12 +277,20 @@
     };
     function show(entry,line,point) {
       popup(line,async()=>{
-        const items=await window.__ceCodexMenu.items(entry,{
-          isUnread:info(entry.id).unread || undefined,
-          onRename:safely(()=>host.rename(entry)),
-          onArchive:safely(()=>archive([entry.id],false,entry.title))
-        });
-        return extend(items,entry);
+        // Do not let late provider items move the menu under the finger.
+        let timer,items;
+        try {
+          items=await Promise.race([
+            window.__ceCodexMenu.items(entry,{
+              isUnread:info(entry.id).unread || undefined,
+              onRename:safely(()=>host.rename(entry)),
+              onArchive:safely(()=>archive([entry.id],false,entry.title))
+            }),
+            new Promise(resolve=>{timer=setTimeout(()=>resolve([]),60);})
+          ]);
+        } catch { items=[]; }
+        finally { clearTimeout(timer); }
+        return extend(Array.isArray(items)?items:[],entry);
       },point);
     }
     function more(label,build) {
@@ -415,6 +424,9 @@
     }
 
     let press=null,released=null;
+    const holdDelay=Math.min(350,host.holdTime||350);
+    const moved=(p,x,y)=>Math.hypot(x-p.x,y-p.y)>22;
+    const elapsed=(p,e)=>e.timeStamp>p.down?e.timeStamp-p.down:performance.now()-p.started;
     const trace=stage=>host.traceGesture?.(stage);
     const rows=new WeakMap();
     function cancelPress() {
@@ -486,6 +498,7 @@
     function hold(p) {
       if (press!==p || !p.line.isConnected) return;
       if(p.held)return;
+      if(p.scroll?.scrollTop!==p.scrollTop)return cancelPress();
       p.x=p.cx??p.x;p.y=p.cy??p.y;
       p.held=true;
       p.line.classList.add("ce-held");
@@ -500,10 +513,15 @@
         if (e.isPrimary===false || e.button!==0 || e.target.closest(".ce-wb-icon:not(.ce-grip)")) return;
         cancelPress();
         trace("down");released=null;
-        const p=press={...row,line,menu,started:performance.now(),x:e.clientX,y:e.clientY,pointer:e.pointerId,
+        const p=press={...row,line,menu,started:performance.now(),down:e.timeStamp,x:e.clientX,y:e.clientY,pointer:e.pointerId,
           grip:!!e.target.closest(".ce-grip"),scroll:line.closest(".ce-wb-scroll")};
-        if (e.target.closest(".ce-grip")) hold(p);
-        else p.timer=setTimeout(()=>hold(p),Math.min(390,host.holdTime||390));
+        p.scrollTop=p.scroll?.scrollTop;
+        if(e.pointerType==="touch"){
+          const target=e.target.closest("button,a,[role=button]")||line;
+          try { target.setPointerCapture(e.pointerId); } catch {}
+        }
+        if (p.grip) hold(p);
+        else p.timer=setTimeout(()=>hold(p),holdDelay);
       });
       line.addEventListener("contextmenu",e=>{
         e.preventDefault();
@@ -519,9 +537,28 @@
         }
       });
     }
+    // WebView can end pointer delivery before a touch actually scrolls the list.
+    document.addEventListener("touchstart",e=>{
+      if(e.touches.length!==1)return cancelPress();
+      if(press?.line.contains(e.target))press.touchId=e.touches[0].identifier;
+    },{capture:true,passive:true});
+    document.addEventListener("touchend",e=>{
+      const p=press;
+      if(!p?.touchOnly)return;
+      const finger=Array.from(e.changedTouches).find(t=>t.identifier===p.touchId);
+      if(!finger)return;
+      if(!p.held && elapsed(p,e)>=holdDelay && !moved(p,finger.clientX,finger.clientY))hold(p);
+      if(p.held)swallow=true;
+      cancelPress();
+    },true);
+    document.addEventListener("touchcancel",cancelPress,true);
     // A touchmove listener must be non-passive before the first scroll delta.
     document.addEventListener("touchmove",e=>{
-      if (!press?.held) return;
+      if (!press?.held) {
+        const t=e.touches[0];
+        if(press && (e.touches.length!==1 || moved(press,t.clientX,t.clientY)))cancelPress();
+        return;
+      }
       if (!e.cancelable || e.touches.length!==1) return cancelPress();
       e.preventDefault();
     },{capture:true,passive:false});
@@ -531,7 +568,7 @@
       const dy=e.clientY-p.y;
       if (!p.held) {
         p.cx=e.clientX;p.cy=e.clientY;
-        if (Math.hypot(e.clientX-p.x,dy)>18) cancelPress();
+        if (moved(p,e.clientX,e.clientY)) cancelPress();
         return;
       }
       if(!p.ghost && !p.grip){
@@ -571,6 +608,7 @@
     document.addEventListener("pointerup",e=>{
       const p=press;
       if (!p || p.pointer!==e.pointerId) return;
+      if(!p.held && elapsed(p,e)>=holdDelay && !moved(p,e.clientX,e.clientY))hold(p);
       if(p.held){
         swallow=true;
         released=p.line;
@@ -584,14 +622,17 @@
     },true);
     document.addEventListener("pointercancel",e=>{
       if(press?.pointer!==e.pointerId)return;
-      if(!press.held&&performance.now()-press.started>=350)hold(press);
+      if(!press.held && press.touchId!=null){
+        press.touchOnly=true;
+        return;
+      }
       if(press.held){
         swallow=true;trace("pointer-cancel");
         const line=released=press.line;setTimeout(()=>{if(released===line)released=null;},650);
       }
       cancelPress();
     },true);
-    document.addEventListener("pointerdown",e=>{if (!e.isPrimary) cancelPress();},true);
+    document.addEventListener("pointerdown",e=>{if (e.isPrimary===false) cancelPress();},true);
     window.addEventListener("blur",cancelPress);
     document.addEventListener("visibilitychange",cancelPress);
     function grip() {

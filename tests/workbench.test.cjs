@@ -173,6 +173,8 @@ test("press opens before release, reorder makes a full gap, cancel leaves the li
   const w=page('<section class="ce-wb-scroll"></section>');
   const doc=w.document;
   t.after(()=>w.close());
+  const captures=[];
+  w.HTMLElement.prototype.setPointerCapture=function(id){captures.push([this,id]);};
   w.eval(read("web/__ce_thread_menu.js"));
   let menu=null;
   w.__ceCodexMenu={open:v=>menu=v,items:async()=>[]};
@@ -216,6 +218,8 @@ test("press opens before release, reorder makes a full gap, cancel leaves the li
     assert.equal(opened.allowClose(),true);
     w.__ceCloseThreadActions();
   }
+  assert.equal(captures.length,40,"each touch press keeps delivering events to its row");
+  assert(captures.every(([node,id])=>node===row&&id===1));
   pointer(row,"down",70);
   pointer(row,"move",79);
   await wait(34);
@@ -236,6 +240,56 @@ test("press opens before release, reorder makes a full gap, cancel leaves the li
   pointer(row,"up",195);
   await wait(1);
   assert.deepEqual(actions.byLane("chats:/a",sessions.slice()).map(e=>e.id),["s2","s1","s3"]);
+});
+
+
+test("sidebar holds survive late delivery and unavailable providers, but not scrolling or touch cancellation",async t=>{
+  const w=page('<section class="ce-wb-scroll"><div class="ce-wb-line"><button><span>Chat</span></button></div></section>');
+  t.after(()=>w.close());
+  const doc=w.document, row=doc.querySelector("div.ce-wb-line"),target=row.querySelector("span");
+  const finger={identifier:3,clientX:15,clientY:72};
+  function touch(type){
+    const e=new w.Event("touch"+type,{bubbles:true,cancelable:true});
+    Object.assign(e,{touches:type==="start"?[finger]:[],changedTouches:[finger]});
+    target.dispatchEvent(e);
+  }
+  let menu=null,opens=0,captured,resolveItems;
+  row.querySelector("button").setPointerCapture=function(){captured=this;};
+  w.eval(read("web/__ce_thread_menu.js"));
+  w.__ceCodexMenu={open:v=>{menu=v;if(v)opens++;},items:()=>new Promise(r=>{resolveItems=r;})};
+  const actions=w.__ceCreateChatActions({locale:"zh",holdTime:15,projects:()=>[],fail:assert.fail});
+  actions.bind(row,{id:"a",workspace:"/project",title:"A"});
+  pointer(target,"down",70);touch("start");
+  assert.equal(captured,target.parentNode);
+  pointer(target,"move",89);
+  pointer(target,"cancel",89);
+  await wait(110);
+  assert.equal(opens,1);
+  assert(menu.items.some(i=>i.id==="archive-thread"));
+  assert(menu.items.some(i=>i.id==="rename-thread"));
+  touch("end");
+  assert(!actions.pressing());
+  w.__ceCloseThreadActions();
+  resolveItems([{id:"late"}]);await wait(5);
+  assert.equal(menu,null);
+  w.__ceCodexMenu.items=async()=>{throw Error("offline");};
+  pointer(target,"down",70);
+  const up=new w.Event("pointerup",{bubbles:true,cancelable:true});
+  Object.assign(up,{pointerId:1,clientX:15,clientY:72});
+  Object.defineProperty(up,"timeStamp",{value:up.timeStamp+400});
+  target.dispatchEvent(up);
+  await wait(5);
+  assert.equal(opens,2);
+  w.__ceCloseThreadActions();
+  pointer(target,"down",70);pointer(target,"move",130);
+  await wait(30);
+  pointer(target,"down",70);touch("start");pointer(target,"cancel",70);touch("cancel");
+  await wait(30);
+  pointer(target,"down",70);touch("start");pointer(target,"cancel",70);
+  row.parentElement.scrollTop=5;
+  await wait(30);touch("end");
+  assert.equal(opens,2);
+  assert(!actions.busyGesture());
 });
 
 test("rollout activity ignores rename and config timestamps",async t=>{

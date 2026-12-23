@@ -40,7 +40,7 @@ test("upgrades retire the bundled browser launcher without touching unrelated br
 test("no dispatch for mismatched calls, stale accounts, unverified tools or duplicate mutations",async()=>{
   const threadId=randomUUID(),other=randomUUID();
   let calls=0,account="a";
-  const service="android_terminal", name="terminal_open";
+  const service="android_terminal", name="terminal_device_open";
   const registry=new Map([[service,require("../core/host/terminal.cjs")({send:async r=>{
     assert.equal(r.thread,threadId);calls++;return {ok:true};
   }})]]);
@@ -106,7 +106,7 @@ test("a reordered MCP start correlates exactly once or stops on cancel, expiry a
   account="b";event("changed");
   assert((await pending).isError);
   const wrongTool=call("wrong");
-  event("wrong","item/started","terminal_open");
+  event("wrong","item/started","terminal_device_open");
   assert((await wrongTool).isError);
   const removed=call("removed");
   event("removed");
@@ -201,7 +201,8 @@ test("terminal tool adapter: persistent local PTY and one-shot job contract",{sk
       assert.equal(args.command,"pwd");
       return {job:"linux-test"};
     }
-    if(verb==="list")return {tabs:child?[1]:[]};
+    if(verb==="list")return {tabs:child?[1]:[],hosts:[{id:"linux"},{id:"fixture",name:"Test"}]};
+    if(verb==="open"&&args.host==="fixture")return {tab:3};
     if(verb==="open"){
       child=spawn("script",["-qefc","/bin/sh","/dev/null"],{cwd:context.workspace,env:{PATH:"/usr/bin:/bin",PS1:"$ "}});
       child.stdout.setEncoding("utf8").on("data",s=>output+=s);
@@ -242,7 +243,7 @@ test("terminal tool adapter: persistent local PTY and one-shot job contract",{sk
     seen.add(name);
     return result;
   }
-  const {tab}=await call("open");
+  const {tab}=await call("device_open");
   assert.deepEqual((await call("list")).tabs,[tab]);
   await call("run",{tab,command:"n=42"});
   await call("input",{tab,text:'echo hello-$n'});
@@ -259,8 +260,10 @@ test("terminal tool adapter: persistent local PTY and one-shot job contract",{sk
   assert.equal((await call("linux_sandbox_exec",{cwd:"/work",command:"pwd"})).job,"linux-test");
   await assert.rejects(call("linux_sandbox_exec",{command:"pwd",host:"fixture"}),/Invalid/);
   await assert.rejects(call("linux_sandbox_open",{cwd:"relative"}),/absolute/);
-  const j=await call("exec",{host:"fixture",command:"test-output"});
+  assert.equal((await call("ssh_open",{host:"fixture"})).tab,3);
+  const j=await call("ssh_exec",{host:"fixture",command:"test-output"});
   assert.deepEqual(await call("result",j),{stdout:"ordinary",stderr:"diagnostic"});
+  assert(!agent.tools.some(t=>t.name==="terminal_open"||t.name==="terminal_exec"));
   assert.deepEqual(seen,new Set(agent.tools.map(t=>t.name)));
 });
 
@@ -273,6 +276,8 @@ test("sandbox discovery preserves project context and only augments local turns"
   assert.equal(extra.project.value,"project");
   assert.equal(extra.ce_android_terminals.kind,"application");
   assert.match(extra.ce_android_terminals.value,/terminal_list.*terminal_linux_sandbox_exec/);
+  assert.match(extra.ce_android_terminals.value,/terminal_device_open.*terminal_ssh_open.*terminal_ssh_exec/);
+  assert.match(extra.ce_android_terminals.value,/切勿用终端拼接 sshpass/);
   assert.deepEqual(agent.forTurn(turn),turn);
   assert.equal(request.params.additionalContext.ce_android_terminals,undefined);
   for(const msg of [{...packet,hostId:"remote"},{...packet,request:{...request,method:"thread/start"}}])
@@ -311,17 +316,51 @@ test("sandbox CLI and terminal tool preserve both transfer directions and conver
   assert.throws(()=>parse(["import","demo","relative"]));
   const ctx={owner:"owner",workspace:"/project",threadId:"T",validate:()=>true};
   const calls=[];
-  const agent=require("../core/host/terminal.cjs")({send:async req=>{calls.push(req);return {id:"x"};}});
+  const agent=require("../core/host/terminal.cjs")({send:async req=>{calls.push(req);return req.verb==="list"?{hosts:[{id:"configured-id",name:"Remote"}]}:{id:"x"};}});
   const call=(verb,args)=>agent.call({name:"terminal_"+verb,arguments:args},ctx);
   const guidance=agent.tools.find(tool=>tool.name==="terminal_list").description;
   assert.match(guidance,/user paths.*device terminal/);
-  assert.match(guidance,/linux for experiments.*builds/);
-  assert.match(guidance,/keep intermediates in Debian/);
-  await call("open",{host:"linux"});
-  await call("exec",{host:"linux",command:"pwd"});
+  assert.match(guidance,/terminal_device_open.*terminal_linux_sandbox_open.*terminal_ssh_open/);
+  assert.match(guidance,/Never construct sshpass/);
+  assert.match(agent.tools.find(tool=>tool.name==="terminal_ssh_open").inputSchema.properties.host.description,/Exact SSH host id/);
+  assert.deepEqual(agent.tools.find(tool=>tool.name==="terminal_device_open").inputSchema.required,[]);
+  await call("linux_sandbox_open");
+  await call("linux_sandbox_exec",{command:"pwd"});
+  await call("ssh_open",{host:"configured-id"});
+  await call("ssh_exec",{host:"configured-id",command:"pwd"});
   await call("transfer",{direction:"export",linux:"/work/out",device:"out"});
   await call("transfer_status",{id:"x"});
   await assert.rejects(call("transfer",{direction:"bad",device:"out",linux:"/work/out"}));
-  assert.deepEqual(calls.map(req=>req.verb),["open","exec","transfer","transfer_status"]);
+  assert.deepEqual(calls.map(req=>[req.verb,req.args]),[
+    ["open",{host:"linux"}],["exec",{host:"linux",command:"pwd"}],
+    ["list",{}],["open",{host:"configured-id"}],["list",{}],["exec",{host:"configured-id",command:"pwd"}],
+    ["transfer",{direction:"export",linux:"/work/out",device:"out"}],["transfer_status",{id:"x"}]
+  ]);
   assert.ok(calls.every(req=>req.thread==="T"&&req.cwd==="/project"&&req.owner==="owner"));
+});
+
+test("SSH opens only an exact, still authorized host, never a fallback environment",async()=>{
+  let valid=true, expire=false, hosts=[{id:"linux"},{id:"one",name:"Lab"},{id:"two",name:"Lab"}];
+  const writes=[];
+  const agent=require("../core/host/terminal.cjs")({send:async req=>{
+    if(req.verb==="list"){if(expire)valid=false;return {hosts,tabs:[]};}
+    writes.push([req.verb,req.args]);
+    return {ok:true};
+  }});
+  const ctx={threadId:"T",owner:"a",workspace:"/project",validate:()=>valid};
+  const invoke=(tool,args)=>agent.call({name:"terminal_"+tool,arguments:args},ctx);
+  for(const host of [undefined,"","linux","Lab","missing","user@example","ssh://one","sshpass -p","one "]) {
+    await assert.rejects(invoke("ssh_open",{host}));
+    await assert.rejects(invoke("ssh_exec",{host,command:"pwd"}));
+  }
+  await assert.rejects(invoke("device_open",{host:"two"}));
+  await assert.rejects(invoke("ssh_exec",{host:"two",password:"invalid",command:"pwd"}));
+  await invoke("ssh_exec",{host:"two",cwd:"/srv",command:"pwd"});
+  hosts.pop();
+  await assert.rejects(invoke("ssh_open",{host:"two"}),/terminal_list/);
+  hosts=[{id:"one"},{id:"one"}];
+  await assert.rejects(invoke("ssh_open",{host:"one"}),/terminal_list/);
+  expire=true;hosts=[{id:"one"}];
+  await assert.rejects(invoke("ssh_open",{host:"one"}),/expired/);
+  assert.deepEqual(writes,[["exec",{host:"two",cwd:"/srv",command:"pwd"}]]);
 });

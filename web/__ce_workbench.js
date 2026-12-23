@@ -913,7 +913,7 @@
     }
     let pressRepaint;
     function renderSessions() {
-      if (chatActions.pressing()) {
+      if (chatActions.busyGesture()) {
         clearTimeout(pressRepaint);
         pressRepaint=setTimeout(()=>{if(!left.outer.inert)renderSessions();},120);
         return;
@@ -1072,7 +1072,7 @@
         const d=drag, {clientX,clientY}=e.touches[0];
         const dx=clientX-d.x, ax=Math.abs(dx), dy=Math.abs(clientY-d.y);
         if (!d.panel) {
-          if (Math.max(ax,dy)<(chatActions.pressing()?16:5)) return;
+          if (Math.max(ax,dy)<(chatActions.pressing()?22:5)) return;
           if (dy>ax*1.25 || (d.target.closest(".ce-rail") && dy>=ax) ||
             modalOpen() || !window.getSelection()?.isCollapsed) return end(true);
           if (ax<dy*1.08 && ax<13) return;

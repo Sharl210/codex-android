@@ -20,7 +20,7 @@ async function main(deferStart,readOnly=false) {
   const home=fs.mkdtempSync(path.join(require("node:os").tmpdir(),"ce-test-"));
   const requests=[],notifications=[],sent=[],acted=[],contexts=[];
   const registry=new Map([
-    ["android_terminal",require("../core/host/terminal.cjs")({send:async request=>{acted.push(request);return request.verb==="list"?{tabs:[],hosts:[{id:"linux"}]}:{job:"fixture",host:request.args.host};}})],
+    ["android_terminal",require("../core/host/terminal.cjs")({send:async request=>{acted.push(request);return request.verb==="list"?{tabs:[],hosts:[{id:"linux"},{id:"server-a",name:"Lab"}]}:{job:"fixture",host:request.args.host};}})],
     ["android_automations",require("../core/host/automation-mcp.cjs")(()=>[])],
   ]);
   const tools=createToolHost({registry,session:async()=>({workspace:home}),accountId:()=>"test",
@@ -60,6 +60,10 @@ async function main(deferStart,readOnly=false) {
       const item=number===0 ? {type:"function_call",id:"fc_1",namespace:"mcp__android_terminal",name:"terminal_list",arguments:"{}",call_id:"call_test1",status:"completed"}:
         number===1 ? {type:"function_call",id:"fc_2",namespace:"mcp__android_terminal",name:"terminal_linux_sandbox_exec",
           arguments:JSON.stringify({command:"cat /etc/debian_version"}),call_id:"call_test2",status:"completed"}:
+        number===2&&!readOnly ? {type:"function_call",id:"fc_3",namespace:"mcp__android_terminal",name:"terminal_ssh_exec",
+          arguments:JSON.stringify({host:"server-a",command:"pwd"}),call_id:"call_test3",status:"completed"}:
+        number===3&&!readOnly ? {type:"function_call",id:"fc_4",namespace:"mcp__android_terminal",name:"terminal_device_open",
+          arguments:"{}",call_id:"call_test4",status:"completed"}:
         {type:"message",id:"m2",role:"assistant",content:[{type:"output_text",text:"done"}],status:"completed"};
       emit({type:"response.output_item.added",output_index:0,item});
       emit({type:"response.output_item.done",output_index:0,item});
@@ -152,14 +156,17 @@ async function main(deferStart,readOnly=false) {
     const terminal=status.data.find(s=>s.name==="android_terminal");
     assert(terminal,"android_terminal not registered");
     assert.deepEqual(Object.keys(terminal.tools||{}).sort(),[
-      "terminal_close","terminal_exec","terminal_input","terminal_key","terminal_linux_sandbox_exec","terminal_linux_sandbox_open","terminal_list","terminal_open",
-      "terminal_read","terminal_result","terminal_run","terminal_transfer","terminal_transfer_status","terminal_wait"
+      "terminal_close","terminal_device_open","terminal_input","terminal_key","terminal_linux_sandbox_exec","terminal_linux_sandbox_open","terminal_list","terminal_read",
+      "terminal_result","terminal_run","terminal_ssh_exec","terminal_ssh_open","terminal_transfer","terminal_transfer_status","terminal_wait"
     ]);
     if(readOnly){
       assert.equal(acted.length,1);
       assert.match(contexts[2],/requires approval/);
     }else{
-      assert.equal(acted.length,2);
+      assert.deepEqual(acted.map(a=>a.verb),["list","exec","list","exec","open"]);
+      assert.deepEqual(acted[3].args,{host:"server-a",command:"pwd"});
+      assert.deepEqual(acted[4].args,{});
+      assert(acted.every(a=>a.thread===thread.id));
       assert.equal(acted[1].thread,thread.id);
       assert.equal(acted[1].verb,"exec");
       assert.deepEqual(acted[1].args,{host:"linux",command:"cat /etc/debian_version"});
