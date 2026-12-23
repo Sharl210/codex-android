@@ -289,7 +289,7 @@ function ensureAndroidCodexConfig() {
     changed = true;
   }
   const hosted = require("./tool-host.cjs").configure(toml, {
-    port: args.port, extensionDir: EXTENSION_DIR, node: path.join(RUNTIME_DIR,"bin","node")
+    port: args.port, codexDir: CODEX_DIR, extensionDir: EXTENSION_DIR, node: path.join(RUNTIME_DIR,"bin","node")
   });
   if (toml !== hosted) { toml = hosted; changed = true; }
   if (changed) {
@@ -751,6 +751,7 @@ const toolRegistry = new Map([
 ]);
 const browserHost=require("./browser-host.cjs").createBrowserHost({
   directory:CODEX_DIR,registry:toolRegistry,socket:chromiumSocket,surfaceCache,
+  prepare:ctx=>terminalHost.prepareBrowser(ctx),
   session:async id=>await workbenchSessions.get(id)||workbenchAgents.lookup(id),accountId
 });
 const toolHost = require("./tool-host.cjs").createToolHost({
@@ -2123,7 +2124,7 @@ server.on("upgrade", (req, socket) => {
             const targetId = pkt.panelId || panelId;
             const panel = shim.getPanels().get(targetId);
             if (panel && panel.webview && pkt.message) {
-              panel.webview._receiveFromClient(terminalHost.forTurn(pkt.message));
+              panel.webview._receiveFromClient(browserHost.forTurn(terminalHost.forTurn(pkt.message)));
             }
           } catch (_) {}
         },

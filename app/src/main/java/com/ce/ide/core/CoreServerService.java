@@ -47,6 +47,11 @@ public final class CoreServerService extends Service {
         supervisor.start();
     }
 
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        com.ce.ide.theme.AppIcons.sync(this);
+    }
+
     @Override
     public void onDestroy() {
         activeSupervisor = null;

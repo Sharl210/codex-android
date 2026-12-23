@@ -1,6 +1,5 @@
 package com.ce.ide.theme;
 
-import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.pm.PackageManager;
@@ -8,12 +7,10 @@ import android.content.pm.PackageManager;
 import com.ce.ide.ui.launcher.LauncherDarkActivity;
 import com.ce.ide.ui.launcher.LauncherLightActivity;
 
-import com.ce.ide.util.MainThreadPost;
-
 /**
  * Dynamic launcher icon switcher.
  *
- * Switches launcher activity-aliases cleanly without killing the running app
+ * Switches launcher activities cleanly without killing the running app
  * or kicking the user out. The switch is applied while the app is in the background
  * or smoothly with DONT_KILL_APP so the user's workspace session stays uninterrupted.
  */
@@ -55,7 +52,8 @@ public final class LauncherIconSwitcher {
             pm.setComponentEnabledSetting(toDisable,
                     PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
                     PackageManager.DONT_KILL_APP);
-        } catch (Exception ignored) {
+        } catch (RuntimeException error) {
+            android.util.Log.w("LauncherIconSwitcher", "Failed to change launcher", error);
         }
     }
 

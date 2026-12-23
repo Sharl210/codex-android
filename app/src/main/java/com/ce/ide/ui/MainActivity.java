@@ -468,6 +468,7 @@ public class MainActivity extends Activity
     }
 
     private boolean foreground;
+    public boolean isForeground() { return foreground; }
     private void syncDisplayRate(){
         float hz=DisplayRate.apply(getWindow(),foreground);
         WebView page=getWebView();
@@ -645,6 +646,7 @@ public class MainActivity extends Activity
 
     private void refreshTheme() {
         ThemeRefresher.refresh(this, themeManager, rootLayout, splash, webViewHost);
+        rootLayout.post(() -> { if (!isDestroyed()) com.ce.ide.theme.AppIcons.sync(this); });
         if (webViewHost != null && webViewHost.getWebView() != null) {
             String resolved = themeManager != null ? themeManager.getTheme() : "dark";
             webViewHost.getWebView().evaluateJavascript(

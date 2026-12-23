@@ -1285,6 +1285,22 @@ public final class TerminalPanel {
     private static JSONObject dispatch(Context c,Process process,JSONObject request)throws Exception{
         String verb=request.getString("verb");
         JSONObject args=request.getJSONObject("args");
+        if ("browser_start".equals(verb)) {
+            com.ce.ide.ui.MainActivity host = onUi(() -> {
+                check(process, request);
+                com.ce.ide.ui.MainActivity current = com.ce.ide.ui.MainActivity.activeActivity;
+                if (current != null) current.startBrowser();
+                return current;
+            });
+            long deadline = android.os.SystemClock.elapsedRealtime() + 12000;
+            while (host != null && "starting".equals(host.browserStatus)
+                    && android.os.SystemClock.elapsedRealtime() < deadline) {
+                check(process, request);
+                Thread.sleep(40);
+            }
+            return new JSONObject().put("status", host == null || host != com.ce.ide.ui.MainActivity.activeActivity
+                    ? "no_window" : host.browserStatus);
+        }
         if("transfer".equals(verb)||"transfer_status".equals(verb))
             return TerminalTransfers.agent(c,request,args,validatedWorkspace(c,request.getString("cwd")));
         if("exec".equals(verb)||"result".equals(verb))return RemoteJob.invoke(c,request,args);

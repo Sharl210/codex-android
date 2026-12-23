@@ -917,15 +917,7 @@ public final class AppUpdateManager {
                         NotificationManager.IMPORTANCE_DEFAULT);
                 nm.createNotificationChannel(ch);
             }
-            int iconId = appContext.getResources().getIdentifier(
-                    "ic_notification", "drawable", appContext.getPackageName());
-            if (iconId == 0) {
-                iconId = android.R.drawable.stat_sys_download_done;
-            }
-            Intent tapIntent = appContext.getPackageManager().getLaunchIntentForPackage(appContext.getPackageName());
-            if (tapIntent == null) {
-                tapIntent = new Intent(appContext, com.ce.ide.ui.launcher.LauncherDarkActivity.class);
-            }
+            Intent tapIntent = com.ce.ide.theme.AppIcons.launch(appContext);
             tapIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             tapIntent.putExtra(MainActivity.EXTRA_APPLY_OTA_UPDATE, true);
             tapIntent.putExtra(EXTRA_OTA_NONCE, PROCESS_OTA_NONCE);
@@ -943,10 +935,9 @@ public final class AppUpdateManager {
             Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                     ? new Notification.Builder(appContext, UPDATES_CHANNEL_ID)
                     : new Notification.Builder(appContext);
-            builder.setContentTitle(title)
+            com.ce.ide.theme.AppIcons.notification(appContext, builder).setContentTitle(title)
                     .setContentText(body)
                     .setStyle(new Notification.BigTextStyle().bigText(body))
-                    .setSmallIcon(iconId)
                     .setContentIntent(pi)
                     .setOnlyAlertOnce(true)
                     .setAutoCancel(true);

@@ -37,8 +37,8 @@ public final class ShellBridgeInstaller {
             "codex", "ce-root-shell", "ce-sandbox", "codex-code-mode-host", "codex-host", "node", "node.elf", "bwrap"
     };
 
-    private static final String BRIDGE_MARKER = ".ce-bridges";
-    private static final int BRIDGE_FORMAT = 17;
+    private static final String BRIDGE_MARKER = ".ce-bridges-v18";
+    private static final int BRIDGE_FORMAT = 18;
 
     private ShellBridgeInstaller() {
     }
@@ -181,7 +181,7 @@ public final class ShellBridgeInstaller {
             writeOpenUrlShim(new File(bin, opener), context);
         }
         for (String browser : BROWSER_SHIMS) {
-            writeBrowserShim(new File(bin, browser), context);
+            writeBrowserShim(new File(bin, browser));
         }
         if (context != null) {
             File prefixBin = new File(context.getFilesDir(), "usr/bin");
@@ -347,51 +347,11 @@ public final class ShellBridgeInstaller {
         writeScript(bridge, sb.toString());
     }
 
-    private static void writeBrowserShim(File bridge, Context context) {
-        File filesDir = (context != null) ? context.getFilesDir() : bridge.getParentFile().getParentFile();
-        File prefix = new File(filesDir, "usr");
-        File runtimeBinDir = bridge.getParentFile();
-        String p = ShellQuote.quote(prefix.getAbsolutePath());
-        String h = ShellQuote.quote(filesDir.getAbsolutePath());
-        String rbin = runtimeBinDir != null ? runtimeBinDir.getAbsolutePath() : "";
-        String xdgOpenPath = ShellQuote.quote(new File(runtimeBinDir, "xdg-open").getAbsolutePath());
-
-        StringBuilder sb = new StringBuilder();
-        sb.append("#!/system/bin/sh\n");
-        sb.append("PREFIX=").append(p).append('\n');
-        sb.append("HOME=").append(h).append('\n');
-        sb.append("WANT_HEADLESS=0\n");
-        sb.append("for arg in \"$@\"; do\n");
-        sb.append("  case \"$arg\" in\n");
-        sb.append("    --headless*|--remote-debugging*|--user-data-dir*|--dump-dom*|--screenshot*|--version|--product-version)\n");
-        sb.append("      WANT_HEADLESS=1\n");
-        sb.append("      break\n");
-        sb.append("      ;;\n");
-        sb.append("  esac\n");
-        sb.append("done\n");
-        sb.append("if [ \"$WANT_HEADLESS\" = \"1\" ]; then\n");
-        sb.append("  REAL_CHROME=\"\"\n");
-        sb.append("  for cand in \"$PREFIX/bin/chromium\" \"$PREFIX/bin/chromium-browser\" \"$PREFIX/bin/google-chrome\"; do\n");
-        sb.append("    if [ -x \"$cand\" ]; then\n");
-        sb.append("      REAL_CHROME=\"$cand\"\n");
-        sb.append("      break\n");
-        sb.append("    fi\n");
-        sb.append("  done\n");
-        sb.append("  if [ -n \"$REAL_CHROME\" ]; then\n");
-        sb.append("    export PREFIX HOME\n");
-        sb.append(buildLdPreloadSnippet());
-        sb.append("    export LD_LIBRARY_PATH=\"$PREFIX/lib\"\n");
-        sb.append("    export PATH=\"$PREFIX/bin:").append(rbin).append(":$HOME/.local/bin:/system/bin\"\n");
-        sb.append("    export OPENSSL_CONF=\"$PREFIX/etc/tls/openssl.cnf\"\n");
-        sb.append("    export SSL_CERT_FILE=\"$PREFIX/etc/tls/cert.pem\"\n");
-        sb.append("    export CURL_CA_BUNDLE=\"$PREFIX/etc/tls/cert.pem\"\n");
-        sb.append("    exec \"$REAL_CHROME\" --no-sandbox --disable-gpu --disable-dev-shm-usage \"$@\"\n");
-        sb.append("  fi\n");
-        sb.append("  echo \"chrome: headless/CDP requested but Chromium is not installed. Run: pkg update && pkg install chromium\" >&2\n");
-        sb.append("  exit 127\n");
-        sb.append("fi\n");
-        sb.append("exec ").append(xdgOpenPath).append(" \"$@\"\n");
-        writeScript(bridge, sb.toString());
+    private static void writeBrowserShim(File bridge) {
+        String open = ShellQuote.quote(new File(bridge.getParentFile(), "xdg-open").getAbsolutePath());
+        writeScript(bridge, "#!/system/bin/sh\n"
+                + "case \"$1\" in http://*|https://*) [ \"$#\" = 1 ] && exec " + open + " \"$1\" ;; esac\n"
+                + "echo 'Use android_browser.browser_tab_open for the in-app browser.' >&2\nexit 2\n");
     }
 
     private static void writeCcBashrc(File prefix, File runtimeBinDir) {
@@ -402,8 +362,6 @@ public final class ShellBridgeInstaller {
             if (!tmpDir.isDirectory()) tmpDir.mkdirs();
             String p = ShellQuote.quote(prefix.getAbsolutePath());
             String rbin = runtimeBinDir != null ? runtimeBinDir.getAbsolutePath() : "";
-            String chromePath = runtimeBinDir != null
-                    ? ShellQuote.quote(new File(runtimeBinDir, "chrome").getAbsolutePath()) : "\"chrome\"";
             String rc = "# Codex Terminal Environment\n"
                     + "export PREFIX=" + p + "\n"
                     + "export CODEX_HOME=\"$HOME/.codex\"\n"
@@ -416,8 +374,6 @@ public final class ShellBridgeInstaller {
                     + "export LD_LIBRARY_PATH=\"$PREFIX/lib\"\n"
                     + buildLdPreloadSnippet()
                     + "export PATH=\"$PREFIX/bin:" + rbin + ":$HOME/.local/bin:/system/bin\"\n"
-                    + "export CHROME_PATH=" + chromePath + "\n"
-                    + "export PUPPETEER_EXECUTABLE_PATH=" + chromePath + "\n"
                     + "export OPENSSL_CONF=\"$PREFIX/etc/tls/openssl.cnf\"\n"
                     + "export SSL_CERT_FILE=\"$PREFIX/etc/tls/cert.pem\"\n"
                     + "export CURL_CA_BUNDLE=\"$PREFIX/etc/tls/cert.pem\"\n"
@@ -526,8 +482,6 @@ public final class ShellBridgeInstaller {
             String h = ShellQuote.quote(filesDir != null ? filesDir.getAbsolutePath() : prefix.getAbsolutePath());
             String rbin = runtimeBinDir != null ? runtimeBinDir.getAbsolutePath() : "";
             String rbinQuoted = ShellQuote.quote(rbin);
-            String chromePath = runtimeBinDir != null
-                    ? ShellQuote.quote(new File(runtimeBinDir, "chrome").getAbsolutePath()) : "\"chrome\"";
 
             for (String tool : new String[]{"npm", "npx"}) {
                 String cliJs = "npm".equals(tool) ? "npm-cli.js" : "npx-cli.js";
@@ -541,8 +495,6 @@ public final class ShellBridgeInstaller {
                         + buildLdPreloadSnippet()
                         + "export LD_LIBRARY_PATH=\"$PREFIX/lib\"\n"
                         + "export PATH=\"$PREFIX/bin:$RBIN:$HOME/.local/bin:/system/bin\"\n"
-                        + "export CHROME_PATH=" + chromePath + "\n"
-                        + "export PUPPETEER_EXECUTABLE_PATH=" + chromePath + "\n"
                         + "export OPENSSL_CONF=\"$PREFIX/etc/tls/openssl.cnf\"\n"
                         + "export SSL_CERT_FILE=\"$PREFIX/etc/tls/cert.pem\"\n"
                         + "export CURL_CA_BUNDLE=\"$PREFIX/etc/tls/cert.pem\"\n"
@@ -599,8 +551,6 @@ public final class ShellBridgeInstaller {
         String h = ShellQuote.quote(filesDir != null ? filesDir.getAbsolutePath() : prefix.getAbsolutePath());
         File runtimeBinDir = bridge.getParentFile();
         String rbin = runtimeBinDir != null ? runtimeBinDir.getAbsolutePath() : "";
-        String chromePath = runtimeBinDir != null
-                ? ShellQuote.quote(new File(runtimeBinDir, "chrome").getAbsolutePath()) : "\"chrome\"";
         StringBuilder sb = new StringBuilder();
         sb.append("#!/system/bin/sh\n");
         sb.append("PREFIX=").append(p).append('\n');
@@ -628,8 +578,6 @@ public final class ShellBridgeInstaller {
         sb.append(buildLdPreloadSnippet());
         sb.append("export LD_LIBRARY_PATH=\"$PREFIX/lib\"\n");
         sb.append("export PATH=\"$PREFIX/bin:").append(rbin).append(":$HOME/.local/bin:/system/bin\"\n");
-        sb.append("export CHROME_PATH=").append(chromePath).append('\n');
-        sb.append("export PUPPETEER_EXECUTABLE_PATH=").append(chromePath).append('\n');
         sb.append("export OPENSSL_CONF=\"$PREFIX/etc/tls/openssl.cnf\"\n");
         sb.append("export SSL_CERT_FILE=\"$PREFIX/etc/tls/cert.pem\"\n");
         sb.append("export CURL_CA_BUNDLE=\"$PREFIX/etc/tls/cert.pem\"\n");

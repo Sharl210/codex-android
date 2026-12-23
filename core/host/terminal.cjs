@@ -72,6 +72,14 @@ const sandboxGuide="本应用内置可供 AI 使用的 Linux 沙盒终端（Debi
   "Android Shell 是真机终端，V8 是 JavaScript 工具宿主，两者都不能代替 Debian。";
 module.exports = ({auth,send=exchange,session,linuxHome})=>({
   instructions:sandboxGuide,
+  async prepareBrowser(ctx) {
+    if(!ctx.validate())throw Error("Browser request expired");
+    const result=await send({auth,verb:"browser_start",thread:ctx.threadId,owner:ctx.owner,args:{}})
+      .catch(()=>{throw Error("Cannot reach the in-app browser. Check the Android app window.");});
+    if(!ctx.validate())throw Error("Browser request expired");
+    if(result.status==="no_window")throw Error("Open the Android app to restore its window. No shared tab is required.");
+    if(result.status!=="ready")throw Error("Embedded Chromium did not finish starting. No tab was created.");
+  },
   tools,
   forTurn(message) {
     const request=message?.request;

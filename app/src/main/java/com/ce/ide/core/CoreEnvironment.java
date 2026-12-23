@@ -86,9 +86,6 @@ public final class CoreEnvironment {
         File bashBin = new File(prefixBin, "bash");
         env.put("SHELL", bashBin.isFile() ? bashBin.getAbsolutePath() : "/system/bin/sh");
         env.put("BROWSER", new File(bin, "xdg-open").getAbsolutePath());
-        String chromeShim = new File(bin, "chrome").getAbsolutePath();
-        env.put("CHROME_PATH", chromeShim);
-        env.put("PUPPETEER_EXECUTABLE_PATH", chromeShim);
         env.put("TERM", "xterm-256color");
         env.put("COLORTERM", "truecolor");
         env.put("LANG", "C.UTF-8");

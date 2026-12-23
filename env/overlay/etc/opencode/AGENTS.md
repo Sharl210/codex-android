@@ -86,9 +86,7 @@ OpenCode has native access to Android's elevated shell (`uid=2000(shell)`) via `
   ```bash
   xdg-open "https://example.com"
   ```
-- **Headless Web Inspection & DevTools:**
-  - For static pages/APIs, use `curl -fsSL` or Python.
-  - For full JS-rendered DOM inspection, screenshots, or CDP automation, install native ARM64 Chromium (`pkg update && pkg install nodejs chromium`) and use `$CHROME_PATH` (`runtime/bin/chrome`, which automatically injects `--no-sandbox --disable-gpu --disable-dev-shm-usage`) or install the **Chrome DevTools** plugin from **Settings → Extensions → Plugins**.
+- **In-app Chromium:** Use `android_browser.browser_tab_open` for a new visible tab. You can supply an HTTP(S) URL or open a blank page even when `browser_tabs` is empty. Use the returned tab and version with the browser tools. Refresh the version after navigation. Use `xdg-open` only for an explicit external handoff.
 
 ---
 

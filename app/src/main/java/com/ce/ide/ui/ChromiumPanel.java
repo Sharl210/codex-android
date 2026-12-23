@@ -154,10 +154,14 @@ public final class ChromiumPanel extends FrameLayout {
             if(target==null){
                 // Slide the last live surface out of the hit area. Hiding its
                 // WebContents pauses video and recreates the SurfaceView on return.
-                if(wanted.isEmpty()&&current!=null&&tabs.containsValue(current)&&getVisibility()==VISIBLE){
+                if(wanted.isEmpty()&&current!=null&&tabs.containsValue(current)){
                     parked=true;
+                    setDescendantFocusability(FOCUS_BLOCK_DESCENDANTS);
                     setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
                     setTranslationX(-Math.max(getResources().getDisplayMetrics().widthPixels,getRootView().getWidth())-getWidth());
+                    current.setVisibility(VISIBLE);
+                    setVisibility(VISIBLE);
+                    visibility(current,true);
                     return;
                 }
                 parked=false;

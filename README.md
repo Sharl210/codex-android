@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.40.md">本次更新</a>
+    <a href="docs/releases/v26.51215.41.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -60,11 +60,11 @@
 
 </details>
 
-## ✨ v26.51215.40
+## ✨ v26.51215.41
 
-- **打开即看最近会话**　已登录且有本机记录时，首页先显示最近三条会话的标题和时间，点「查看全部」可浏览更多记录。
-- **启动时也能回看**　点标题可先读最近的消息。工作台在后台加载，不会打断阅读，点「继续对话」即可打开完整记录。
-- **保留原有入口**　首次登录、没有本地记录或使用桌面模式时，沿用原有启动流程。
+- **直接让 AI 打开网页**　即使侧栏关闭、没有共享标签，AI 也能在内置 Chromium 里新建标签页。打开右侧「浏览器」即可查看或接手。
+- **共用内置浏览器**　移除旧版无头浏览器入口。新标签页默认供当前对话和子代理使用，原有页面的共享范围保持不变。
+- **图标跟随外观**　桌面图标和通知卡片标志支持浅色、深色和跟随系统。更改外观后返回桌面即可查看新图标。
 
 <details>
 <summary><strong>🛠️ 源码、构建与扩展</strong></summary>

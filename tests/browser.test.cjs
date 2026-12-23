@@ -600,3 +600,70 @@ test("a viewport resize during new-tab creation does not drop selection or the n
   assert.equal(open.length,3,"hidden views must cancel queued opens");
   assert.equal(selected(),"B3");
 });
+
+test("AI creates a visible tab from an empty browser without changing private or held tabs",
+{skip:!process.env.CHROME,timeout:40000},async t=>{
+  const directory=fs.mkdtempSync(path.join(require("node:os").tmpdir(),"ce-first-"));
+  const registry=new Map(),requests=[];
+  let signedIn=false;
+  const server=require("node:http").createServer((req,res)=>res.end("<title>First</title><p id=body>Ready</p>"));
+  server.listen(0,"127.0.0.1");
+  await once(server,"listening");
+  const url="http://127.0.0.1:"+server.address().port+"/";
+  const bridge=require("../core/host/terminal.cjs")({send:async req=>{
+    requests.push(req.verb);return {status:"ready"};
+  }});
+  const cfg={directory,registry,chrome:process.env.CHROME,temporary:path.join(directory,"temp"),
+    launch:require("./fixtures/pipe.cjs").launch,accountId:()=>signedIn?"owner":null,prepare:bridge.prepareBrowser,
+    session:async id=>id==="child"?{agentNickname:"Reader",parentThreadId:"A"}:{title:id,workspace:directory}};
+  const browser=createBrowserHost(cfg);
+  t.after(async()=>{await browser.ui({action:"clear"});server.close();fs.rmSync(directory,{recursive:true,force:true,maxRetries:8});});
+  const entry=registry.get("android_browser");
+  const invoke=(threadId,name="tabs",args={})=>entry.call({name:"browser_"+name,arguments:args},
+    {threadId,owner:"owner",workspace:directory,validate:()=>true});
+  const packet={type:"mcp-request",request:{method:"turn/start",params:{threadId:"A"}}};
+  const context=browser.forTurn(bridge.forTurn(packet)).request.params.additionalContext;
+  assert.ok(context.ce_android_terminals);
+  assert.match(context.ce_android_browser.value,/browser_tab_open/);
+  const remote={...packet,hostId:"remote"};
+  assert.equal(browser.forTurn(remote),remote);
+  await assert.rejects(invoke("A","tab_open"),/expired/);
+  signedIn=true;
+  assert.equal((await invoke("A")).next,"browser_tab_open");
+  await assert.rejects(invoke("A","tab_open",{url:"file:///tmp/secret"}));
+  assert.deepEqual(requests,[]);
+  const first=await invoke("A","tab_open");
+  assert.equal(first.opened,true);
+  assert.equal((await invoke("A")).tabs[0].version,first.version);
+  assert.deepEqual(requests,["browser_start"]);
+  await invoke("A","tab_close",{tab:first.tab});
+  const privatePage=await browser.ui({action:"open",url:"about:blank"});
+  assert.deepEqual((await invoke("A")).tabs,[]);
+  const second=await invoke("child","tab_open",{url});
+  const read=async()=> (await invoke("A")).tabs.find(tab=>tab.tab===second.tab);
+  for(let i=0;i<100&&(await read())?.title!=="First";i++)await sleep(50);
+  const page=await read();
+  assert.ok(page.write&&page.debug);
+  assert.equal(page.control,"ai");
+  assert.deepEqual((await invoke("B")).tabs,[]);
+  const ref={tab:page.tab,version:page.version};
+  assert.equal((await invoke("child","evaluate",{...ref,expression:"document.querySelector('#body').textContent"})).value,"Ready");
+  const visible=(await browser.ui({action:"list"})).tabs;
+  assert.equal(visible[0].tab,privatePage.tab);
+  assert.deepEqual(visible[0].grants,[]);
+  assert.equal(visible[1].grants[0].threadId,"A");
+  assert.deepEqual(visible[1].last.chain,["A","Reader"]);
+  await browser.ui({...ref,action:"take"});
+  await invoke("A","tab_open");
+  assert.equal((await read()).held,true);
+  assert.equal((await invoke("A","tab_close",{tab:page.tab})).status,"user_takeover");
+});
+
+test("an unavailable app window never falls back to a separate engine",async()=>{
+  const registry=new Map();
+  const bridge=require("../core/host/terminal.cjs")({send:async()=>({status:"no_window"})});
+  createBrowserHost({directory:__dirname,registry,accountId:()=>"owner",session:async()=>null,
+    prepare:bridge.prepareBrowser,launch:()=>assert.fail("Unexpected launch")});
+  await assert.rejects(registry.get("android_browser").call({name:"browser_tab_open"},
+    {owner:"owner",threadId:"A",workspace:__dirname,validate:()=>true}),/restore its window/);
+});

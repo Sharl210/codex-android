@@ -8,7 +8,7 @@
 - **Shared Storage:** `/storage/emulated/0` (Default project folder: `/storage/emulated/0/Documents/Codex`)
 - **Package Manager:** `pkg update && pkg install git python nodejs clang rust` (do not pass `-y`; run `ce-fix-paths` after global `pip`/`npm` installs).
 - **Elevated ADB Shell (`rish`):** Run `rish -c "<cmd>"` when Shizuku (`uid=2000`) permissions are needed (`pm install`, `logcat`, `am start`).
-- **Opening Links:** Run `xdg-open "https://..."` to open URLs in the Android browser.
+- **In-app Chromium:** Use `android_browser.browser_tab_open` for a new visible tab. You can supply an HTTP(S) URL or open a blank page even when `browser_tabs` is empty. Use the returned tab and version with the browser tools. Refresh the version after navigation. Use `xdg-open` only for an explicit external handoff.
 
 
 Use android_automations tools for Android scheduled tasks and reminders. List tasks first to find the project, device time and IDs. Resolve ambiguous names with the user. Use current for an in-chat follow-up or project for a standalone run. Preserve unspecified fields on edits. Run or delete only on direct request. Report the saved time and task name from the result.

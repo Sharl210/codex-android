@@ -3,6 +3,7 @@ const fs=require("node:fs");
 const crypto=require("node:crypto");
 const path=require("node:path");
 const service="android_browser";
+const guide="浏览器使用 android_browser 内置 Chromium。无需提前打开侧栏或共享页面，browser_tabs 为空也可直接用 browser_tab_open({url}) 新建可见标签页，省略网址可开空白页。用返回的 tab 和 version 操作，导航后刷新 browser_tabs。用户接手的页面只观察，不重试写入。";
 
 const field={type:"string",minLength:1};
 const urlField={...field,description:"Full HTTP(S) URL"};
@@ -21,7 +22,7 @@ const extraTools=[
   tool("bookmark_delete","Remove one web bookmark by ID.",{id:idField},["id"]),
   tool("bookmark_open","Open a bookmark in a new visible tab, or specify an existing shared tab to navigate it.",
     {id:idField,tab:tabField},["id"]),
-  tool("tab_open","Open a new shared tab for this chat. Requires an existing writable tab.",{url:urlField},["url"]),
+  tool("tab_open","Create your own visible Chromium tab for this conversation, even with zero shared tabs or a closed sidebar. Omit url for a blank tab. Returns tab and version.",{url:urlField}),
   tool("tab_close","Close a writable shared browser tab.",{tab:tabField},["tab"]),
   tool("tab_action","Go back, forward, reload, zoom, switch device or answer a page dialog in a shared tab.",
     {tab:tabField,action:{type:"string",enum:["back","forward","reload","zoom","mobile","desktop","custom","accept","dismiss"]},
@@ -32,7 +33,7 @@ function bookmarkURL(value){
   if(!["http:","https:"].includes(u.protocol)||u.username||u.password)throw Error("Use a web address without inline credentials");
   return u.href;
 }
-function createBrowserHost({directory,chrome,temporary,observe,registry,session,accountId,launch,socket,surfaceCache}) {
+function createBrowserHost({directory,chrome,temporary,observe,registry,session,accountId,launch,socket,surfaceCache,prepare}) {
   const state="ready";
   let activeOwner=accountId();
   const profiles=path.join(directory,"browser-profiles");
@@ -112,10 +113,31 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
   }
   const handoffs=new Map();
   const takeover=()=>({status:"user_takeover",executed:false,message:"用户正在接手中",retryable:false});
+  async function createTab(instance,ctx,action,url,debug) {
+    if(!ctx.validate())throw Error("Browser request expired");
+    await prepare?.(ctx);
+    if(!ctx.validate())throw Error("Browser request expired");
+    const threadId=ctx.parents.at(-1)||ctx.threadId;
+    const label=ctx.chain[0]||threadId;
+    const result=await instance.ui({action:"open",agentCreated:true,url,write:true,debug,
+      recipient:{owner:ctx.owner,workspace:ctx.workspace,threadId,label}},ctx);
+    if(!ctx.validate())throw Error("Browser request expired");
+    const page=result.tabs.find(item=>item.tab===result.tab);
+    recent.set(result.tab,{op:action,threadId:ctx.threadId,chain:ctx.chain,time:Date.now()});
+    if(action==="bookmark_open")return {tab:result.tab,opened:true};
+    return {tab:result.tab,version:page.version,opened:true};
+  }
   async function collaborate(instance,p,ctx){
     const action=p.name.slice(8),args=p.arguments||{};
+    if(action==="tab_open"){
+      if(Object.keys(args).some(k=>k!=="url") || args.url!==undefined&&typeof args.url!=="string")
+        throw Error("Specify only an optional HTTP(S) URL");
+      const url=args.url===undefined||args.url==="about:blank"?"about:blank":bookmarkURL(args.url);
+      return createTab(instance,ctx,action,url,true);
+    }
     const {tabs}=await instance.call({name:"browser_tabs"},ctx);
-    if(!ctx.validate()||!tabs.length)throw Error("Share a tab with this chat first.");
+    if(!ctx.validate())throw Error("Browser request expired");
+    if(!tabs.length)throw Error("Share a tab or call browser_tab_open to create your own tab first.");
     const live=(await instance.ui({action:"list"})).tabs;
     if(!ctx.validate())throw Error("Browser request expired");
     const allowed=tabs.filter(t=>live.some(v=>v.tab===t.tab&&v.version===t.version));
@@ -148,18 +170,11 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
       return {bookmark};
     }
     const target={tab:page.tab,version:page.version};
-    if(action==="bookmark_open"||action==="tab_open"){
-      const url=action==="bookmark_open"?library(ctx.owner).rows.find(x=>x.id===args.id)?.url:args.url;
+    if(action==="bookmark_open"){
+      const url=library(ctx.owner).rows.find(x=>x.id===args.id)?.url;
       if(!url)throw Error("Check the bookmark ID or address");
-      if(args.tab&&action==="bookmark_open")return instance.call({name:"browser_navigate",arguments:{...target,url}},ctx);
-      const inherited=page.grants.find(g=>g.write&&!g.all&&!g.project&&ctx.parents.includes(g.threadId));
-      const threadId=inherited?.threadId||ctx.threadId;
-      const label=inherited?.label||ctx.chain.at(-1)||threadId;
-      const result=await instance.ui({action:"open",agentCreated:true,url:bookmarkURL(url),write:true,debug:grant.debug,
-        recipient:{owner:ctx.owner,workspace:ctx.workspace,threadId,label}});
-      if(!ctx.validate())throw Error("Browser request expired");
-      record(result.tab);
-      return {tab:result.tab,opened:true};
+      if(args.tab)return instance.call({name:"browser_navigate",arguments:{...target,url}},ctx);
+      return createTab(instance,ctx,action,bookmarkURL(url),grant.debug);
     }
     let input;
     if(action==="tab_close")input={action:"close"};
@@ -186,8 +201,10 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
   }
   const plugin=require("./chromium.cjs").create({chrome,temporary,observe,profile,clear,launch,socket,surfaceCache});
   const instance=plugin;
-  registry.set(service,{tools:[...instance.tools,...extraTools],version:instance.version,call:async(p,c)=>{
-        if(instance!==plugin||activeOwner!==c.owner)throw Error("Reopen the browser after switching accounts");
+  registry.set(service,{instructions:guide,tools:[...instance.tools,...extraTools],version:instance.version,call:async(p,c)=>{
+        if(!c.owner||accountId()!==c.owner||!c.validate())throw Error("Browser request expired");
+        if(activeOwner!==c.owner)await ui({action:"list"});
+        if(instance!==plugin||activeOwner!==c.owner||accountId()!==c.owner||!c.validate())throw Error("Browser request expired");
         const initial=new Map(handoffs);
         const seen=new Set(),chain=[],parents=[];
         let id=c.threadId;
@@ -215,9 +232,10 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
     const instance=plugin;
     const owner=accountId();
     if(activeOwner!==owner) {
-      activeOwner=owner;
-      recent.clear();cache=null;
+      activeOwner=undefined;
+      recent.clear();handoffs.clear();cache=null;
       await instance.stop();
+      if(owner===accountId())activeOwner=owner;
       return {state,tabs:[],error:"account"};
     }
     const input={...body};
@@ -290,7 +308,14 @@ function createBrowserHost({directory,chrome,temporary,observe,registry,session,
     queue=run.catch(()=>{});
     return run;
   }
-  return {ui,localCookie};
+  function forTurn(message){
+    const req=message?.request;
+    if(message?.type!=="mcp-request"||(message.hostId&&message.hostId!=="local")||
+        req?.method!=="turn/start"||!req.params?.threadId)return message;
+    const additionalContext={...req.params.additionalContext,ce_android_browser:{kind:"application",value:guide}};
+    return {...message,request:{...req,params:{...req.params,additionalContext}}};
+  }
+  return {ui,localCookie,forTurn};
 }
 // One binary reply per pull. The client sends the next pull before decoding.
 function screenStream(host){

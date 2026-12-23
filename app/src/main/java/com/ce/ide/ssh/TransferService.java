@@ -231,7 +231,7 @@ public final class TransferService extends Service {
         TransferJob task=active;
         int value=task==null?-1:task.value;
         JSONObject req=current();
-        Notification.Builder builder=new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.stat_sys_download)
+        Notification.Builder builder=com.ce.ide.theme.AppIcons.notification(this, new Notification.Builder(this,CHANNEL))
             .setContentTitle(req==null?"文件传输":label(req)+" · 剩余 "+snapshot().size()+" 项")
             .setContentText(task==null?"正在准备":task.line).setOnlyAlertOnce(true).setOngoing(true)
             .setShowWhen(false).setContentIntent(tap).setProgress(1000,Math.max(0,value),value<0)

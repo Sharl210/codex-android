@@ -34,6 +34,7 @@ public final class ThemeController {
         }
         this.mode = newMode;
         ThemePrefs.save(appContext, newMode);
+        MainThreadPost.post(() -> AppIcons.sync(appContext));
     }
 
     /**
@@ -67,16 +68,8 @@ public final class ThemeController {
         return true;
     }
 
-    /**
-     * User explicitly selected a theme mode in Settings.
-     * Updates theme and schedules the launcher icon update without abruptly closing the app.
-     */
     public boolean setThemeByUser(String theme) {
-        boolean changed = setTheme(theme);
-        if (changed) {
-            LauncherIconSwitcher.scheduleSwitch(isLauncherDark());
-        }
-        return changed;
+        return setTheme(theme);
     }
 
     /** Called when the Web UI paints a visual theme, without altering user mode preference. */
@@ -122,7 +115,7 @@ public final class ThemeController {
     }
 
     public boolean isLauncherDark() {
-        return mode == ThemeColors.MODE_DARK;
+        return isDark();
     }
 
     public void applyLauncherIcon() {

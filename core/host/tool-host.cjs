@@ -13,7 +13,32 @@ function section(name,port) {
     '\nbearer_token_env_var = "'+envName+'"\n';
 }
 
-function configure(text,{port,extensionDir,node}) {
+// EngineBridge writes a command/args pair followed by optional env and header tables.
+function retireBrowserPlugin(text,codexDir) {
+  if(!codexDir||!text.includes("chrome-devtools-plugin"))return text;
+  const root=path.join(codexDir,"plugins-hub","chrome-devtools-plugin")+path.sep;
+  const legacy=file=>typeof file==="string"&&file.startsWith(root)&&path.normalize(file)===file&&
+    ["start-mcp.sh","live-browser-mcp.mjs","chrome-devtools-mcp","chrome-devtools-mcp.js","mcp.mjs"].includes(path.basename(file));
+  const blocks=text.split(/(?=^\[)/m);
+  const obsolete=new Set();
+  for(const block of blocks){
+    const match=block.match(/^\[mcp_servers\.([\w-]+)\]\r?\ncommand = (.+)\r?\nargs = (.+)\r?\n?/);
+    if(!match)continue;
+    let command,args;
+    try{command=JSON.parse(match[2]);args=JSON.parse(match[3]);}catch{continue;}
+    if(typeof command!=="string"||!Array.isArray(args))continue;
+    if(legacy(command)||(["sh","bash","node"].includes(path.basename(command))&&legacy(args[0])))
+      obsolete.add(match[1]);
+  }
+  if(!obsolete.size)return text;
+  return blocks.filter(block=>{
+    const table=block.match(/^\[mcp_servers\.([\w-]+)(?:\.(?:env|http_headers))?\]\r?(?:\n|$)/);
+    return !table||!obsolete.has(table[1]);
+  }).join("");
+}
+
+function configure(text,{port,extensionDir,node,codexDir}) {
+  text=retireBrowserPlugin(text,codexDir);
   for(const [name,file] of Object.entries(services)) {
     const header="[mcp_servers."+name+"]";
     const block=new RegExp("^\\[mcp_servers\\."+name+"\\][^\\n]*\\n(?:[^\\[\\n][^\\n]*\\n|\\n|[^\\[\\n][^\\n]*$)*","m");

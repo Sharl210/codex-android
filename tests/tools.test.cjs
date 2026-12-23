@@ -18,6 +18,25 @@ test("config changes only the two exact managed commands and preserves other def
   assert(!changed.includes("19991"));
   assert.equal(changed.split("[mcp_servers.android_terminal]").length,2);
 });
+test("upgrades retire the bundled browser launcher without touching unrelated browser tools",()=>{
+  const cfg={node:"/ce/node",extensionDir:"/ce/host",codexDir:"/ce/.codex",port:19991};
+  const dir=path.join(cfg.codexDir,"plugins-hub","chrome-devtools-plugin");
+  const block=(name,file,cmd="/system/bin/sh")=>"[mcp_servers."+name+"]\ncommand = "+JSON.stringify(cmd)+
+    "\nargs = "+JSON.stringify([file])+"\n";
+  const old=block("chrome-devtools",path.join(dir,"mcp","bin","start-mcp.sh"))+
+    '[mcp_servers.chrome-devtools.env]\nA = "B"\n'+block("android_browser",path.join(dir,"live-browser-mcp.mjs"),cfg.node);
+  const keep=block("mine",path.join(dir+"-custom","mcp","bin","start-mcp.sh"))+
+    block("other",path.join(dir,"mcp","custom.sh"))+
+    block("external",path.join(dir,"live-browser-mcp.mjs"),"custom")+
+    '[mcp_servers.chrome-devtools-new]\nurl = "http://localhost:12345"\n[preferences]\nkeep = true\n';
+  for(const eol of ["\n","\r\n"]){
+    const doc=(old+keep).replaceAll("\n",eol);
+    const migrated=configure(doc,cfg);
+    assert.ok(migrated.startsWith(keep.trimEnd().replaceAll("\n",eol)));
+    assert.ok(migrated.includes("ce-tools/android_browser"));
+    assert.equal(configure(migrated,cfg),migrated);
+  }
+});
 test("no dispatch for mismatched calls, stale accounts, unverified tools or duplicate mutations",async()=>{
   const threadId=randomUUID(),other=randomUUID();
   let calls=0,account="a";

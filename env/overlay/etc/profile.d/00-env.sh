@@ -13,8 +13,6 @@ elif [ -f "$PREFIX/lib/libtermux-exec.so" ]; then
 elif [ -f "$PREFIX/lib/libagy-go-dns.so" ]; then
     export LD_PRELOAD="$PREFIX/lib/libagy-go-dns.so"
 fi
-export CHROME_PATH="$HOME/runtime/bin/chrome"
-export PUPPETEER_EXECUTABLE_PATH="$HOME/runtime/bin/chrome"
 export TERMUX__PREFIX="$PREFIX"
 export TERMUX__ROOTFS="/"
 export TERMUX_APP__DATA_DIR="$(dirname "$(dirname "$PREFIX")")"

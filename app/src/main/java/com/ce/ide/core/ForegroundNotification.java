@@ -40,6 +40,7 @@ public final class ForegroundNotification {
         Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(service, CHANNEL_ID)
                 : new Notification.Builder(service);
+        if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         String action=WakeProtection.action();
         android.content.Intent request=new android.content.Intent(service,CoreServerService.class).setAction("ce.wake."+action);
         android.app.PendingIntent control=android.app.PendingIntent.getService(service,4001,request,
@@ -48,13 +49,10 @@ public final class ForegroundNotification {
                 + ((types & ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) != 0 ? " · 粗略定位" : "");
         String status=WakeProtection.status();
         String more=WakeProtection.exempt()?(TaskProtection.exempt()?" · 临时豁免已确认":" · 豁免未确认"):"";
-        return builder.setContentTitle(mode).setContentText(status)
+        return com.ce.ide.theme.AppIcons.notification(service, builder).setContentTitle(mode).setContentText(status)
                 .setStyle(new Notification.BigTextStyle().bigText(status+more))
                 .setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE)
                 .addAction(new Notification.Action.Builder(android.R.drawable.ic_lock_idle_charging,WakeProtection.label(),control).build())
-                .setSmallIcon(service.getResources().getIdentifier("ic_notification", "drawable", service.getPackageName()) != 0
-                        ? service.getResources().getIdentifier("ic_notification", "drawable", service.getPackageName())
-                        : android.R.drawable.stat_notify_sync)
                 .setOngoing(true)
                 .build();
     }

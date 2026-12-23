@@ -92,15 +92,7 @@ public final class NotificationBridge {
             String resolvedBody = message != null ? message : "";
             String resolvedTag = (tag != null && !tag.trim().isEmpty()) ? tag : "ce_" + System.currentTimeMillis();
 
-            int iconId = app.getResources().getIdentifier("ic_notification", "drawable", app.getPackageName());
-            if (iconId == 0) {
-                iconId = android.R.drawable.stat_notify_chat;
-            }
-
-            Intent launchIntent = app.getPackageManager().getLaunchIntentForPackage(app.getPackageName());
-            if (launchIntent == null) {
-                launchIntent = new Intent(app, com.ce.ide.ui.launcher.LauncherDarkActivity.class);
-            }
+            Intent launchIntent = com.ce.ide.theme.AppIcons.launch(app);
             launchIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             int piFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
                     ? (PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)
@@ -110,10 +102,9 @@ public final class NotificationBridge {
             Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                     ? new Notification.Builder(app, ALERTS_CHANNEL_ID)
                     : new Notification.Builder(app);
-            builder.setContentTitle(resolvedTitle)
+            com.ce.ide.theme.AppIcons.notification(app, builder).setContentTitle(resolvedTitle)
                     .setContentText(resolvedBody)
                     .setStyle(new Notification.BigTextStyle().bigText(resolvedBody))
-                    .setSmallIcon(iconId)
                     .setContentIntent(pi)
                     .setAutoCancel(true);
 
