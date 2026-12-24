@@ -372,7 +372,18 @@ public final class LinuxService extends Service {
                     }
                 }catch(Exception ignored){}finally{child.destroy();}
             },"LinuxInput").start();
-            else child.getOutputStream().close();
+            else{
+                child.getOutputStream().close();
+                new Thread(()->{
+                    try{
+                        if(in.readUnsignedByte()==7&&in.readInt()==0){
+                            child.destroy();
+                            if(!child.waitFor(2,java.util.concurrent.TimeUnit.SECONDS))child.destroyForcibly();
+                        }
+                    }catch(IOException e){if(child.isAlive())child.destroy();}
+                    catch(InterruptedException e){Thread.currentThread().interrupt();}
+                },"LinuxStop").start();
+            }
             int exit=child.waitFor();stdout.join();if(stderr!=null)stderr.join();
             packet(out,3,exit);
         }finally{child.destroy();Files.deleteIfExists(marker);}

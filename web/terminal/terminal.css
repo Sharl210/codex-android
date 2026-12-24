@@ -37,11 +37,28 @@ nav,#tabs { min-width:0; display:flex; align-items:center; gap:5px; background:v
 }
 nav button { flex:none; white-space:nowrap; min-width:36px; min-height:44px; padding:0 9px; color:var(--text); background:var(--button); border:0; border-radius:7px }
 nav button[aria-pressed=true] { background:var(--selected); box-shadow:inset 0 -2px #659dea }
-#tabs button { max-width:100%; scroll-snap-align:start; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+#tabs .tab-group { flex:none; display:flex; align-items:center; max-width:100%; scroll-snap-align:start; border-radius:9px; background:var(--button); overflow:hidden }
+#tabs .tab-group:has([aria-pressed=true]) { background:var(--selected); box-shadow:inset 0 -2px #659dea }
+#tabs .tab-group button { background:transparent; box-shadow:none; display:flex; align-items:center; min-width:0; gap:5px; padding:0 5px; overflow:hidden }
+#tabs .tab-group button span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#tabs .tab-group button:first-child:before {content:"";flex:none;width:6px;height:6px;border-radius:50%;background:#27a66a}
+#tabs :is(.sleeping,.ended) button:first-child:before {background:var(--muted)}
+#tabs .tab-group button:first-child {flex:1 1 auto; -webkit-user-select:none; user-select:none}
+#tabs .tab-close:disabled {opacity:.45}
+#tabs .tab-group button:focus-visible {outline:2px solid currentColor;outline-offset:-3px}
+#tabs .tab-group .tab-close { flex:0 0 44px; width:44px; justify-content:center; position:relative }
+@media(max-width:285px){#tabs .tab-group .tab-close {flex-basis:36px;width:36px}}
+#tabs .tab-close:before,#tabs .tab-close:after {content:"";position:absolute;background:currentColor;width:13px;height:1.6px;border-radius:2px;transform:rotate(45deg)}
+#tabs .tab-close:after {transform:rotate(-45deg)}
+#tabs .tab-close:hover, #tabs .tab-close:focus-visible { background:var(--button); }
+.tab-menu { position:fixed; margin:0; padding:4px; border:1px solid var(--button); background:var(--chrome); color:var(--text); border-radius:14px; box-shadow:0 6px 26px #0003 }
+.tab-menu button {width:148px;min-height:46px;border:0;border-radius:10px;font:inherit;background:transparent;color:inherit}
+.tab-menu button:active {background:var(--button)}
 #details,#take { flex:none; padding:0 9px; height:36px; font-size:13px; }
 #details { background:transparent; color:var(--muted) }
 #take { color:var(--text); background:var(--selected) }
-#tabs button.busy { color:#fff; background:#236642 }
+#tabs .tab-group:has(button.busy):not(.sleeping) { color:#fff; background:#236642 }
+#tabs .tab-group:has(button.busy):not(.sleeping) button { color:inherit }
 footer {
   min-width: 0;
   display: flex;
@@ -53,17 +70,17 @@ footer {
 }
 nav>button { min-width:44px; min-height:44px; flex:none; }
 @media(max-width:420px) {
-  #tabs button {width:100%}
+  #tabs .tab-group {width:100%}
   body nav>button {min-width:44px}
 }
 #details {display:flex; flex-direction:column; justify-content:center; align-items:center; gap:1px; max-width:26vw; padding-inline:3px; font:500 12px/16px system-ui;}
 #workspace {color:var(--text); max-width:100%; overflow:hidden; text-overflow:ellipsis;}
 #detailLabel {font-size:11px}
 #new {font-size:21px;background:transparent}
-#end {font-size:13px;background:transparent;padding:0 4px}
+
 #keyboard {width:44px;height:44px;flex:none;display:grid;place-items:center;background:transparent}
 @media(max-width:300px){
-  #take, #end {padding:0 3px;font-size:12px;}
+  #take {padding:0 3px;font-size:12px;}
   #details {font-size:11px;}
   nav #tabs button {min-width:0;padding:0 3px;}
 }

@@ -54,16 +54,18 @@
     tick();connectionTimer=setInterval(tick,1000);
   }
   function revealTab() {
-    const active = tabs.querySelector("[aria-pressed=true]");
+    const active = tabs.querySelector("[aria-pressed=true]")?.parentElement;
     if (!active) return;
     const box = tabs.getBoundingClientRect(), target = active.getBoundingClientRect();
     if(target.left<box.left||target.right>box.right||tabs.scrollWidth>tabs.clientWidth)
       tabs.scrollLeft+=target.left-box.left;
   }
   new ResizeObserver(revealTab).observe(tabs);
-  for (const name of ["new", "end", "share", "details", "take"]) {
+  for (const name of ["new", "share", "details", "take"]) {
     document.getElementById(name).onclick = () => { clearPick(); send(name); };
   }
+  let sleepingTab=false;
+  viewport.addEventListener("pointerdown",()=>{if(sleepingTab)send("wake",{id:tabId});},true);
   let port;
   let active = false, watching=false, handoff=0;
   let ctrl = false;
@@ -258,24 +260,67 @@
           watching=locked;handoff=current?.[14]||0;
           resetInput();setActive(active);
         }
-        const next=packet.data.filter(row=>row[2]&&row[4]&&!row[5]&&row[9]>seen)
+        const next=packet.data.filter(row=>row[2]&&row[4]&&!row[5]&&!row[16]&&row[9]>seen)
           .sort((a,b)=>b[9]-a[9])[0];
         if(next&&seen!==null&&next[0]!==tabId&&follow&&!current?.[6]&&!reader&&!finger&&selection.hidden&&
           !document.hidden&&document.activeElement!==term.textarea&&performance.now()>quiet)send("select",{id:next[0]});
         seen=Math.max(seen||0,...packet.data.map(row=>row[9]||0));
         for(const id of positions.keys())if(!packet.data.some(row=>row[0]===id))positions.delete(id);
-        const signature=JSON.stringify(packet.data.map(row=>row.slice(0,15)));
+        sleepingTab=!!current?.[16];
+        const signature=JSON.stringify(packet.data.map(row=>[...row.slice(0,15),!!row[16]]));
         if(!switched&&signature===stripKey)break;
         stripKey=signature;
-        for (const [id, shared, busy, label, writer, ended, paused, activity, persistent, , remote, connected, exit, owner] of packet.data.sort((a,b) => a[0]-b[0])) {
+        for (const [id, shared, busy, label, writer, ended, paused, activity, persistent, , remote, connected, exit, owner, , , sleeping] of packet.data.sort((a,b) => a[0]-b[0])) {
           const btn = document.createElement("button");
           const endedLabel=remote&&exit<0?(zh?"已断开":"Disconnected"):(zh?"已结束":"Ended");
-          btn.textContent = "#" + id + (ended ? " · "+endedLabel : owner==="ai" ? " · AI" : "") + " · " + label;
-          btn.title = btn.textContent;
+          const text=document.createElement("span");
+          text.textContent = "#" + id + (ended ? " · "+endedLabel : owner==="ai" ? " · AI" : "") + " · " + label;
+          const group=document.createElement("div");
+          group.className="tab-group";
+          group.classList.toggle("sleeping",!!sleeping);
+          group.classList.toggle("ended",!!ended);
+          const close=document.createElement("button");
+          const cancel=!ended&&remote&&connected===false;
+          close.className="tab-close";
+          close.setAttribute("aria-label",(cancel?(zh?"取消连接":"Cancel connection"):(zh?"关闭标签":"Close tab"))+" #"+id);
+          close.title=close.getAttribute("aria-label");
+          close.disabled=owner==="ai"&&!ended;
+          close.onclick=()=>{clearPick();send(cancel?"cancelConnect":"closeTab",{id});};
+          btn.append(text);
+          btn.title=text.textContent+(sleeping?(zh?" · 休眠":" · Sleeping"):"");
+          btn.setAttribute("aria-label",btn.title);
           btn.classList.toggle("busy", busy&&!ended);
           btn.setAttribute("aria-pressed", String(tabId === id));
-          btn.onclick = () => send("select", {id});
-          buttons.push(btn);
+          let hold,origin,held=false;
+          function menu(){
+            if(ended||!btn.isConnected||document.querySelector(".tab-menu"))return;
+            held=true;
+            const dialog=document.createElement("dialog"),action=document.createElement("button");
+            dialog.className="tab-menu";
+            action.textContent=sleeping?(zh?"唤醒标签页":"Wake tab"):(zh?"休眠标签页":"Sleep tab");
+            action.onclick=()=>{dialog.close();send(sleeping?"wake":"sleep",{id});};
+            dialog.append(action);
+            dialog.addEventListener("close",()=>dialog.remove());
+            dialog.onclick=e=>{if(e.target===dialog)dialog.close();};
+            document.body.append(dialog);
+            const rect=btn.getBoundingClientRect();
+            dialog.style.top=rect.bottom+"px";
+            dialog.style.left=Math.max(6,Math.min(rect.left,innerWidth-170))+"px";
+            dialog.showModal();
+          }
+          const clear=()=>{clearTimeout(hold);origin=null;};
+          btn.onpointerdown=e=>{
+            clear();held=false;
+            if(ended||e.isPrimary===false)return;
+            origin=[e.clientX,e.clientY];hold=setTimeout(menu,460);
+          };
+          btn.onpointermove=e=>{if(origin&&Math.hypot(e.clientX-origin[0],e.clientY-origin[1])>9)clear();};
+          btn.onpointerup=btn.onpointercancel=btn.onpointerleave=clear;
+          btn.oncontextmenu=e=>{e.preventDefault();clear();menu();};
+          btn.onkeydown=e=>{if(e.key==="ContextMenu"||e.shiftKey&&e.key==="F10"){e.preventDefault();clear();menu();}};
+          btn.onclick=e=>{if(!held||!e.detail)send("select",{id});held=false;};
+          group.append(btn,close);
+          buttons.push(group);
           if (id === tabId) {
             document.getElementById("share").setAttribute("aria-pressed", String(shared));
             document.getElementById("share").textContent = shared ? (zh?"已共享":"Shared") : (zh?"共享":"Share");
@@ -286,11 +331,6 @@
               if(reader)reader.more=false;
               setActive(false);
             }
-            const cancel=connecting&&remote&&!watching;
-            const end=document.getElementById("end");
-            end.disabled=watching&&!ended;
-            end.onclick=()=>{clearPick();send(cancel?"cancelConnect":"end",{id});};
-            end.textContent=cancel?(zh?"取消":"Cancel"):ended?(zh?"关闭":"Close"):(zh?"结束":"End");
             document.getElementById("detailLabel").textContent=ended&&remote?
               (persistent?(zh?"接回":"Reattach"):(zh?"重连":"Reconnect")):(zh?"详情":"Details");
             document.getElementById("share").hidden=!!ended;
@@ -304,7 +344,7 @@
               clearPick();send(paused?"resume":"take",{handoff:stamp});
             };
             const input = document.getElementById("workspace");
-            input.textContent = ended?endedLabel:connecting?(zh?"正在连接":"Connecting"):paused?(zh?"我已接手":"In control"):watching?(busy?(zh?"AI 操作中":"AI active"):(zh?"AI 控制":"AI control")):writer?(zh?"可输入":"Manual"):(zh?"手动":"Manual");
+            input.textContent = ended?endedLabel:sleeping?(zh?"已休眠":"Sleeping"):connecting?(zh?"正在连接":"Connecting"):paused?(zh?"我已接手":"In control"):watching?(busy?(zh?"AI 操作中":"AI active"):(zh?"AI 控制":"AI control")):writer?(zh?"可输入":"Manual"):(zh?"手动":"Manual");
             connectingSince(connecting&&remote?current[15]||0:null,zh);
             input.title = input.textContent;
           }

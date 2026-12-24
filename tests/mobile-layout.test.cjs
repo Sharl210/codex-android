@@ -64,7 +64,7 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     await resize(width);
     assert.equal(await run(`
       fits(strip.querySelector("[aria-pressed=true]"),strip) &&
-      fits(document.querySelector("#end"),document.body) &&
+      fits(strip.querySelector("[aria-pressed=true]").nextElementSibling,strip) &&
       fits(document.querySelector("#take"),document.body) &&
       document.querySelector("h1").offsetHeight < 26 &&
       document.documentElement.scrollWidth === innerWidth
@@ -159,17 +159,36 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   await waitFor('!paper.hidden');
   await run('rows[1][5]=true;rows[1][10]=true;rows[1][11]=false;rows[1][12]=-1;emit("tabs",rows);emit("active",false);emit("status","断线")');
   await waitFor('document.querySelector("#workspace").textContent==="已断开"');
-  assert.equal(await run('document.querySelector("#detailLabel").textContent==="接回" && document.querySelector("#take").hidden && document.querySelector("#end").textContent==="关闭"'),true);
+  assert.equal(await run('document.querySelector("#detailLabel").textContent==="接回" && document.querySelector("#take").hidden && strip.querySelector("[aria-pressed=true]").nextElementSibling.title==="关闭标签 #2"'),true);
   assert.equal(await run('paper.textContent.includes("live rows")&&document.querySelector("#status").getBoundingClientRect().top>=document.querySelector("#terminal").getBoundingClientRect().bottom'),true);
   for(const width of [240,288,320,375,768]){
     await resize(width);
     assert.equal(await run('["left","down","up","right"].every(k=>fits(document.querySelector("[data-key="+k+"]"),document.querySelector("#keys")))'),true,"arrows "+width);
   }
   await run('emit("reset",3);emit("tabs",[[3,false,false,"SSH",false,false,false,"",false,0,true,false,0,"manual",0,4000]])');
-  await waitFor('document.querySelector("#end").textContent==="取消"');
+  await waitFor('strip.querySelector(".tab-close").title==="取消连接 #3"');
   assert.equal(await run('!document.querySelector("#close")&&document.querySelector("#workspace").textContent.includes("4s")'),true);
-  await run('document.querySelector("#end").click()');
+  await run('strip.querySelector(".tab-close").click()');
   await waitFor('packets.some(p=>p.type==="cancelConnect"&&p.id===3)');
+  await run(`
+    emit("reset",1);
+    emit("tabs",[[1,true,false,"真机终端",true,false,false,"",false,0,false,true,-1,"manual",0,0,false],
+                 [2,false,false,"Linux 沙盒"]]);
+  `);
+  await waitFor('strip.querySelector("[aria-pressed=true]")?.title.includes("真机终端")');
+  await run('strip.lastChild.querySelector(".tab-close").click()');
+  await waitFor('packets.some(p=>p.type==="closeTab"&&p.id===2)');
+  assert.equal(await run('strip.dataset.active'),"1");
+  await run('strip.querySelector("button").dispatchEvent(new PointerEvent("pointerdown",{isPrimary:true}))');
+  await waitFor('document.querySelector(".tab-menu[open] button")?.innerText==="休眠标签页"');
+  await run('document.querySelector(".tab-menu button").click()');
+  await waitFor('packets.some(p=>p.type==="sleep"&&p.id===1)');
+  await run('const sleepingRow=[1,true,false,"真机终端",true,false,false,"",false,0,false,true,-1,"manual",0,0,true];emit("tabs",[sleepingRow])');
+  await waitFor('strip.querySelector(".sleeping") && !document.querySelector(".tab-menu")');
+  await run('document.querySelector("#terminal").dispatchEvent(new PointerEvent("pointerdown"));strip.querySelector("button").dispatchEvent(new Event("contextmenu"))');
+  await waitFor('packets.some(p=>p.type==="wake"&&p.id===1)&&document.querySelector(".tab-menu button")?.innerText==="唤醒标签页"');
+  await run('document.querySelector(".tab-menu button").click()');
+  await waitFor('packets.filter(p=>p.type==="wake").length===2');
   const html = '<!doctype html><html lang="zh"><meta name="viewport" content="width=device-width,initial-scale=1">'+
     '<style>body{margin:0} [data-ce-header]{display:flex;height:44px} :root{--ce-bg-primary:white;--ce-border:#dedede}'+
     ["automations","workbench","file_explorer"].map(name=>read("__ce_"+name+".css")).join("\n")+
@@ -232,6 +251,59 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   assert.deepEqual(settingsRow,[1,true,true,"自动化"]);
   assert.deepEqual(await run("settingsCalls"),[{type:"show-settings",section:"general"}]);
   await waitFor('!document.querySelector(".ce-wb-left.ce-wb-visible")');
+  await run(`
+    const originalFetch=window.fetch;
+    const tasks=[
+      {id:"ac29581c-1870",environment:"linux-sandbox",command:"npm run build -- --target=android --output=./dist/mobile/production/release",state:"running",tab:3,commandSequence:12,target:"Linux 沙盒"},
+      {id:"bd77dfa0-3110",environment:"ssh",command:"git status --short",state:"exited",exitCode:0,target:"构建主机"},
+      {id:"4260ffff-951a",environment:"device",command:"ls -l /storage/emulated/0/Download",state:"exited",exitCode:1}
+    ];
+    let n=0;
+    const findTask=selector=>document.querySelector(selector);
+    const taskList=()=>findTask("#ce-pane-jobs");
+    const jobDetail=()=>findTask(".ce-wb-background-detail[open]");
+    const showOutput=()=>findTask(".ce-wb-task-open").click();
+    window.fetch=async(url,req={})=>{
+      if(!url.endsWith("/background-tasks"))return originalFetch(url,req);
+      const {action,id,cursor}=JSON.parse(req.body||"{}");
+      if(!action)return Response.json({tasks});
+      const job=tasks.find(t=>t.id===id);
+      if(action==="cancel"){job.state="cancelled";return Response.json(job);}
+      if(action!=="output")return new Response(null,{status:400});
+      const line=Number(cursor||0);
+      n++;
+      return Response.json({...job,cursor:String(line+1),stdout:line===0?"构建开始\\n":"已编译 "+line+" 个模块\\n",
+        stderr:line===1?"构建警告\\n":""});
+    };
+    findTask('[aria-label="子代理"]').click();
+    findTask("#ce-tab-jobs").click();
+  `);
+  await waitFor('taskList().childElementCount===3 && document.querySelector(".ce-wb-right").getBoundingClientRect().right<=innerWidth+1');
+  assert.equal(await run('!taskList().hidden && taskList().scrollWidth<=taskList().clientWidth && findTask("#ce-pane-agents").hidden'),true);
+  assert.equal(await run('getComputedStyle(findTask(".ce-wb-background-task .ce-wb-background-command")).webkitLineClamp'),"3");
+  assert.equal(await run('findTask(".ce-wb-background-task .ce-wb-background-command").clientHeight<=63'),true);
+  for(const close of ["icon","outside","systemBack","onBack","escape"]){
+    await run("showOutput()");
+    await waitFor('jobDetail()?.querySelector(".ce-wb-background-output")?.textContent.includes("构建开始")');
+    if(close==="icon"){
+      await waitFor('jobDetail().textContent.includes("已编译 1 个模块") && jobDetail().querySelector(".ce-task-error")');
+      assert.equal(await run('jobDetail().querySelector("code").textContent==="$ "+tasks[0].command'),true);
+      await run('jobDetail().querySelector(".ce-wb-icon").click()');
+    }else if(close==="outside"){
+      for(const type of ["mousePressed","mouseReleased"])
+        await call("Input.dispatchMouseEvent",{type,x:2,y:8,button:"left",clickCount:1});
+    }else if(close==="escape"){
+      await call("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+    }else await run("workbench."+close+"()");
+    await waitFor('!document.querySelector(".ce-wb-background-detail")');
+    assert.equal(await run('!taskList().hidden && !!taskList().closest(".ce-wb-visible") && findTask("#ce-tab-jobs").ariaSelected==="true"'),true,close);
+  }
+  await run('findTask(".ce-wb-task-stop").click()');
+  await waitFor('findTask(".ce-wb-task-stop").hidden&&findTask(".ce-task-state").innerText.includes("已停止")');
+  await run('findTask("#ce-tab-agents").click()');
+  assert.equal(await run('taskList().hidden&&!findTask("#ce-pane-agents").hidden'),true);
+  await run('window.fetch=originalFetch;workbench.systemBack()');
+  await waitFor('!document.querySelector(".ce-wb-right.ce-wb-visible")');
   // Force layout while the opposite panel is still in its closing transition.
   for(const width of [320,360,393,430]) {
     await resize(width);

@@ -8,9 +8,9 @@ const supported=["2025-11-25","2025-06-18","2025-03-26"];
 const ID=/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const envName="CE_TOOL_HOST_TOKEN";
 const services={android_terminal:"terminal.cjs",android_automations:"automation-mcp.cjs",android_browser:"chromium.cjs"};
-function section(name,port) {
+function section(name,port,legacy=false) {
   return "[mcp_servers."+name+"]\nurl = "+JSON.stringify("http://127.0.0.1:"+port+"/ce-tools/"+name)+
-    '\nbearer_token_env_var = "'+envName+'"\n';
+    '\nbearer_token_env_var = "'+envName+'"\n'+(name==="android_terminal"&&!legacy?"tool_timeout_sec = 2147483\n":"");
 }
 
 // EngineBridge writes a command/args pair followed by optional env and header tables.
@@ -53,7 +53,7 @@ function configure(text,{port,extensionDir,node,codexDir}) {
       (name==="android_terminal"?', "--mcp"':"")+"]";
     const exact=found[0].replace(/\r/g,"").trim();
     const oldPort=Number(exact.match(/http:\/\/127\.0\.0\.1:(\d+)/)?.[1]);
-    if(exact===previous||oldPort&&exact===section(name,oldPort).trim()) {
+    if(exact===previous||oldPort&&[section(name,oldPort),section(name,oldPort,true)].some(x=>exact===x.trim())) {
       const next=section(name,port).trimEnd();
       if(next!==exact)text=text.replace(block,next+found[0].slice(found[0].trimEnd().length));
     }

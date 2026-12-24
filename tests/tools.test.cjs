@@ -208,13 +208,19 @@ test("terminal tool adapter: persistent local PTY and one-shot job contract",{sk
       child.stdout.setEncoding("utf8").on("data",s=>output+=s);
       return {tab:1};
     }
+    if(verb==="status")return {job:args.job,state:"exited",exitCode:0};
+    if(verb==="device_exec")return {job:"device-test",state:"submitted",command:args.command,commandState:"submitted"};
     if(verb==="exec"){
       assert.equal(args.host,"fixture");
       assert.equal(args.command,"test-output");
       job=promisify(execFile)("/bin/sh",["-c","printf ordinary; printf diagnostic >&2"]);
       return {job:"test"};
     }
-    if(verb==="result"){assert.equal(args.job,"test");return job;}
+    if(verb==="result"){
+      assert.ok(["test","linux-test"].includes(args.job));
+      if(args.job==="linux-test")return {job:"linux-test",state:"exited",commandState:"completed",stdout:"/work\n",stderr:""};
+      return job;
+    }
     if(verb==="transfer"){
       assert.equal(request.cwd,"/tmp");
       assert.deepEqual(args,{direction:"import",device:"project",linux:"/work/project"});
@@ -245,6 +251,9 @@ test("terminal tool adapter: persistent local PTY and one-shot job contract",{sk
   }
   const {tab}=await call("device_open");
   assert.deepEqual((await call("list")).tabs,[tab]);
+  const deviceJob=await call("device_exec",{command:"printf device" ,execution:"background"});
+  assert.equal(deviceJob.command,"printf device");
+  assert.equal(deviceJob.commandState,"submitted");
   await call("run",{tab,command:"n=42"});
   await call("input",{tab,text:'echo hello-$n'});
   await call("key",{tab,key:"enter"});
@@ -261,8 +270,8 @@ test("terminal tool adapter: persistent local PTY and one-shot job contract",{sk
   await assert.rejects(call("linux_sandbox_exec",{command:"pwd",host:"fixture"}),/Invalid/);
   await assert.rejects(call("linux_sandbox_open",{cwd:"relative"}),/absolute/);
   assert.equal((await call("ssh_open",{host:"fixture"})).tab,3);
-  const j=await call("ssh_exec",{host:"fixture",command:"test-output"});
-  assert.deepEqual(await call("result",j),{stdout:"ordinary",stderr:"diagnostic"});
+  const j=await call("ssh_exec",{host:"fixture",command:"test-output",execution:"background"});
+  assert.deepEqual(await call("result",{job:j.job}),{stdout:"ordinary",stderr:"diagnostic"});
   assert(!agent.tools.some(t=>t.name==="terminal_open"||t.name==="terminal_exec"));
   assert.deepEqual(seen,new Set(agent.tools.map(t=>t.name)));
 });
@@ -332,8 +341,8 @@ test("sandbox CLI and terminal tool preserve both transfer directions and conver
   await call("transfer_status",{id:"x"});
   await assert.rejects(call("transfer",{direction:"bad",device:"out",linux:"/work/out"}));
   assert.deepEqual(calls.map(req=>[req.verb,req.args]),[
-    ["open",{host:"linux"}],["exec",{host:"linux",command:"pwd"}],
-    ["list",{}],["open",{host:"configured-id"}],["list",{}],["exec",{host:"configured-id",command:"pwd"}],
+    ["open",{host:"linux"}],["exec",{host:"linux",command:"pwd",execution:"blocking",timeoutSeconds:120}],
+    ["list",{}],["open",{host:"configured-id"}],["list",{}],["exec",{host:"configured-id",command:"pwd",execution:"blocking",timeoutSeconds:120}],
     ["transfer",{direction:"export",linux:"/work/out",device:"out"}],["transfer_status",{id:"x"}]
   ]);
   assert.ok(calls.every(req=>req.thread==="T"&&req.cwd==="/project"&&req.owner==="owner"));
@@ -362,5 +371,77 @@ test("SSH opens only an exact, still authorized host, never a fallback environme
   await assert.rejects(invoke("ssh_open",{host:"one"}),/terminal_list/);
   expire=true;hosts=[{id:"one"}];
   await assert.rejects(invoke("ssh_open",{host:"one"}),/expired/);
-  assert.deepEqual(writes,[["exec",{host:"two",cwd:"/srv",command:"pwd"}]]);
+  assert.deepEqual(writes,[["exec",{host:"two",cwd:"/srv",command:"pwd",execution:"blocking",timeoutSeconds:120}]]);
+});
+
+test("six active terminal choices, default waits, independent background output and completion delivery",async()=>{
+  let owner="A",next=0,done=false;
+  const calls=[],notices=[];
+  const host=require("../core/host/terminal.cjs")({accountId:()=>owner,requestCore:async(method,params)=>notices.push({method,params}),
+    send:async r=>{
+      calls.push(r);
+      const a=r.args;
+      if(r.verb==="list")return {hosts:[{id:"lab"}]};
+      if(r.verb==="status")return {job:a.job,state:done?"exited":"running",exitCode:done?17:undefined};
+      if(r.verb==="cancel")return {job:a.job,state:"stopping"};
+      if(r.verb==="result")return {job:a.job,stdout:a.monitor?"drawer":"model",stderr:"",cursor:"c"};
+      return {job:String(++next),tab:a.tab,instance:"unique",commandSequence:next,state:"running"};
+    }});
+  const context={threadId:"origin",workspace:"/work",owner,validate:()=>true,budget:4096};
+  const call=(name,args)=>host.call({name:"terminal_"+name,arguments:args},context);
+  assert.equal(host.tools.filter(t=>/_(exec|open)$/.test(t.name)).length,6);
+  done=true;
+  for(const [verb,more] of [["device_exec",{}],["linux_sandbox_exec",{execution:""}],["ssh_exec",{host:"lab",execution:null}],["run",{tab:2,timeoutSeconds:3601}]]){
+    const result=await call(verb,{command:"echo hello",...more});
+    assert.equal(result.command,"echo hello");
+    assert.equal(result.execution,"blocking");
+    assert.equal(result.stdout,"model");
+    assert.equal(result.exitCode,17);
+    assert.equal(calls.at(-3).args.timeoutSeconds,more.timeoutSeconds||120);
+  }
+  assert.equal(host.backgroundTasks().length,0);
+  await assert.rejects(call("run",{command:"bad",tab:1,timeoutSeconds:-2}));
+  done=false;
+  host.observe({type:"mcp-notification",method:"turn/started",params:{threadId:"origin",turn:{id:"active"}}});
+  const reply=await call("run",{tab:3,command:"make",execution:"background",timeoutSeconds:-1});
+  assert.equal(reply.execution,"background");
+  assert.equal(calls.at(-1).args.timeoutSeconds,undefined);
+  assert.equal((await host.backgroundOutput(reply.job)).stdout,"drawer");
+  assert.equal((await call("result",{job:reply.job})).stdout,"model");
+  owner="B";
+  assert.equal(host.backgroundTasks().length,0);
+  await assert.rejects(host.cancelBackground(reply.job));
+  owner="A";
+  assert.equal((await host.cancelBackground(reply.job)).state,"stopping");
+  done=true;
+  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  for(let i=0;i<60&&!notices.length;i++)await wait(25);
+  assert.equal(notices[0].method,"turn/steer");
+  assert.equal(notices[0].params.expectedTurnId,"active");
+  host.observe({type:"mcp-notification",method:"turn/completed",params:{threadId:"origin",turn:{id:"active"}}});
+  done=false;
+  const promoted=await call("device_exec",{command:"slow",timeoutSeconds:1});
+  assert.equal(promoted.autoBackground,true);
+  assert.equal(calls.filter(r=>r.args.command==="slow").length,1);
+  done=true;
+  for(let i=0;i<60&&notices.length<2;i++)await wait(25);
+  assert.equal(notices.length,2);
+  assert.equal(notices[1].method,"thread/inject_items");
+  assert.equal(notices[1].params.threadId,"origin");
+  assert(notices[1].params.items[0].content[0].text.includes(promoted.job));
+  assert(!JSON.stringify(host.backgroundTasks()).includes("request"));
+});
+
+test("missed completion is attached only to the next acknowledged turn of its owner",async()=>{
+  const host=require("../core/host/terminal.cjs")({requestCore:async()=>{throw Error("offline");},
+    send:async req=>req.verb==="status"?{state:"exited",exitCode:0}:{job:"missed",state:"running"}});
+  await host.call({name:"terminal_device_exec",arguments:{command:"pwd",execution:"background"}},
+    {threadId:"origin",owner:"A",workspace:"/work",validate:()=>true,budget:2048});
+  for(let i=0;i<60&&host.backgroundTasks()[0].notified!==false;i++)await new Promise(resolve=>setTimeout(resolve,25));
+  const next=threadId=>host.forTurn({type:"mcp-request",request:{method:"turn/start",params:{threadId}}})
+    .request.params.additionalContext.ce_android_terminals.value;
+  assert(!next("other").includes("后台任务 missed"));
+  assert(next("origin").includes("后台任务 missed"));
+  host.observe({type:"mcp-notification",method:"turn/started",params:{threadId:"origin",turn:{id:"active"}}});
+  assert(!next("origin").includes("后台任务 missed"));
 });

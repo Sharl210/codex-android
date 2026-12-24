@@ -19,8 +19,15 @@ async function main(deferStart,readOnly=false) {
   }
   const home=fs.mkdtempSync(path.join(require("node:os").tmpdir(),"ce-test-"));
   const requests=[],notifications=[],sent=[],acted=[],contexts=[];
+  const delivered=[];
+  let allowCompletion=false;
+  const requestCore=async(method,params)=>{
+    const ack=await rpc(method,params);
+    delivered.push({method,params});
+    return ack;
+  };
   const registry=new Map([
-    ["android_terminal",require("../core/host/terminal.cjs")({send:async request=>{acted.push(request);return request.verb==="list"?{tabs:[],hosts:[{id:"linux"},{id:"server-a",name:"Lab"}]}:{job:"fixture",host:request.args.host};}})],
+    ["android_terminal",require("../core/host/terminal.cjs")({requestCore,send:async request=>{if(request.verb!=="status")acted.push(request);if(request.verb==="list")return {tabs:[],hosts:[{id:"linux"},{id:"server-a",name:"Lab"}]};if(request.verb==="status")return allowCompletion?{state:"exited",exitCode:0}:{state:"running"};if(request.verb==="result")return {job:request.args.job,state:"exited",commandState:"completed",stdout:"ok",stderr:""};if(request.verb==="open")return {tab:1};return {job:"fixture-"+acted.length,host:request.args.host,command:request.args.command,state:"submitted",commandState:"submitted"};}})],
     ["android_automations",require("../core/host/automation-mcp.cjs")(()=>[])],
   ]);
   const tools=createToolHost({registry,session:async()=>({workspace:home}),accountId:()=>"test",
@@ -59,9 +66,9 @@ async function main(deferStart,readOnly=false) {
       emit({type:"response.created",response});
       const item=number===0 ? {type:"function_call",id:"fc_1",namespace:"mcp__android_terminal",name:"terminal_list",arguments:"{}",call_id:"call_test1",status:"completed"}:
         number===1 ? {type:"function_call",id:"fc_2",namespace:"mcp__android_terminal",name:"terminal_linux_sandbox_exec",
-          arguments:JSON.stringify({command:"cat /etc/debian_version"}),call_id:"call_test2",status:"completed"}:
+          arguments:JSON.stringify({command:"cat /etc/debian_version",execution:"background"}),call_id:"call_test2",status:"completed"}:
         number===2&&!readOnly ? {type:"function_call",id:"fc_3",namespace:"mcp__android_terminal",name:"terminal_ssh_exec",
-          arguments:JSON.stringify({host:"server-a",command:"pwd"}),call_id:"call_test3",status:"completed"}:
+          arguments:JSON.stringify({host:"server-a",command:"pwd",execution:"background"}),call_id:"call_test3",status:"completed"}:
         number===3&&!readOnly ? {type:"function_call",id:"fc_4",namespace:"mcp__android_terminal",name:"terminal_device_open",
           arguments:"{}",call_id:"call_test4",status:"completed"}:
         {type:"message",id:"m2",role:"assistant",content:[{type:"output_text",text:"done"}],status:"completed"};
@@ -98,6 +105,7 @@ async function main(deferStart,readOnly=false) {
       const i=msg.params.item;notifications.push([msg.method,i.type,i.server,i.tool,i.id]);
     }
     const event={type:"mcp-notification",...msg};
+    registry.get("android_terminal").observe(event);
     if(deferStart&&msg.method==="item/started"&&msg.params.item.type==="mcpToolCall"){
       pendingStart=event;
       deliverStart();
@@ -115,6 +123,18 @@ async function main(deferStart,readOnly=false) {
     await done;
     assert.match(contexts[0],/terminal_linux_sandbox_exec/);
     assert.match(contexts[0],/Linux 沙盒/);
+    if(!readOnly){
+      allowCompletion=true;
+      for(let i=0;i<100&&delivered.length<2;i++)await new Promise(resolve=>setTimeout(resolve,50));
+      assert.equal(delivered.length,2,"app-server did not acknowledge both background completions");
+      assert(delivered.every(d=>d.method==="thread/inject_items"&&d.params.threadId===thread.id));
+      const followup=new Promise(resolve=>{finished=resolve;});
+      await rpc("turn/start",{threadId:thread.id,input:[{type:"text",text:"Review finished jobs.",text_elements:[]}]});
+      await followup;
+      const notices=JSON.parse(contexts.at(-1)).filter(m=>m.role==="developer").flatMap(m=>m.content.map(c=>c.text));
+      for(const job of ["fixture-2","fixture-4"])assert.equal(notices.filter(s=>s?.includes("终端后台任务 "+job+" 已结束")).length,1);
+      console.log("app-server delivered both completion notices to the originating model context");
+    }
     if(!deferStart&&!readOnly){
       const prior=(await rpc("thread/turns/list",{threadId:thread.id,limit:1,sortDirection:"desc",itemsView:"full"})).data[0];
       await rpc("thread/revert",{threadId:thread.id,beforeTurnId:prior.id});
@@ -156,7 +176,7 @@ async function main(deferStart,readOnly=false) {
     const terminal=status.data.find(s=>s.name==="android_terminal");
     assert(terminal,"android_terminal not registered");
     assert.deepEqual(Object.keys(terminal.tools||{}).sort(),[
-      "terminal_close","terminal_device_open","terminal_input","terminal_key","terminal_linux_sandbox_exec","terminal_linux_sandbox_open","terminal_list","terminal_read",
+      "terminal_close","terminal_device_exec","terminal_device_open","terminal_input","terminal_key","terminal_linux_sandbox_exec","terminal_linux_sandbox_open","terminal_list","terminal_read",
       "terminal_result","terminal_run","terminal_ssh_exec","terminal_ssh_open","terminal_transfer","terminal_transfer_status","terminal_wait"
     ]);
     if(readOnly){
@@ -164,12 +184,12 @@ async function main(deferStart,readOnly=false) {
       assert.match(contexts[2],/requires approval/);
     }else{
       assert.deepEqual(acted.map(a=>a.verb),["list","exec","list","exec","open"]);
-      assert.deepEqual(acted[3].args,{host:"server-a",command:"pwd"});
+      assert.deepEqual(acted[3].args,{host:"server-a",command:"pwd",execution:"background"});
       assert.deepEqual(acted[4].args,{});
       assert(acted.every(a=>a.thread===thread.id));
       assert.equal(acted[1].thread,thread.id);
       assert.equal(acted[1].verb,"exec");
-      assert.deepEqual(acted[1].args,{host:"linux",command:"cat /etc/debian_version"});
+      assert.deepEqual(acted[1].args,{host:"linux",command:"cat /etc/debian_version",execution:"background"});
     }
     assert.equal(acted[0].thread,thread.id);
     assert.equal(acted[0].verb,"list");

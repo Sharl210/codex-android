@@ -154,6 +154,27 @@
     const right = panel(tools, "right");
     const sessionBody = element("div", "ce-wb-scroll");
     const agentBody = element("div", "ce-wb-scroll");
+    const backgroundBody = element("div", "ce-wb-scroll ce-wb-background-body");
+    const agentTabs = element("div", "ce-wb-panel-tabs");
+    const agentTab = button(locale==="zh"?"子代理":"Agents",()=>{agentPanelTab="agents";updatePanels();pollAgents();},null,"tab");
+    const backgroundTab = button(locale==="zh"?"后台任务":"Background",()=>{agentPanelTab="background";updatePanels();pollBackgroundTasks();},null,"tab");
+    const zhTasks=locale==="zh";
+    agentTabs.setAttribute("role","tablist");
+    agentTabs.setAttribute("aria-label",zhTasks?"任务与代理":"Tasks and agents");
+    for(const [tab,pane,id] of [[agentTab,agentBody,"agents"],[backgroundTab,backgroundBody,"jobs"]]){
+      tab.id="ce-tab-"+id;
+      pane.id="ce-pane-"+id;
+      tab.setAttribute("role","tab");tab.setAttribute("aria-controls",pane.id);
+      pane.setAttribute("role","tabpanel");pane.setAttribute("aria-labelledby",tab.id);
+      tab.onkeydown=e=>{
+        if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;
+        e.preventDefault();
+        const next=e.key==="Home"?agentTab:e.key==="End"?backgroundTab:tab===agentTab?backgroundTab:agentTab;
+        next.focus();next.click();
+      };
+    }
+    agentTabs.append(agentTab,backgroundTab);
+    let agentPanelTab="agents", backgroundRequest=null, backgroundTimer=null;
     const fileBody = element("div", "ce-wb-file-body");
     window.__ceCloseFilePanel=()=>closeDrawer("right");
     const explorer = window.__ceCreateFileExplorer({
@@ -216,7 +237,7 @@
 
     left.header.insertBefore(button(refresh, () => loadSessions(), "refresh", "icon"), left.header.lastChild);
     const rightRefresh=button(refresh, () => {
-      if (rightView === "agents") pollAgents();
+      if (rightView === "agents") refreshTasks();
       if (rightView === "tools" && tool === "files") void refreshFiles();
     }, "refresh", "icon");
     right.header.insertBefore(rightRefresh,right.header.lastChild);
@@ -225,7 +246,8 @@
     left.outer.append(batch,sessionBody,footer);
     const fileStatus=element("div","ce-wb-note");
     right.outer.append(fileStatus);
-    right.outer.append(toolBody, agentBody, fileBody, chatBody, terminalBody, browserBody);
+    right.outer.append(agentTabs, toolBody, agentBody, backgroundBody, fileBody, chatBody, terminalBody, browserBody);
+    backgroundBody.hidden=true;
     document.body.append(scrim, left.outer, right.outer, toast);
     document.body.classList.add("ce-wb-mounted");
     chatToggle.setAttribute("aria-controls", left.outer.id);
@@ -437,10 +459,17 @@
       agentsToggle.setAttribute("aria-expanded", String(rightOpen && rightView === "agents"));
       toolsToggle.setAttribute("aria-expanded", String(rightOpen && rightView === "tools"));
       right.heading.textContent = rightView === "agents" ? agents : tools;
+      agentTabs.hidden = rightView !== "agents";
+      for(const tab of [agentTab,backgroundTab]){
+        const selected=(tab===agentTab)===(agentPanelTab==="agents");
+        tab.setAttribute("aria-selected",String(selected));tab.tabIndex=selected?0:-1;
+      }
+      if(rightView==="agents")right.heading.textContent=zhTasks?"任务与代理":"Tasks and agents";
       agentsToggle.title=agents;
       agentsToggle.setAttribute("aria-label",agentsToggle.title);
-      rightRefresh.hidden=rightView==="agents"?!threadId:tool!=="files";
-      agentBody.hidden = rightView !== "agents";
+      rightRefresh.hidden=rightView==="agents"?agentPanelTab==="agents"&&!threadId:tool!=="files";
+      agentBody.hidden = rightView !== "agents" || agentPanelTab !== "agents";
+      backgroundBody.hidden = rightView !== "agents" || agentPanelTab !== "background";
       toolBody.hidden = rightView !== "tools";
       updateFileVisibility();
       chatBody.hidden = rightView !== "tools" || tool !== "chat";
@@ -448,10 +477,14 @@
       browser?.visible(rightOpen&&!browserBody.hidden);
       toolButtons.browser.setAttribute("aria-pressed",String(tool==="browser"));
       if (rightOpen && rightView === "agents") {
-        if (!agentTimer) agentTimer = setInterval(() => { if (!document.hidden) pollAgents(); }, 2000);
+        if (!agentTimer) agentTimer = setInterval(() => { if (!document.hidden&&agentPanelTab==="agents") pollAgents(); }, 2000);
+        if (!backgroundTimer) backgroundTimer = setInterval(() => { if (!document.hidden && agentPanelTab === "background") pollBackgroundTasks(); }, 1200);
       } else {
         clearInterval(agentTimer);
         agentTimer = null;
+        clearInterval(backgroundTimer);
+        backgroundTimer = null;
+        backgroundRequest=null;
         agentRequest = null;
       }
     }
@@ -483,7 +516,7 @@
           toolButtons.files.setAttribute("aria-pressed","true");
         }
         rightView = kind;
-        if (kind === "agents") pollAgents();
+        if (kind === "agents") refreshTasks();
       }
       updatePanels();
       if (refresh && kind === "tools" && tool === "files") void refreshFiles();
@@ -570,8 +603,8 @@
       lastAgentRender = "";
       agentRequest = null;
       if (!left.outer.inert) renderSessions();
-      if (rightView === "agents") pollAgents();
-      if (rightView==="agents") rightRefresh.hidden=!id;
+      if (rightView === "agents") refreshTasks();
+      if (rightView==="agents") rightRefresh.hidden=agentPanelTab==="agents"&&!id;
       if (id && followWorkspace) focusWorkspace(id);
       else {
         workspaceFailed = false;
@@ -1190,6 +1223,136 @@
       }
     }
 
+    let outputDialog=null;
+    function refreshTasks(){
+      return agentPanelTab==="background"?pollBackgroundTasks():pollAgents();
+    }
+    function taskTitle(task){
+      const env={"linux-sandbox":zhTasks?"Linux 沙盒":"Linux",device:zhTasks?"真机":"Device","device-root":"Root",ssh:"SSH"}[task.environment]||"Terminal";
+      return env+(task.tab?" · #"+task.tab+" · "+(zhTasks?"第 "+task.commandSequence+" 条":"Run "+task.commandSequence):zhTasks?" · 一次性":" · One-shot");
+    }
+    function taskStatus(task){
+      if(task.unavailable)return zhTasks?"连接中断":"Offline";
+      const state=task.state==="exited"&&task.exitCode?"failed":task.state;
+      const labels={connecting:"连接中",queued:"排队中",submitted:"已提交",running:"运行中",exited:"已完成",failed:"失败",stopping:"停止中",cancelled:"已停止",unknown:"结果未知"};
+      return (zhTasks?labels[state]||"运行中":state)+(Number.isInteger(task.exitCode)?" · "+task.exitCode:"");
+    }
+    const endedTask=t=>["exited","failed","cancelled","unknown"].includes(t.state);
+    const taskRows=new Map();
+    async function pollBackgroundTasks() {
+      if(backgroundRequest)return;
+      const pending=backgroundRequest={};
+      if(!backgroundBody.childElementCount)note(backgroundBody,loading);
+      try{
+        const {tasks}=await api("background-tasks");
+        if(backgroundRequest!==pending)return;
+        const ids=new Set(tasks.map(t=>t.id));
+        for(const [id,record] of taskRows)if(!ids.has(id)){
+          record.row.remove();taskRows.delete(id);
+        }
+        backgroundBody.querySelector(".ce-wb-note")?.remove();
+        if(!tasks.length)note(backgroundBody,zhTasks?"暂无后台任务":"No background tasks");
+        for(const [index,t] of tasks.entries()){
+          let item=taskRows.get(t.id);
+          if(!item){
+            const row=element("article","ce-wb-background-task");
+            const head=element("div","ce-wb-background-task-head");
+            const title=element("strong","",taskTitle(t)),state=element("span","ce-task-state");
+            title.title=title.textContent;
+            head.append(title,state);
+            const command=element("code","ce-wb-background-command",t.command);
+            const meta=element("span","ce-task-meta",(t.environment==="ssh"?(t.target||t.host)+" · ":"")+t.id.slice(0,8));
+            meta.title=t.id;
+            const actions=element("div","ce-wb-background-actions");
+            const detail=button(zhTasks?"查看输出":"View output",()=>showBackgroundDetail(item.task),null,"task-open");
+            const stop=button(zhTasks?"停止":"Stop",async()=>{
+              if(stop.disabled)return;
+              stop.disabled=true;
+              try{item.apply(await api("background-tasks",{id:t.id,action:"cancel"}));}
+              catch{stop.disabled=false;notify(zhTasks?"未能停止，请核对任务状态":"Could not stop task");}
+            },null,"task-stop");
+            actions.append(stop,detail);
+            row.append(head,meta,command,actions);
+            item={row,apply(task){
+              this.task=task;
+              state.textContent=taskStatus(task);
+              state.dataset.state=task.unavailable?"unknown":task.exitCode&&task.state==="exited"?"failed":task.state;
+              stop.hidden=endedTask(task);stop.disabled=task.state==="stopping"||task.unavailable;
+            }};
+            taskRows.set(t.id,item);
+          }
+          item.apply(t);
+          if(backgroundBody.children[index]!==item.row)backgroundBody.insertBefore(item.row,backgroundBody.children[index]||null);
+        }
+      }catch{
+        if(backgroundRequest===pending){taskRows.clear();backgroundBody.replaceChildren();note(backgroundBody,error);}
+      }finally{if(backgroundRequest===pending)backgroundRequest=null;}
+    }
+    function showBackgroundDetail(task){
+      if(outputDialog?.open)return;
+      const dialog=outputDialog=element("dialog","ce-wb ce-wb-background-detail");
+      const head=element("div","ce-wb-background-detail-head");
+      const title=element("strong","",taskTitle(task));
+      title.id="ce-task-heading";
+      dialog.setAttribute("aria-labelledby",title.id);
+      const close=button(zhTasks?"关闭":"Close",()=>dialog.close(),"close","icon");
+      head.append(title,close);
+      const output=element("pre","ce-wb-background-output");
+      output.tabIndex=0;
+      const command=element("code","ce-wb-background-command","$ "+task.command);
+      command.tabIndex=0;
+      const status=element("div","ce-task-footer",taskStatus(task));
+      status.setAttribute("role","status");
+      dialog.append(head,command,output,status);
+      let timer,cursor,omitted=false,characters=0;
+      const controller=new AbortController();
+      dialog.addEventListener("click",e=>{
+        if(e.target!==dialog)return;
+        const r=dialog.getBoundingClientRect();
+        if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close();
+      });
+      dialog.addEventListener("close",()=>{
+        clearTimeout(timer);controller.abort();dialog.remove();
+        if(outputDialog===dialog)outputDialog=null;
+      });
+      document.body.append(dialog);dialog.showModal();
+      async function read(){
+        if(!dialog.open)return;
+        let wait=320;
+        try{
+          if(document.hidden){timer=setTimeout(read,800);return;}
+          const data=await api("background-tasks",{action:"output",id:task.id,cursor},controller.signal);
+          if(!dialog.open)return;
+          const following=output.scrollHeight-output.clientHeight-output.scrollTop<24;
+          if(data.outRange?.expiredBytes||data.errRange?.expiredBytes)omitted=true;
+          if(data.stdout||data.stderr){
+            const chunk=element("span","",data.stdout||"");
+            if(data.stderr)chunk.append(element("span","ce-task-error",data.stderr));
+            characters+=chunk.textContent.length;
+            output.append(chunk);
+            while(output.childElementCount>1&&characters>512*1024){
+              const height=following?0:output.scrollHeight;
+              characters-=output.firstElementChild.textContent.length;
+              output.firstElementChild.remove();
+              omitted=true;
+              if(!following)output.scrollTop-=height-output.scrollHeight;
+            }
+            if(following)output.scrollTop=output.scrollHeight;
+          }
+          status.textContent=taskStatus(data)+" · "+(task.environment==="ssh"?(task.target||task.host)+" · ":"")+task.id.slice(0,8)+(omitted?(zhTasks?" · 仅显示近期输出":" · Recent output"):"");
+          const more=data.cursor!==cursor&&(data.outRange?.more||data.errRange?.more);
+          cursor=data.cursor;
+          if(more)wait=16;
+          else if(endedTask(data))return;
+        }catch{
+          if(!dialog.open)return;
+          status.textContent=zhTasks?"输出暂不可用，正在重连":"Reconnecting";wait=1500;
+        }
+        timer=setTimeout(read,wait);
+      }
+      read();
+    }
+
     // Drawer visibility does not own a side chat. Its lifetime is tied to the
     // parent thread and the current WebView, never to localStorage or the list.
     const sideChats = new Map();
@@ -1544,6 +1707,7 @@
         setTool("chat");
         return;
       }
+      if(event.key==="Escape"&&outputDialog?.open){event.preventDefault();outputDialog.close();return;}
       if (event.key !== "Escape" || event.defaultPrevented || modalOpen() || document.querySelector(".ce-fx-confirm[open],.ce-fx-menu[open]") || wide.matches || !drawer) return;
       if (!chatActions.cancel()) closeDrawer();
       event.preventDefault();
@@ -1570,6 +1734,7 @@
         return true;
       },
       closeIfOpen() {
+        if(outputDialog?.open){outputDialog.close();return true;}
         if (!drawer) return false;
         return closeDrawer();
       },
@@ -1577,6 +1742,7 @@
       onRoute,
       cancelExit:explorer.cancelExit,
       systemBack() {
+        if(outputDialog?.open){outputDialog.close();return true;}
         if (chatActions.cancel()) return;
         if (drawer || rightView) {
           if (rightView === "tools" && tool) {
@@ -1601,6 +1767,11 @@
         return "home";
       },
       onBack() {
+        if(outputDialog?.open){
+          outputDialog.close();
+          if(backEntry)options.pushBack();
+          return true;
+        }
         if (!backEntry) return false;
         if(right.outer.classList.contains("ce-terminal-full")){terminalFull(false);options.pushBack();return true;}
         if (browser?.back() || chatActions.cancel()) { options.pushBack(); return true; }

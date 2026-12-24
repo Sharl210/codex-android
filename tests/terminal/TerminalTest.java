@@ -96,6 +96,29 @@ public final class TerminalTest {
         try{RemoteJob.invoke(null,resultQuery,beta);throw new AssertionError();}
         catch(SecurityException expected){}
         System.out.println("PASS one-shot result isolation and revoke during wait");
+        JSONObject params=new JSONObject().put("host","linux").put("tab",3).put("instance","tab-3")
+            .put("commandSequence",1).put("command","x='hello'; cd /tmp; echo \"$x\"; false");
+        RemoteJob tracked=RemoteJob.register(a,params);
+        PtyCommand trackedCommand=new PtyCommand(tracked);
+        RemoteJob follow=RemoteJob.register(a,params.put("commandSequence",2).put("command","echo \"$PWD:$x\""));
+        PtyCommand second=new PtyCommand(follow);
+        Process bash=new ProcessBuilder("/bin/bash","--noprofile","--norc").start();
+        try(java.io.OutputStream in=bash.getOutputStream()){
+            in.write(bytes((trackedCommand.line("x='hello'; cd /tmp; echo \"$x\"; false")+second.line("echo \"$PWD:$x\"")).replace('\r','\n')));
+        }
+        java.io.ByteArrayOutputStream screen=new java.io.ByteArrayOutputStream();
+        for(byte ch:bash.getInputStream().readAllBytes()){
+            (trackedCommand.done?second:trackedCommand).accept(new byte[]{ch},data->screen.write(data,0,data.length));
+        }
+        ok(bash.waitFor()==0&&trackedCommand.done&&second.done);
+        ok(screen.toString("UTF-8").equals("hello\n/tmp:hello\n"));
+        JSONObject trackedArgs=new JSONObject().put("job",tracked.id()).put("monitor",true);
+        ok(RemoteJob.invoke(null,resultQuery,trackedArgs).getString("stdout").equals("hello\n"));
+        trackedArgs.remove("monitor");
+        JSONObject readResult=RemoteJob.invoke(null,resultQuery,trackedArgs);
+        ok(readResult.getInt("exitCode")==1&&readResult.getString("stdout").equals("hello\n"));
+        ok(follow.summary().getInt("commandSequence")==2&&follow.summary().getInt("exitCode")==0);
+        System.out.println("PASS persistent shell state, split markers, exit codes and independent readers");
         Transcript longLog=new Transcript();
         for(int i=0;i<100000;i++)longLog.append(bytes(i==50000?"error: build\n":"ok\n"));
         JSONObject first=longLog.read("A",0,empty,2048,0);

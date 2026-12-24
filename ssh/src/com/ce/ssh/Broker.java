@@ -210,12 +210,28 @@ public final class Broker extends Service {
             channel.connect(12000);
             packet(out,4,new JSONObject().put("name",p.getString("name")).put("identity",p.getString("identity")).put("cwd",cwd).put("account",p.getString("user")+"@"+p.getString("address")+" · "+p.getInt("port")).put("session",id).toString());
             if(exec)channel.getOutputStream().close();
-            else pool.execute(()->{
+            pool.execute(()->{
+                PaneOutput pane=null;
                 try {
                     while(!channel.isClosed()){
                         int type=in.readUnsignedByte();
                         byte[] data=read(in,65536);
-                        if(type==1){keys.write(data);keys.flush();}
+                        if(exec){
+                            if(type!=7||data.length!=0)break;
+                            channel.sendSignal("TERM");
+                            continue;
+                        }
+                        if(type==8&&id!=null&&data.length==36){
+                            if(pane!=null)pane.close();
+                            pane=null;
+                            try{
+                                pane=new PaneOutput(ssh,id,out,pool,data);
+                                packet(out,10,"ready:"+new String(data,StandardCharsets.US_ASCII));
+                            }catch(Exception unavailable){packet(out,10,"unavailable:"+new String(data,StandardCharsets.US_ASCII));}
+                        }else if(type==9&&id!=null&&data.length==0){
+                            if(pane!=null)pane.close();
+                            pane=null;
+                        }else if(type==1){keys.write(data);keys.flush();}
                         else if(type==2){
                             java.nio.ByteBuffer size=java.nio.ByteBuffer.wrap(data);
                             int cols=size.getInt(),rows=size.getInt();
@@ -232,7 +248,7 @@ public final class Broker extends Service {
                         }else break;
                     }
                 }catch(Exception ignored){}
-                finally{channel.disconnect();}
+                finally{if(pane!=null)pane.close();channel.disconnect();}
             });
             while(!channel.isClosed()&&channel.isConnected()&&ssh.isConnected())Thread.sleep(100);
             packet(out,3,String.valueOf(channel.getExitStatus()));

@@ -340,12 +340,13 @@ public final class TerminalPanel {
                     break;
                 case "select":
                     for (Tab tab : tabs) if ((tab.workspace.equals(workspace)||tab==current) && tab.id == packet.optInt("id")) {
+                        if(tab.sleeping)tab.setSleeping(false);
                         if (tab != current) attach(tab);
                         break;
                     }
                     break;
                 case "cancelConnect":
-                    Tab connecting=current;
+                    Tab connecting=visibleTab(packet.optInt("id"));
                     if(connecting==null||connecting.id!=packet.optInt("id")||connecting.remote==null||
                        connecting.active||connecting.established||connecting.ended||"ai".equals(connecting.access.state()))return;
                     connecting.closed=true;
@@ -354,13 +355,14 @@ public final class TerminalPanel {
                     connecting.stopProcess();
                     tabs.remove(connecting);
                     lastViewed.remove(connecting.workspace,connecting);
+                    if(connecting!=current){renderTabs();break;}
                     current=null;
                     Tab prior=previous();
                     if(prior==null)finish();else attach(prior);
                     break;
-                case "end":
-                    if (current == null||!current.ended&&"ai".equals(current.access.state())) return;
-                    Tab target = current;
+                case "closeTab":
+                    Tab target=visibleTab(packet.optInt("id"));
+                    if(target==null||!target.ended&&"ai".equals(target.access.state()))return;
                     com.ce.ide.theme.AppDialogs.builder(host).setMessage(target.ended?tr("关闭终端标签 #","Close terminal tab #")+target.id+"?":
                         tr("结束终端 #", "End terminal #") + target.id + "?\n"+
                         (target.sessionName!=null?tr("只断开连接，服务器上的 tmux 程序可能仍会继续。","Detach only. Remote tmux jobs may continue."):
@@ -375,6 +377,7 @@ public final class TerminalPanel {
                             target.stopProcess();
                             tabs.remove(target);
                             lastViewed.remove(target.workspace,target);
+                            if(target!=current){renderTabs();return;}
                             current = null;
                             Tab next = previous();
                             if (next == null) finish(); else attach(next);
@@ -405,6 +408,12 @@ public final class TerminalPanel {
                             &&packet.optLong("handoff",-1)==current.access.handoff()&&current.access.resume())
                         current.log(tr("已交还 AI","AI control restored"));
                     renderTabs();
+                    break;
+                case "sleep":
+                case "wake":
+                    Tab resting=visibleTab(packet.optInt("id"));
+                    if(resting!=null&&!resting.ended)resting.setSleeping("sleep".equals(packet.optString("type")));
+                    if(resting!=current)renderTabs();
                     break;
                 case "scrollback":
                     if(current!=null&&current.id==packet.optInt("id"))current.inspect(packet.optInt("offset"),packet.optLong("request"));
@@ -502,6 +511,11 @@ public final class TerminalPanel {
         tab.start();
     }
 
+    private Tab visibleTab(int id){
+        for(Tab t:tabs)if(t.id==id&&!t.closed&&(t==current||workspace.equals(t.workspace)))return t;
+        return null;
+    }
+
     private void renderTabs() {
         org.json.JSONArray list = new org.json.JSONArray();
         for (Tab tab : tabs) if (workspace.equals(tab.workspace)||current==tab) {
@@ -510,7 +524,7 @@ public final class TerminalPanel {
                 .put(!tab.access.writer().isEmpty()).put(tab.ended).put(tab.access.paused())
                 .put(tab.events.peekLast()==null?"":tab.events.peekLast().split("\\n",2)[0]).put(tab.sessionName!=null).put(tab.activity)
                 .put(tab.remote!=null).put(tab.active).put(tab.exit).put(tab.access.state()).put(tab.access.handoff())
-                .put(android.os.SystemClock.elapsedRealtime()-tab.createdAt);
+                .put(android.os.SystemClock.elapsedRealtime()-tab.createdAt).put(tab.sleeping);
             list.put(item);
         }
         send("tabs", list);
@@ -519,9 +533,11 @@ public final class TerminalPanel {
     private static final class Input {
         final byte[] data;
         final Access.Ticket ticket;
+        PtyCommand interrupt;
         final String note;
         final long handoff;
         final java.util.concurrent.CompletableFuture<Boolean> dispatched=new java.util.concurrent.CompletableFuture<>();
+        final java.util.concurrent.CompletableFuture<Boolean> written=new java.util.concurrent.CompletableFuture<>();
         Input(byte[] d,Access.Ticket t,String n,long stamp){data=d;ticket=t;note=n;handoff=stamp;}
     }
     private static final class Tab {
@@ -564,7 +580,27 @@ public final class TerminalPanel {
         private final Recording recording;
         private final java.util.ArrayDeque<String> events=new java.util.ArrayDeque<>();
         private volatile boolean manual,ended;
+        private volatile boolean sleeping;
         private volatile int exit=-1;
+        private long commandSequence;
+        private volatile PtyCommand running;
+        private volatile java.util.concurrent.CompletableFuture<Boolean> paneReady;
+        private void releasePane(){
+            Ssh.Stream link=remoteStream;
+            if(sessionName!=null&&link!=null)workers.execute(()->{
+                synchronized(processLock){
+                    if(running==null&&remoteStream==link)try{link.send(9,new byte[0]);}catch(IOException ignored){}
+                }
+            });
+        }
+        private synchronized void endCommand(int code){
+            PtyCommand job=running;
+            if(job!=null){job.ended(code);running=null;releasePane();}
+        }
+        private synchronized void interruptCommand(PtyCommand cmd){
+            // A PTY interrupt can skip the final printf. A signal alone is not an exit code.
+            if(cmd!=null&&cmd==running&&!cmd.done)endCommand(-1);
+        }
         private final String instance=java.util.UUID.randomUUID().toString();
         private final String tmuxId="ce-"+java.util.UUID.randomUUID().toString().replace("-","");
         private volatile String sessionName,account="";
@@ -603,21 +639,34 @@ public final class TerminalPanel {
             ai=false;
             if(owner!=null)owner.renderTabs();
         }
+        synchronized void setSleeping(boolean value){
+            sleeping=value;
+            if(!value&&!inFlight)pump();
+            if(owner!=null)owner.renderTabs();
+        }
         void cancelPending(){
             Input item;
             while((item=inputs.poll())!=null)item.dispatched.complete(false);
         }
         boolean user(byte[] data,long stamp){
-            return access.manualWritable(stamp)&&inputs.offer(new Input(data,null,null,stamp));
+            if(!access.manualWritable(stamp))return false;
+            if(sleeping)setSleeping(false);
+            return inputs.offer(new Input(data,null,null,stamp));
         }
         boolean allowed(Input item){
             synchronized(access){
                 boolean allowed=!closed&&!ended&&(remote!=null||rootMode==RootProtection.terminalEnabled(context))
-                    &&(item.ticket==null?access.manualWritable(item.handoff):access.valid(item.ticket,true));
+                    &&(item.interrupt!=null?item.interrupt==running&&!item.interrupt.done:
+                       item.ticket==null?access.manualWritable(item.handoff):access.valid(item.ticket,true));
                 return item.dispatched.complete(allowed)&&allowed;
             }
         }
         void delivered(Input item){
+            item.written.complete(true);
+            if(item.data.length==1&&item.data[0]==3){
+                PtyCommand cmd=running;
+                main.postDelayed(()->interruptCommand(cmd),800);
+            }
             main.post(()->{
                 if(closed)return;
                 if(item.ticket==null){
@@ -688,6 +737,23 @@ public final class TerminalPanel {
                             });
                             writer=new Thread(()->writeRemote(stream,initial),"CeRemoteInput");
                             writer.start();
+                        }else if(kind==10){
+                            java.util.concurrent.CompletableFuture<Boolean> ready=paneReady;
+                            PtyCommand cmd=running;
+                            if(ready!=null&&cmd!=null&&stream.value().endsWith(":"+cmd.job.id()))
+                                ready.complete(stream.value().startsWith("ready:"));
+                        }else if(kind==8){
+                            synchronized(this){
+                                PtyCommand cmd=running;
+                                if(cmd!=null){
+                                    cmd.accept(stream.data,ignored->{});
+                                    if(cmd.done&&cmd==running){running=null;releasePane();}
+                                }
+                            }
+                        }else if(kind==9){
+                            synchronized(this){
+                                if(running!=null&&running.job.id().equals(stream.value()))endCommand(-1);
+                            }
                         }else if(kind==6){
                             JSONObject result=new JSONObject(stream.value());
                             main.post(()->{
@@ -719,8 +785,22 @@ public final class TerminalPanel {
             try{
                 while(!closed&&remoteStream==stream){
                     Input item=inputs.poll(60,TimeUnit.MILLISECONDS);
-                    if(item!=null&&allowed(item)){
-                        stream.send(1,item.data);delivered(item);
+                    if(item!=null){
+                        if(item.note!=null&&sessionName!=null){
+                            java.util.concurrent.CompletableFuture<Boolean> ready=new java.util.concurrent.CompletableFuture<>();
+                            paneReady=ready;
+                            try{
+                                PtyCommand cmd=running;
+                                if(cmd==null||item.dispatched.isDone()){item.dispatched.complete(false);continue;}
+                                synchronized(processLock){stream.send(8,cmd.job.id().getBytes(StandardCharsets.US_ASCII));}
+                                if(!ready.get(18,TimeUnit.SECONDS)){item.dispatched.complete(false);continue;}
+                            }catch(java.util.concurrent.ExecutionException|java.util.concurrent.TimeoutException e){
+                                item.dispatched.complete(false);continue;
+                            }finally{paneReady=null;}
+                        }
+                        if(allowed(item)){
+                            stream.send(1,item.data);delivered(item);
+                        }else if(item.note!=null)releasePane();
                     }
                     Size size=requestedSize;
                     if(!size.matches(applied)){
@@ -737,6 +817,13 @@ public final class TerminalPanel {
         }
 
         synchronized void append(byte[] chunk) {
+            PtyCommand cmd=running;
+            if(cmd==null||sessionName!=null){display(chunk);return;}
+            cmd.accept(chunk,this::display);
+            if(cmd.done&&running==cmd)running=null;
+        }
+
+        private void display(byte[] chunk) {
             access.log.append(chunk);
             if(recording.active())recording.append(chunk);
             history.add(chunk);
@@ -747,7 +834,7 @@ public final class TerminalPanel {
                 first++;
                 if(cursor<first){suspended=null;pending.poll();cursor=first;}
             }
-            if (owner!=null && !scheduled && !inFlight) {
+            if (!sleeping && owner!=null && !scheduled && !inFlight) {
                 scheduled = true;
                 main.post(() -> {
                     synchronized (Tab.this) {
@@ -760,7 +847,7 @@ public final class TerminalPanel {
 
         synchronized void pump() {
             inFlight = false;
-            if (owner == null) return;
+            if (owner == null || sleeping) return;
             cursor = Math.max(first, cursor);
             if (pending.isEmpty()) return;
             java.io.ByteArrayOutputStream batch = new java.io.ByteArrayOutputStream(OUTPUT_CHUNK);
@@ -935,6 +1022,7 @@ public final class TerminalPanel {
         }
 
         private void finished(String message) {
+            endCommand(exit);
             main.post(() -> {
                 cancelPending();
                 ended=true;active=false;ai=false;access.log.signal();
@@ -948,6 +1036,7 @@ public final class TerminalPanel {
         }
 
         private void stopProcess() {
+            endCommand(-1);
             Ssh.Stream link=remoteStream;
             if(link!=null)new Thread(link::close,"CeRemoteStop").start();
             Process old;
@@ -1239,6 +1328,7 @@ public final class TerminalPanel {
     public static String localTasks(){
         StringBuilder b=new StringBuilder();
         ending.removeIf(p->!p.isAlive());
+        if(RemoteJob.deviceBusy())b.append("真机一次性命令运行中\n");
         if(!ending.isEmpty())b.append("本机进程正在结束\n");
         for(Tab t:tabs)if(t.remote==null&&!t.ended&&!t.closed)b.append(t.name).append(" #").append(t.id).append('\n');
         return b.toString();
@@ -1273,14 +1363,16 @@ public final class TerminalPanel {
     }
     private static JSONObject describe(Tab tab,JSONObject request)throws Exception {
         JSONObject result=new JSONObject().put("tab",tab.id).put("instance",tab.instance).put("target",tab.name)
-            .put("control",tab.access.state()).put("write",tab.access.ticket(request,true)!=null).put("state",tab.active?"open":tab.ended?tab.exit<0?"unknown":"exited":"connecting");
+            .put("control",tab.access.state()).put("write",tab.access.ticket(request,true)!=null).put("state",tab.active?"open":tab.ended?tab.exit<0?"unknown":"exited":"connecting")
+            .put("environment",tab.hostId.isEmpty()?(tab.rootMode?"device-root":"device"):("linux".equals(tab.hostId)?"linux-sandbox":"ssh"))
+            .put("mode","persistent").put("sleeping",tab.sleeping);
         if(tab.remote!=null)result.put("host",tab.hostId);
         if(tab.exit>=0)result.put("exitCode",tab.exit);
         return result;
     }
     private static JSONObject takeover()throws Exception{
         return new JSONObject().put("status","user_takeover").put("executed",false)
-            .put("message","用户正在接手中").put("retryable",false);
+            .put("message","用户正在接手中").put("retryable",false).put("commandState","not_executed");
     }
     private static JSONObject dispatch(Context c,Process process,JSONObject request)throws Exception{
         String verb=request.getString("verb");
@@ -1303,11 +1395,24 @@ public final class TerminalPanel {
         }
         if("transfer".equals(verb)||"transfer_status".equals(verb))
             return TerminalTransfers.agent(c,request,args,validatedWorkspace(c,request.getString("cwd")));
-        if("exec".equals(verb)||"result".equals(verb))return RemoteJob.invoke(c,request,args);
+        if("device_exec".equals(verb)){
+            validatedWorkspace(c,request.getString("cwd"));
+            if(RootProtection.busy())throw new SecurityException();
+            args.put("requestedRoot",RootProtection.terminalEnabled(c)).put("host","device");
+            request.put("verb","exec");verb="exec";
+        }else if("exec".equals(verb)&&"device".equals(args.optString("host")))throw new SecurityException();
+        final String operation=verb;
+        if("exec".equals(verb)||"result".equals(verb)||"cancel".equals(verb)||"status".equals(verb)){
+            try{return RemoteJob.invoke(c,request,args);}
+            catch(SecurityException denied){
+                if(!"status".equals(verb))throw denied;
+                return new JSONObject().put("state","unknown").put("commandState","unknown");
+            }
+        }
         if("list".equals(verb)){
             JSONArray hosts;
             try{hosts=Ssh.hosts(c,request);}catch(Exception unavailable){hosts=new JSONArray().put(Linux.entry());}
-            JSONObject result=new JSONObject().put("hosts",hosts);
+            JSONObject result=new JSONObject().put("hosts",hosts).put("deviceMode",RootProtection.terminalEnabled(c)?"root":"regular");
             return onUi(()->{
                 check(process,request);
                 JSONArray visible=new JSONArray();
@@ -1368,14 +1473,18 @@ public final class TerminalPanel {
             check(process,request);
             if(t.access.heldFor(request)||stamp!=t.access.handoff()&&!t.access.valid(ticket,true))return takeover();
             if(t.closed||!t.access.valid(ticket,true))throw new SecurityException();
-            if("close".equals(verb)){
+            if("close".equals(operation)){
                 if(!t.creator.equals(request.getString("thread")))throw new SecurityException();
                 t.take(false);t.stopProcess();t.ended=true;t.send("active",false);t.send("status","已结束");
                 return new JSONObject().put("state","closing").put("tab",t.id);
             }
             if(!t.active||t.ended)throw new IllegalStateException();
+            if(t.sleeping)t.setSleeping(false);
+            if("run".equals(operation)&&t.running!=null)
+                return describe(t,request).put("command",args.getString("command")).put("commandState","not_executed")
+                    .put("message","这个标签有命令在运行，请先查看输出，或新建标签。");
             String text,note=null;
-            switch(verb){
+            switch(operation){
                 case "input":text=args.getString("text");break;
                 case "run":note=args.getString("command");text=note+"\r";break;
                 case "key":
@@ -1392,23 +1501,55 @@ public final class TerminalPanel {
                     }break;
                 default:throw new IllegalArgumentException();
             }
+            PtyCommand cmd=null;
+            if(note!=null){
+                if(note.isEmpty()||note.getBytes(StandardCharsets.UTF_8).length*4L+200>INPUT_LIMIT
+                        &&note.replace("'","'\\''").getBytes(StandardCharsets.UTF_8).length+200>INPUT_LIMIT)throw new IOException();
+                JSONObject metadata=new JSONObject().put("host",t.remote==null?"device":t.hostId)
+                    .put("requestedRoot",t.rootMode).put("command",note).put("commandSequence",++t.commandSequence)
+                    .put("tab",t.id).put("instance",t.instance).put("target",t.name);
+                cmd=new PtyCommand(RemoteJob.register(request,metadata),t.sessionName!=null);
+                text=cmd.line(note);
+            }
             byte[] payload=text.getBytes(StandardCharsets.UTF_8);
             if(payload.length==0||payload.length>INPUT_LIMIT)throw new IOException();
             synchronized(t.access){
                 Input item=new Input(payload,ticket,note,stamp);
-                if(!t.inputs.offer(item))throw new IOException();
+                final PtyCommand tracked=cmd;
+                if(tracked!=null){
+                    t.running=tracked;
+                    tracked.job.started(()->{
+                        if(t.running!=tracked||t.closed||t.ended)return false;
+                        // This stop request originates from the user's task panel.
+                        Input stop=new Input(new byte[]{3},null,null,0);
+                        stop.interrupt=tracked;
+                        return t.inputs.offer(stop);
+                    });
+                    item.dispatched.thenAccept(ok->{if(!ok&&t.running==tracked)t.endCommand(-1);});
+                }
+                if(!t.inputs.offer(item)){item.dispatched.complete(false);throw new IOException();}
                 t.access.claim(ticket);
                 queued[0]=item;
             }
             t.activity=android.os.SystemClock.elapsedRealtime();t.ai=true;t.main.removeCallbacks(t.clearIndicator);t.main.postDelayed(t.clearIndicator,4000);
             t.log("AI "+ticket.actor.substring(0,8)+" · 已排队");
             refreshTabs();
-            return describe(t,request).put("state","queued");
+            JSONObject queuedResult=describe(t,request).put("state","queued").put("commandState","submitted");
+            if(cmd!=null)queuedResult.put("command",note).put("commandSequence",t.commandSequence).put("job",cmd.job.id());
+            else if("input".equals(operation))queuedResult.put("input",args.getString("text"));
+            else if("key".equals(operation))queuedResult.put("key",args.getString("key"));
+            if(cmd!=null)return queuedResult;
+            queuedResult.put("execution","queued");
+            return queuedResult;
         });
         Input item=queued[0];
-        if(item==null)return response;
+        if(item==null||response.has("job"))return response;
         try{
-            if(item.dispatched.get(3,TimeUnit.SECONDS))return response;
+            if(item.dispatched.get(3,TimeUnit.SECONDS)){
+                try{if(item.written.get(2,TimeUnit.SECONDS))response.put("commandState","written");}
+                catch(java.util.concurrent.TimeoutException ignored){response.put("commandState","submitted");}
+                return response;
+            }
         }catch(java.util.concurrent.TimeoutException timeout){
             if(!item.dispatched.complete(false)&&item.dispatched.get())return response;
             t.inputs.remove(item);

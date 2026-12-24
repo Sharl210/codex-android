@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.ce.ide"
-    android:versionCode="265121542"
-    android:versionName="26.51215.42">
+    android:versionCode="265121543"
+    android:versionName="26.51215.43">
 
     <!-- targetSdk 28 is REQUIRED: Android 10+ (W^X) only allows exec of a binary
          from the app data dir when the app targets API <= 28. The native ARM64

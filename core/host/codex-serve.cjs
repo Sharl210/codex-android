@@ -744,7 +744,7 @@ const processMonitor = require("./process-monitor.cjs").monitor({
 const accountId = () => require("./tool-host.cjs").account(CODEX_DIR);
 const linuxHome=process.env.CE_LINUX_HOME;
 delete process.env.CE_LINUX_HOME;
-const terminalHost=require("./terminal.cjs")({auth:configCap,linuxHome,session:async id=>await workbenchSessions.get(id)||workbenchAgents.lookup(id)});
+const terminalHost=require("./terminal.cjs")({auth:configCap,linuxHome,accountId,requestCore,session:async id=>await workbenchSessions.get(id)||workbenchAgents.lookup(id)});
 const toolRegistry = new Map([
   ["android_automations",require("./automation-mcp.cjs")(workbenchAutomations)],
   ["android_terminal",terminalHost],
@@ -834,6 +834,7 @@ const shim = createVSCodeShim({
     }
     if (panelId === "sidebar" || shim.getPanels().get(panelId)?.viewType === "chatgpt.conversationEditor") {
       toolHost.observe(message);
+      terminalHost.observe(message);
       workbenchAgents.observePanelMessage(message);
       workbenchAutomations.observePanelMessage(message);
     }
@@ -1879,6 +1880,9 @@ const server = http.createServer(async (req, res) => {
           if (!WORKBENCH_THREAD_ID.test(id)) return sendJson(res, 400, { error: "Invalid thread ID" });
           return sendJson(res, 200, await workbenchAgents.list(id));
         }
+        if (route === "background-tasks") {
+          return sendJson(res, 200, { tasks: await terminalHost.backgroundTasks() });
+        }
         if(route==="file-roots")return sendJson(res,200,{items:await fileProjects()});
         const relative = parsed.searchParams.get("path") || "";
         const browserFiles=await filesFor(parsed.searchParams.get("workspace"));
@@ -1888,6 +1892,13 @@ const server = http.createServer(async (req, res) => {
           return;
         }
         if (route === "file") return sendJson(res, 200, await browserFiles.readFile(relative));
+      }
+      if (req.method === "POST" && route === "background-tasks") {
+        const body = await readJsonBody(req);
+        if (!body || typeof body.id !== "string") return sendJson(res, 400, {error:"Invalid background task"});
+        if (body.action === "output") return sendJson(res, 200, await terminalHost.backgroundOutput(body.id,body.cursor));
+        if (body.action === "cancel") return sendJson(res, 200, await terminalHost.cancelBackground(body.id));
+        return sendJson(res, 400, {error:"Unknown background task action"});
       }
       if (req.method === "POST" && ["pin", "open", "new", "save", "window", "refresh"].includes(route)) {
         const body = await readJsonBody(req);

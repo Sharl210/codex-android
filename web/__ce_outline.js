@@ -56,6 +56,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
     const state=finger.current;
     finger.current=null;
     clearTimeout(state?.timer);
+    state?.release?.();
     if(state)settle(cancel?0:state.position-state.i);
     if (state && cancel) setView(null);
     if (state) brighten();
@@ -71,6 +72,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
       window.visualViewport?.removeEventListener("resize",resize);
       document.removeEventListener("visibilitychange",reset);
       clearTimeout(finger.current?.timer);
+      finger.current?.release?.();
       cancelAnimationFrame(snap.current);
       clearTimeout(idle.current);
       finger.current=null;
@@ -196,7 +198,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
     const open=()=>{if(list) close();else {search("");setView("all");}return true;};
     const back=()=>{if (!view && !pending) return false;close();return true;};
     const outside=e=>{
-      if (!e.target.closest(".ce-outline,[data-ce-outline-title]")) back();
+      if (!finger.current&&!e.target.closest(".ce-outline,[data-ce-outline-title]")) back();
     };
     const escape=e=>{if (e.key==="Escape" && back()) {e.preventDefault();e.stopPropagation();}};
     window.__ceOpenOutline=open;
@@ -290,6 +292,53 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
     for (const el of panel.current?.querySelectorAll("[data-preview]") || []) observer.observe(el);
     return ()=>observer.disconnect();
   },[view,onPreviewItem,index]);
+  // The overlay never takes the touch target. Yield the whole gesture to
+  // selectable glyphs, even if it starts directly below a painted tick.
+  const gesture=c.useRef(null);
+  gesture.current={beginWheel,move,stopWheel};
+  c.useEffect(()=>{
+    if(!active)return;
+    const down=e=>{
+      if(e.isPrimary===false||finger.current){gesture.current.stopWheel(true);return;}
+      if(e.button!==0||e.clientX>16||!rail.current)return;
+      const rect=rail.current.getBoundingClientRect();
+      if(e.clientY<rect.top||e.clientY>rect.bottom||e.clientX<rect.left||e.clientX>rect.right)return;
+      if(e.target.closest?.("button,a,input,textarea,select,[contenteditable=true],.ce-wb,dialog,.ce-outline-pop"))return;
+      const root=scroll();
+      if(!root?.contains(e.target))return;
+      const range=document.caretRangeFromPoint?.(e.clientX,e.clientY);
+      const node=range?.startContainer;
+      if(node?.nodeType===3&&root.contains(node)){
+        const offset=range.startOffset;
+        range.setStart(node,Math.max(0,offset-1));
+        range.setEnd(node,Math.min(node.length,offset+1));
+        for(const r of range.getClientRects()){
+          if(e.clientX>=r.left-3&&e.clientX<=r.right+3&&e.clientY>=r.top-2&&e.clientY<=r.bottom+2)return;
+        }
+      }
+      gesture.current.beginWheel(e);
+      if(finger.current){
+        document.addEventListener("touchmove",touch,{capture:true,passive:false});
+        finger.current.release=()=>document.removeEventListener("touchmove",touch,true);
+      }
+    };
+    const moving=e=>{if(finger.current)gesture.current.move(e);};
+    const up=e=>{if(e.pointerId===finger.current?.id)gesture.current.stopWheel();};
+    const cancel=()=>{if(finger.current)gesture.current.stopWheel(true);};
+    const touch=e=>{
+      if(!finger.current)return;
+      if(e.touches.length!==1||window.getSelection()?.isCollapsed===false)return cancel();
+      if(e.cancelable&&finger.current.scrolling)e.preventDefault();
+    };
+    const change=()=>{if(window.getSelection()?.isCollapsed===false)cancel();};
+    const hooks={pointerdown:down,pointermove:moving,pointerup:up,pointercancel:cancel,
+      selectionchange:change,touchcancel:cancel};
+    for(const [key,fn] of Object.entries(hooks))document.addEventListener(key,fn,{capture:true,passive:true});
+    return ()=>{
+      for(const [key,fn] of Object.entries(hooks))document.removeEventListener(key,fn,true);
+      document.removeEventListener("touchmove",touch,true);
+    };
+  },[active,scroll]);
   if (!active) return null;
   async function jump(item,restore) {
     const root=scroll();
@@ -400,31 +449,25 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
     const edge=d.lastY<d.rect.top+band?1:d.lastY>d.rect.bottom-band?-1:0;
     if(edge!==d.edge){d.edge=edge;repeat(d);}
   }
+  function beginWheel(e){
+    if(e.isPrimary===false||finger.current||pending||list||window.getSelection()?.isCollapsed===false)return;
+    const target=rail.current;
+    if(!target)return;
+    cancelAnimationFrame(snap.current);
+    const rect=target.getBoundingClientRect();
+    const d=finger.current={id:e.pointerId,x:e.clientX,y:e.clientY,lastY:e.clientY,i:selected,
+      position:center,rect,speed:0,time:performance.now(),edge:0};
+    brighten();
+    point(d,center);
+    const band=Math.min(32,rect.height*.18);
+    d.edge=e.clientY<rect.top+band?1:e.clientY>rect.bottom-band?-1:0;
+    repeat(d);
+  }
   const rows=list?items.filter(e=>(view!=="saved" || marked(e)) && (!term || text(e).toLocaleLowerCase().includes(term))):[];
   return portal(h("div",{className:"ce-outline"},
     items.length>0 && h("button",{ref:rail,type:"button",className:"ce-rail","aria-label":tr("对话目录","Conversation outline"),
-      style:{height:height+"px",pointerEvents:list?"none":undefined},
+      style:{height:height+"px",pointerEvents:"none"},
       "data-selected":selected,tabIndex:list?-1:0,
-      onPointerDown:e=>{
-        if(e.isPrimary===false||finger.current||pending){stopWheel(true);return;}
-        cancelAnimationFrame(snap.current);
-        const rect=e.currentTarget.getBoundingClientRect();
-        const d=finger.current={id:e.pointerId,x:e.clientX,y:e.clientY,lastY:e.clientY,i:selected,
-          position:center,rect,speed:0,time:performance.now(),edge:0};
-        brighten();
-        e.currentTarget.setPointerCapture(e.pointerId);
-        point(d,center);
-        const band=Math.min(32,rect.height*.18);
-        d.edge=e.clientY<rect.top+band?1:e.clientY>rect.bottom-band?-1:0;
-        repeat(d);
-      },
-      onPointerMove:move,
-      onPointerCancel:()=>stopWheel(true),
-      onLostPointerCapture:()=>stopWheel(true),
-      onPointerUp:e=>{
-        const d=finger.current;
-        if (d && d.id===e.pointerId) stopWheel();
-      },
       onClick:e=>{if (!e.detail) setView("all");}
     },ticks,h("b",{className:"ce-rail-pointer","aria-hidden":true,"data-saved":!!items[selected]&&marked(items[selected])})),
     (list || preview) && h("section",{ref:panel,className:"ce-outline-pop",style:preview?{top:"50%",left:34,transform:"translateY(-50%)",maxHeight:"36dvh",overflow:"auto"}:undefined},

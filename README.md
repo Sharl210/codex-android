@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.42.md">本次更新</a>
+    <a href="docs/releases/v26.51215.43.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -60,11 +60,13 @@
 
 </details>
 
-## ✨ v26.51215.42
+## ✨ v26.51215.43
 
-- **长按对话更跟手**　按住左栏的对话约 350 毫秒即可打开菜单。轻微手抖也能识别，明显上下滑动仍可滚动列表。
-- **按任务选择终端**　AI 可以分别打开真机、Linux 沙盒和 SSH 终端。手机文件与交付使用真机，编译和测试优先使用 Debian 沙盒。
-- **按名称指定服务器**　在对话中说出 SSH 管理里保存的名称，AI 可通过应用连接已授权的主机，无需在聊天中提供密码。
+- **真机、Linux 沙盒和 SSH**　每种环境都支持一次性命令和持久终端。普通真机与 Root 共用一组入口，按设置切换。
+- **命令回显**　工具卡片显示原命令和任务 ID，持久命令还可按标签、实例和序号对应到每次执行。
+- **后台任务**　默认等待 120 秒，超时转后台继续运行。可在右上角「子代理 → 后台任务」查看实时输出或停止任务。
+- **终端标签**　长按休眠可暂停画面刷新，后台命令继续运行。点标签唤醒，点标签旁的 × 单独关闭。
+- **对话选字**　从消息左边缘开始选字，或把选区拖过时间轴，均保留系统选区。
 
 <details>
 <summary><strong>🛠️ 源码、构建与扩展</strong></summary>
