@@ -1,0 +1,42 @@
+name: Check Android Chromium snapshot
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: github.repository == 'Sharl210/codex-android' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Inspect the official ARM64 ContentShell archive
+        shell: bash
+        run: |
+          set -eu
+          bucket=https://storage.googleapis.com/chromium-browser-snapshots/Android_Arm64
+          rev="$(curl -fsSL --retry 3 "$bucket/LAST_CHANGE")"
+          [[ "$rev" =~ ^[0-9]+$ ]]
+          echo "Chromium revision $rev"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 "$bucket/$rev/chrome-android.zip" -o engine.zip
+          python3 - <<'PY'
+          import hashlib, pathlib, struct, zipfile
+          archive = pathlib.Path('engine.zip')
+          with zipfile.ZipFile(archive) as z:
+              info = z.getinfo('chrome-android/apks/ContentShell.apk')
+              assert info.compress_type == zipfile.ZIP_DEFLATED
+              data = z.read(info)
+              pathlib.Path('engine.apk').write_bytes(data)
+              with archive.open('rb') as f:
+                  f.seek(info.header_offset + 26)
+                  n, extra = struct.unpack('<HH', f.read(4))
+                  end = f.tell() + n + extra + info.compress_size
+              print('range', info.header_offset, end - 1, 'total', archive.stat().st_size)
+              print('sha256', hashlib.sha256(data).hexdigest())
+          with zipfile.ZipFile('engine.apk') as apk:
+              for name in apk.namelist():
+                  if name.startswith('lib/'):
+                      print(name, hashlib.sha256(apk.read(name)).hexdigest())
+          PY
+          aapt="$(ls -1 "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)"
+          "$aapt" dump badging engine.apk > badging
+          grep -E '^package:|^sdkVersion:|^targetSdkVersion:' badging
