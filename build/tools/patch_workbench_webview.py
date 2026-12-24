@@ -9,13 +9,13 @@ import patch_mobile_controls as mobile
 
 
 HISTORY_BUTTONS = {
-    "assets/async/360989.507d282ccf.js": b'"aria-label":W,children:[w,b]',
-    "assets/async/258045.daaf7e163e.js": b'"aria-label":H,children:[y,w]',
+    "assets/async/276539.5a85d749a3.js": b'"aria-label":W,children:[w,b]',
+    "assets/async/408433.c8e71e99b5.js": b'"aria-label":R,children:[y,w]',
 }
-MANAGER_ASSET = "assets/async/885943.e8ad8941e7.js"
-HEADER_ASSET = "assets/async/698949.29e71a1332.js"
-READ_ASSET = "assets/async/613960.91c66e2f8f.js"
-HOME_LOCALE = "assets/async/388825.566ef30fff.js"
+MANAGER_ASSET = "assets/async/431217.5f0c096d93.js"
+HEADER_ASSET = "assets/async/698949.170a0fd763.js"
+READ_ASSET = "assets/async/613960.1816da22f2.js"
+HOME_LOCALE = "assets/async/563505.09ba0b9fb4.js"
 
 
 def patch_locale(data):
@@ -25,7 +25,7 @@ def patch_locale(data):
     return data.replace(anchor, b'O?.get("enable_i18n",!!window.__CE_HOST_LOCALE__)??!!window.__CE_HOST_LOCALE__', 1)
 
 
-WORKBENCH_ASSETS = (HOME_LOCALE, READ_ASSET, "assets/async/381003.69acfc58ce.js", HEADER_ASSET, MANAGER_ASSET, task_picker.ASSET, *HISTORY_BUTTONS, *mobile.ASSETS)
+WORKBENCH_ASSETS = (HOME_LOCALE, READ_ASSET, "assets/async/386956.b1e3a67d77.js", HEADER_ASSET, MANAGER_ASSET, task_picker.ASSET, *HISTORY_BUTTONS, *mobile.ASSETS)
 
 # Keep recovery inside the manager's fork transaction. This way the manager still
 # registers the new thread, establishes its streams and inherits the parent's tier.
@@ -50,7 +50,7 @@ FORK_REPLACEMENT = br"""await (async () => {
 
 # vLpE owns tSEg.G, the route scope read by LocalConversationSideChatTab.
 # A portal keeps the real route, manager, model picker and composer providers.
-SIDE_ANCHOR = b'v=n("tSEg"),y=n("kl6F"),b=n("PCxL"),_=n("g6fo"),w=n("eviP"),I=n("gVd3"),S=n("NnGo");'
+SIDE_ANCHOR = b'g=n("tSEg"),m=n("kl6F"),v=n("PCxL"),y=n("g6fo"),b=n("eviP"),_=n("NRiK"),w=n("NnGo");'
 SIDE_BRIDGE = b"""
 class CeSideBoundary extends o.Component {
   state = {failed:false};
@@ -59,10 +59,10 @@ class CeSideBoundary extends o.Component {
   render() { return this.state.failed ? null : this.props.children; }
 }
 function CeAndroidSide() {
-  const scope = a.g(v.G);
+  const scope = a.g(g.G);
   const client = scope.value.routeKind === "client-local-thread" ? scope.value.clientThreadId : null;
-  const resolved = a._(y.T,client);
-  const parent = v.Q(scope.value) || (client && resolved);
+  const resolved = a._(m.T,client);
+  const parent = g.Q(scope.value) || (client && resolved);
   const [chat, setChat] = o.useState(null);
   o.useLayoutEffect(() => {
     if (!parent ||
@@ -74,10 +74,10 @@ function CeAndroidSide() {
       async create({lastTurnId,seed}, settings) {
         let stage="context";
         try {
-          const mode=scope.get(l.dX,parent);
-          const cwd=scope.get(l.t,parent) || settings?.cwd;
+          const mode=scope.get(s.dX,parent);
+          const cwd=scope.get(s.t,parent) || settings?.cwd;
           const roots=scope.get(n("V0vl").t,parent);
-          const workspaceRoots=roots?.pending?.runtimeWorkspaceRoots ?? scope.get(l.Rp,parent) ??
+          const workspaceRoots=roots?.pending?.runtimeWorkspaceRoots ?? scope.get(s.Rp,parent) ??
             roots?.applied?.runtimeWorkspaceRoots ?? (cwd ? [cwd] : null);
           if(!workspaceRoots)throw Error("Workspace not ready");
           stage="instructions";
@@ -85,7 +85,7 @@ function CeAndroidSide() {
           let host;
           if(n("GaA7").y?.threadConfiguration){
             const instructionOverrides=n("zHSq").s(scope.get(n("OMIV").M),
-              scope.get(l.y6,parent) ?? mode?.settings?.model ?? settings?.model ?? null);
+              scope.get(s.y6,parent) ?? mode?.settings?.model ?? settings?.model ?? null);
             const result=await n("v3eX").Y({cwd,hostId:"local",threadId:parent,instructionOverrides,
               ...n("KJlv").c(scope,"local",true)?{hostedAutomationsEnabled:true}:{},
               includeProseDetailLevelInstructions:false});
@@ -134,10 +134,10 @@ function CeAndroidSide() {
   }, chat.id + ":" + chat.attempt), chat.slot);
 }
 """
-SIDE_MOUNT = b'children:[n,o,l,s,d]}),u[22]'
+SIDE_MOUNT = b'children:[n,o,s,l,d]}),u[23]'
 # F2d0 mounts the active route. Biv6.n is its live request client, Dgwo.V the manager RPC.
-ROUTER_ANCHOR = b"let eB=k;eC[11]!==S"
-ROUTER_REPLACEMENT = b"""let eB=k;
+ROUTER_ANCHOR = b"let eG=k;eE[11]!==S"
+ROUTER_REPLACEMENT = b"""let eG=k;
 (0,f.useEffect)(() => {
   const root = document.getElementById("root");
   if (!root) return;
@@ -183,7 +183,7 @@ ROUTER_REPLACEMENT = b"""let eB=k;
   };
   root.setAttribute("data-ce-active-thread", S && (!k || k === "local") ? S : "");
   root.dataset.ceRoute = eT.pathname;
-  window.__ceNavigate = path => eP(path, {replace:true});
+  window.__ceNavigate = path => eR(path, {replace:true});
   window.__ceAttachFile = file => em.O.dispatchHostMessage({type:"add-context-file", file});
   return () => {
     root.removeAttribute("data-ce-active-thread");
@@ -196,8 +196,8 @@ ROUTER_REPLACEMENT = b"""let eB=k;
     delete window.__ceNavigate;
     delete window.__ceAttachFile;
   };
-}, [S, k, eA, eP, eT.pathname]);
-eC[11]!==S"""
+}, [S, k, eA, eR, eT.pathname]);
+eE[11]!==S"""
 
 # Use the same provider, host manager, item factory and dropdown as ZbbI.
 MENU_PORTAL = br"""
@@ -251,23 +251,23 @@ function CeMenuPortal() {
 }
 """
 
-HEADER_MENU = br"""let ra=async (...args)=>{
-  const items=await e8(...args);
-  if(!ts || nf!=="local" || !window.__ceExtendMenu) return items;
-  return window.__ceExtendMenu(items,ts);
+HEADER_MENU = br"""let rr=async (...args)=>{
+  const items=await e7(...args);
+  if(!td || nm!=="local" || !window.__ceExtendMenu) return items;
+  return window.__ceExtendMenu(items,td);
 };"""
 
-THREAD_MENU_ANCHOR = b"let nO=ts;tC[175]!==nj"
-THREAD_MENU_REPLACEMENT = b"""let nO=async (...args) => {
-  const items = await ts(...args);
-  if (!Array.isArray(items) || (en != null && en !== "local")) return items;
-  const pin = await window.__ceThreadMenuPinItem?.(C);
+THREAD_MENU_ANCHOR = b"let nA=ti;tI[167]!==nE"
+THREAD_MENU_REPLACEMENT = b"""let nA=async (...args) => {
+  const items = await ti(...args);
+  if (!Array.isArray(items) || (z != null && z !== "local")) return items;
+  const pin = await window.__ceThreadMenuPinItem?.(o);
   if (!pin) return items;
   const enhanced = items.filter(item => item.id !== "pin-thread" && item.id !== "unpin-thread");
   const rename = enhanced.findIndex(item => item.id === "rename-thread");
-  enhanced.splice(rename + 1, 0, {...ey.d(tL, pin), message: pin.message});
+  enhanced.splice(rename + 1, 0, {...eo.d(tR, pin), message: pin.message});
   return enhanced;
-};tC[175]!==nj"""
+};tI[167]!==nE"""
 
 
 # The pinned SDK's factory skips initializeAsync for a Ready client.
@@ -306,12 +306,12 @@ def patch_asset(name, original):
             raise ValueError("Missing activity result row")
         return original.replace(tool, tool + b',c=window.__ceTerminalResult?.(a,n,c)??c')
     if name == HEADER_ASSET:
-        more = b'className:tE,size:tV,uniform:"toolbar"===tV,color:tG,radius:void 0,ref:t5'
+        more = b'className:e.triggerButtonClassName,size:tV,uniform:"toolbar"===tV,color:tG,radius:void 0,ref:t2'
         if original.count(more) != 1:
             raise ValueError("Missing thread menu trigger")
         original = original.replace(more, b'"data-ce-thread-more":"",'+more)
-        anchor = b'let ra=e8;'
-        if original.count(anchor) != 1 or b'getItems:ra' not in original:
+        anchor = b'let rr=e7;'
+        if original.count(anchor) != 1 or b'getItems:rr' not in original:
             raise ValueError("Missing conversation header menu")
         return original.replace(anchor, HEADER_MENU)
     if name == MANAGER_ASSET:
@@ -320,7 +320,7 @@ def patch_asset(name, original):
         # A new local side chat seeded from a complete turn does not fork
         # persisted history. Leave all real forks and attached chats untouched.
         parent = b'let u=i.getConversation(o.sourceConversationId);if(u?.ephemeral===!0)throw Error('
-        history = b'||lf(u?.historyMode,"Forking");'
+        history = b'||lD(u?.historyMode,"Forking");'
         if original.count(parent) != 1 or original.count(history) != 1:
             raise ValueError(f"Missing side chat history preparation in {name}")
         original = original.replace(parent,
@@ -340,56 +340,56 @@ def patch_asset(name, original):
         if original.count(row) != 1:
             raise ValueError("Missing mobile header")
         original = original.replace(row, b'"data-ce-header":"",'+row)
-        back = b'A?(0,r.jsx)(ex,{onClick:C}):null' if "360989" in name else b'_?(0,a.jsx)(ek,{onClick:A}):null'
-        fallback = b'onBack:C,showBackButton:A' if "360989" in name else b'onBack:A,showBackButton:_'
+        back = b'A?(0,r.jsx)(ex,{onClick:C}):null' if "276539" in name else b'_?(0,a.jsx)(ek,{onClick:A}):null'
+        fallback = b'onBack:C,showBackButton:A' if "276539" in name else b'onBack:A,showBackButton:_'
         if original.count(back) != 1 or original.count(fallback) != 1:
             raise ValueError("Missing mobile back control")
         original = original.replace(back, b'window.__CE_WORKBENCH_ENABLED__?null:'+back).replace(
             fallback, fallback[:-1]+b'!window.__CE_WORKBENCH_ENABLED__&&'+fallback[-1:])
-        handler = b"eg" if "360989" in name else b"ex"
+        handler = b"eg" if "276539" in name else b"ex"
         title = b'color:"ghostActive",type:"button",onClick:' + handler + b',className:"min-w-0 flex-1 truncate !px-0'
         if original.count(title) != 1:
             raise ValueError(f"Missing title action in {name}")
         original = original.replace(title, title.replace(b"onClick:" + handler,
             b'"data-ce-outline-title":"",onClick:()=>window.__ceToggleOutline?.()'))
-        if "360989" in name:
-            # Keep rw's account-scoped subscriptions and the virtual history controller.
+        if "276539" in name:
+            # Keep rA's account-scoped subscriptions and the virtual history controller.
             for before, after in [
-                (b'(nw||nI)&&(0,r.jsx)(rw,{bookmarkKey:n,enabled:nw&&(eP||null!=rd)',
-                 b'(nw||nI||window.__CE_WORKBENCH_ENABLED__)&&(0,r.jsx)(rw,{bookmarkKey:n,enabled:window.__CE_WORKBENCH_ENABLED__||nw&&(eP||null!=rd)'),
-                (b'showDefaultRail:nw,supportsSparseThreadNavigation:e8',
-                 b'showDefaultRail:nw||window.__CE_WORKBENCH_ENABLED__,supportsSparseThreadNavigation:e8'),
-                (b'iV({...t,isConversationHistoryComplete:eP})})(e$)',
-                 b'iV({...t,isConversationHistoryComplete:eP||window.__CE_WORKBENCH_ENABLED__})})(e$)'),
-                (b'function rm(e){let t,n,i,a,l,o,u,d,h=(0,s.c)(20)',
+                (b'(nk||nP)&&(0,r.jsx)(rA,{bookmarkKey:p,enabled:nk&&(eF||null!=rI)',
+                 b'(nk||nP||window.__CE_WORKBENCH_ENABLED__)&&(0,r.jsx)(rA,{bookmarkKey:p,enabled:window.__CE_WORKBENCH_ENABLED__||nk&&(eF||null!=rI)'),
+                (b'showDefaultRail:nk,supportsSparseThreadNavigation:tp',
+                 b'showDefaultRail:nk||window.__CE_WORKBENCH_ENABLED__,supportsSparseThreadNavigation:tp'),
+                (b'i1({...t,isConversationHistoryComplete:eF})})(e8)',
+                 b'i1({...t,isConversationHistoryComplete:eF||window.__CE_WORKBENCH_ENABLED__})})(e8)'),
+                (b'function rS(e){let t,n,i,a,l,o,u,d,h=(0,s.c)(20)',
                  (Path(__file__).resolve().parents[2] / "web/__ce_outline.js").read_bytes() +
-                 b'function rm(e){let t,n,i,a,l,o,u,d,h=(0,s.c)(20)'),
-                (b'rm,{...i,getItems:a,onBookmarkChange:l}', b'rm,{...i,thread:t,getItems:a,onBookmarkChange:l}'),
-                (b'return w.length<4?null:(h[16]!==rh',
+                 b'function rS(e){let t,n,i,a,l,o,u,d,h=(0,s.c)(20)'),
+                (b'rS,{...i,getItems:a,onBookmarkChange:l}', b'rS,{...i,thread:t,getItems:a,onBookmarkChange:l}'),
+                (b'return w.length<4?null:(h[16]!==rb',
                  b'if(window.__CE_WORKBENCH_ENABLED__&&e.thread)return (0,r.jsx)(CeOutline,{...t,items:w,scroll:f,hold:g},e.thread);'
-                 b'return w.length<4?null:(h[16]!==rh'),
-                (b'await e9.H(ty.current,ri(n),{signal:r},e=>e.querySelector(`[data-content-search-unit-key="${CSS.escape(s)}"]`))}),r1=',
-                 b'await e9.H(ty.current,ri(n),{signal:r},e=>e.querySelector(`[data-content-search-unit-key="${CSS.escape(s)}"]`));return s}),r1='),
+                 b'return w.length<4?null:(h[16]!==rb'),
+                (b'await te.H(tL.current,n9(n),{signal:r},e=>e.querySelector(`[data-content-search-unit-key="${CSS.escape(s)}"]`))}),sn=',
+                 b'await te.H(tL.current,n9(n),{signal:r},e=>e.querySelector(`[data-content-search-unit-key="${CSS.escape(s)}"]`));return s}),sn='),
             ]:
                 if original.count(before) != 1:
                     raise ValueError(f"Missing outline anchor: {before}")
                 original = original.replace(before, after, 1)
         return original.replace(anchor, b'"data-ce-history":"",' + anchor)
     route = original[original.index(b"F2d0(e,t,n){"):original.index(ROUTER_ANCHOR)]
-    for symbol in (b'w=n("Biv6")', b'eA=c.g(et.u)', b'S=eW'):
+    for symbol in (b'w=n("Biv6")', b'eA=c.g(et.u)', b'S=eK', b'eR=v.Ic()', b'em=n("TL6G")'):
         if symbol not in route:
             raise ValueError(f"Missing workbench scope symbol {symbol} in {name}")
-    settings = b'color:"ghost",size:"icon","aria-label":q,children:n'
+    settings = b'color:"ghost",size:"icon","aria-label":U,children:n'
     for anchor, replacement in (
         (b'n.d(t,{},{Q:function(e,t){p(e,t,e=>0===e.length?e:[])},Y:',
          b'n.d(t,{},{ceReady:r.u(a.u,({get:e})=>null!=e(c)&&null!=e(d)),Q:function(e,t){p(e,t,e=>0===e.length?e:[])},Y:'),
         (SIDE_ANCHOR, SIDE_ANCHOR + SIDE_BRIDGE),
-        (SIDE_MOUNT, b'children:[n,o,l,s,d,(0,r.jsx)(CeAndroidSide,{})]}),u[22]'),
+        (SIDE_MOUNT, b'children:[n,o,s,l,d,(0,r.jsx)(CeAndroidSide,{})]}),u[23]'),
         (settings, b'"data-ce-settings":"",' + settings),
-        (b'let el=A;L[21]!==D||L[22]!==V',
-         b'let el=A;d.useEffect(()=>{if($!==void 0)return;const show=()=>el(true);'
-         b'window.addEventListener("ce:profile",show);return()=>window.removeEventListener("ce:profile",show)},[el,$]);'
-         b'L[21]!==D||L[22]!==V'),
+        (b'let el=A;N[21]!==L||N[22]!==Q',
+         b'let el=A;d.useEffect(()=>{if(z!==void 0)return;const show=()=>el(true);'
+         b'window.addEventListener("ce:profile",show);return()=>window.removeEventListener("ce:profile",show)},[el,z]);'
+         b'N[21]!==L||N[22]!==Q'),
         (task_picker.SCOPE, task_picker.SCOPE + task_picker.ROUTER_BRIDGE + MENU_PORTAL),
         (task_picker.ROUTE, task_picker.ROUTE_PATCH.replace(
             b'(0,r.jsx)(CeTaskPortal,{})', b'(0,r.jsx)(CeTaskPortal,{}),(0,r.jsx)(CeMenuPortal,{})')),

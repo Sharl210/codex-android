@@ -1,14 +1,14 @@
 """Touch controls and local effort preferences for the pinned webview."""
 
-COMPOSER = "assets/async/752753.e8e1981423.js"
-REQUEST = "assets/async/464700.d2fd7c3d8f.js"
-SETTINGS = "assets/async/143703.4c9dfb54f7.js"
-SETTINGS_NAV = "assets/async/658077.5fc57c707d.js"
-CATALOG = "assets/async/442182.c2d21c93a6.js"
-NAVIGATION = "assets/async/759087.1b87c92763.js"
-MENU = "assets/async/391223.eff55bab8c.js"
-MESSAGE = "assets/async/781686.322fd84077.js"
-TURNS = "assets/async/504169.cf353b438f.js"
+COMPOSER = "assets/async/414724.075ac7fbda.js"
+REQUEST = "assets/async/464700.bf396f744a.js"
+SETTINGS = "assets/async/143703.2fa8bae4ad.js"
+SETTINGS_NAV = "assets/async/658077.6d785183fb.js"
+CATALOG = "assets/async/237775.9484e01d50.js"
+NAVIGATION = "assets/async/759087.afcfe3ad43.js"
+MENU = "assets/async/210724.31be726c49.js"
+MESSAGE = "assets/async/290654.30ac3e3cbb.js"
+TURNS = "assets/async/43646.9a5b669128.js"
 ASSETS = (TURNS, MESSAGE, COMPOSER, REQUEST, SETTINGS, SETTINGS_NAV, CATALOG, NAVIGATION, MENU)
 
 # The dropdown owns its trigger, focus trap and post-close command queue.
@@ -27,8 +27,8 @@ function CePreferences({input=false,searchTargetId}) {
   },[searchTargetId]);
   const row=({name,label,value,values})=>{
     const triggerButton=(0,n.jsx)(eg.v,{children:values.find(([id])=>id===value)?.[1]??value});
-    const control=(0,n.jsx)(_.A,{align:"end",triggerButton,children:values.map(([id,text])=>
-      (0,n.jsx)(_.m.Item,{rightIconAsset:id===value?o.G:void 0,onSelect:()=>change(name,id),children:text},id))});
+    const control=(0,n.jsx)(L.A,{align:"end",triggerButton,children:values.map(([id,text])=>
+      (0,n.jsx)(L.m.Item,{rightIconAsset:id===value?o.G:void 0,onSelect:()=>change(name,id),children:text},id))});
     return (0,n.jsx)(w.G,{entry:{id:"ce-pref-"+name,title:{localizedText:label}},control},name);
   };
   return (0,n.jsxs)(er.X.Content,{className:"ce-appearance",children:[
@@ -100,11 +100,11 @@ function CeMenuLevel({items, render}) {
 
 USAGE = b"""
 function CeUsage({children, content, label}) {
-  const anchor = p.useRef(null);
-  const panel = p.useRef(null);
-  const [open, set] = p.useState(false);
-  const id = p.useId();
-  p.useLayoutEffect(() => {
+  const anchor = m.useRef(null);
+  const panel = m.useRef(null);
+  const [open, set] = m.useState(false);
+  const id = m.useId();
+  m.useLayoutEffect(() => {
     if (!open) return;
     const position = () => {
       const box = anchor.current.getBoundingClientRect(), tip = panel.current;
@@ -202,14 +202,14 @@ function CeFold({content,style}) {
 
 # Use the settings navigation's own row and icon sizing in both grouped and flat layouts.
 LINUX_NAV = br"""
-const ceGroup=tu.find(group=>group.key==="integrations")??tu.find(group=>group.key==="app")??tu[0];
+const ceGroup=s.find(group=>group.key==="integrations")??s.find(group=>group.key==="app")??s[0];
 const ceLabel=/^zh([-_]|$)/i.test(window.__CE_HOST_LOCALE__||document.documentElement.lang||navigator.language)
   ?"Linux \u6c99\u76d2":"Linux sandbox";
-const ceLinux=window.__CE_IS_SUBPANEL__&&(0,i.jsx)(P.m,{
-  content:ceLabel,side:"right",sideOffset:12,disabled:!eh,
-  children:(0,i.jsx)(ec.j,{
-    "data-ce-linux":"", "data-settings-panel-slug":b?"ce-linux":void 0,
-    "aria-label":ceLabel, label:ceLabel, hideLabel:f?eh:void 0, weightClassName:"font-normal",
+const ceLinux=window.__CE_IS_SUBPANEL__&&(0,i.jsx)(L.m,{
+  content:ceLabel,side:"right",sideOffset:12,disabled:!tj,
+  children:(0,i.jsx)(ed.j,{
+    "data-ce-linux":"", "data-settings-panel-slug":e7?"ce-linux":void 0,
+    "aria-label":ceLabel, label:ceLabel, hideLabel:e$?tj:void 0, weightClassName:"font-normal",
     icon:(0,i.jsxs)("svg",{className:"icon-xs browser:icon-base",viewBox:"0 0 16 16",
       fill:"none",stroke:"currentColor",strokeWidth:1.15,strokeLinecap:"round",strokeLinejoin:"round","aria-hidden":true,
       children:[(0,i.jsx)("rect",{x:1.5,y:2,width:13,height:12,rx:2.75}),
@@ -235,14 +235,14 @@ if(ceLocal&&e.needsResume(r)){
   if(resumed?.status==="not-ready"||!e.hasLocalHistorySubscription(r))throw Error("Edit reconnect failed");
   if(ceTail()!==ceOriginalTail)throw Error("Edit history changed");
 }
-let c,h,p=eq.h(e.getConversation(r),s.turnId,i);
+let u=e.getConversation(r),c=eq.h(u,s.turnId,n);
 """
 
 EDIT_CHECK = br"""
 if(ceLocal){
-  const tail=S.at(-1);
+  const tail=ceTurns.at(-1);
   if(!tail.turnId||tail.turnId!==ceOriginalTail)throw Error("Edit history changed");
-  if(S.some(row=>["interrupted","failed","inProgress"].includes(row.status))){
+  if(ceTurns.some(row=>["interrupted","failed","inProgress"].includes(row.status))){
     const read=async()=> (await e.sendRequest("thread/turns/list",{
       threadId:r,sortDirection:"desc",itemsView:"summary",limit:1
     })).data[0];
@@ -254,97 +254,101 @@ if(ceLocal){
     if(last?.id!==tail.turnId)throw Error("Edit history changed");
     if(!["completed","interrupted","failed"].includes(last.status))throw Error("Edit still running");
   }
-}else if(S.some(({status:e})=>"inProgress"===e))throw Error("Cannot edit a message while a turn is in progress.");
+}else if(ceTurns.some(({status:e})=>"inProgress"===e))throw Error("Cannot edit a message while a turn is in progress.");
 """
 
 CHANGES = {
     SETTINGS_NAV: [
-        (b'let tp=b?"account":"settings";', LINUX_NAV + b'let tp=b?"account":"settings";'),
-        (b'}),null!=t&&e.key===tp?(0,i.jsx)(ec.j,',
-         b'}),e===ceGroup?ceLinux:null,null!=t&&e.key===tp?(0,i.jsx)(ec.j,'),
+        (b'let n=e7?"account":"settings";', LINUX_NAV + b'let n=e7?"account":"settings";'),
+        (b'}),null!=ew&&e.key===n?(0,i.jsx)(ed.j,',
+         b'}),e===ceGroup?ceLinux:null,null!=ew&&e.key===n?(0,i.jsx)(ed.j,'),
     ],
     # The pre-hydration textarea is swapped for a scoped editor. Transfer its
     # queue along the same path as the extension's initial image attachments.
     TURNS: [
-        (b'n[0]=e,n[1]=t):t=n[1],t}function nK(e)',
-         b'n[0]=e,n[1]=t):t=n[1],window.__ceTaskTurn?.(c,e,t)??t}function nK(e)'),
-        (b'u=(eE||(null==N?eb:A.turnId===N))&&null!=H',
-         b'u=(window.__CE_WORKBENCH_ENABLED__||eE||(null==N?eb:A.turnId===N))&&null!=H'),
-        (b'onEditMessage:n?nn:void 0', b'onEditMessage:window.__CE_WORKBENCH_ENABLED__&&nn&&t?value=>nn(value,{previous:ri.slice(0,t).map(item=>item.message),original:e.message}):window.__CE_WORKBENCH_ENABLED__||n?nn:void 0'),
+        (b'n[0]=e,n[1]=t):t=n[1],t}function nH(e)',
+         b'n[0]=e,n[1]=t):t=n[1],window.__ceTaskTurn?.(c,e,t)??t}function nH(e)'),
+        (b'd=!eD&&(null==N?!eb:T.turnId!==N)||null==Y',
+         b'd=!window.__CE_WORKBENCH_ENABLED__&&!eD&&(null==N?!eb:T.turnId!==N)||null==Y'),
+        (b'onEditMessage:n?no:void 0', b'onEditMessage:window.__CE_WORKBENCH_ENABLED__&&no&&t?value=>no(value,{previous:rp.slice(0,t).map(item=>item.message),original:e.message}):window.__CE_WORKBENCH_ENABLED__||n?no:void 0'),
     ],
     MESSAGE: [
-        (b'tb=null!=e2&&null!=ty&&!tw', b'tb=null!=e2&&null!=ty&&(window.__CE_WORKBENCH_ENABLED__||!tw)'),
-        (b'tb&&!th&&(0,s.jsx)(l.m,{content:t1',
-         b'tb&&!th&&!window.__CE_WORKBENCH_ENABLED__&&(0,s.jsx)(l.m,{content:t1'),
-        (b'let t0=en,t2=e9?',br'''let t0=window.__CE_WORKBENCH_ENABLED__&&!tx&&!tA&&tb?(0,s.jsxs)("div",{
-          className:"flex items-center gap-1",children:[en,(0,s.jsx)("button",{
-            type:"button",className:"ce-edit-resend","aria-label":t1,title:t1,ref:tS,
-            onClick:event=>{event.stopPropagation();tY()},
-            children:(0,s.jsx)(z.A,{className:"icon-xs"})
-          })]}):en,t2=e9?'''),
+        (b'tk=null!=e5&&null!=tM&&!tb', b'tk=null!=e5&&null!=tM&&(window.__CE_WORKBENCH_ENABLED__||!tb)'),
+        (b'tk&&!tg&&(0,s.jsx)(a.m,{content:t5',
+         b'tk&&!tg&&!window.__CE_WORKBENCH_ENABLED__&&(0,s.jsx)(a.m,{content:t5'),
+        (b'let t6=ei,t4=tt?',br'''let t6=window.__CE_WORKBENCH_ENABLED__&&!tI&&!tn&&!td&&tk?(0,s.jsxs)("div",{
+          className:"flex items-center gap-1",children:[ei,(0,s.jsx)("button",{
+            type:"button",className:"ce-edit-resend","aria-label":t5,title:t5,ref:tN,
+            onClick:event=>{event.stopPropagation();tX()},
+            children:(0,s.jsx)(R.A,{className:"icon-xs"})
+          })]}):ei,t4=tt?'''),
     ],
-    "assets/async/613960.91c66e2f8f.js": [
-        (b'onEditMessage:em?e7:void 0', b'onEditMessage:window.__CE_WORKBENCH_ENABLED__||em?e7:void 0'),
+    "assets/async/613960.1816da22f2.js": [
+        (b'onEditMessage:eg?e3:void 0', b'onEditMessage:window.__CE_WORKBENCH_ENABLED__||eg?e3:void 0'),
     ],
-    "assets/async/885943.e8ad8941e7.js": [
-        (b'let c,h,p=eq.h(e.getConversation(r),s.turnId,i);', EDIT_RESUME),
-        (b'let y="paginated"===m.historyMode&&C.J(e.requestClient.getAppServerVersion(),"threadRevert");',
-         b'let y=ceLocal||"paginated"===m.historyMode&&C.J(e.requestClient.getAppServerVersion(),"threadRevert");'),
-        (b'if(S.some(({status:e})=>"inProgress"===e))throw Error("Cannot edit a message while a turn is in progress.");',
-         EDIT_CHECK),
-        (b'if(y)h=await e.revertPaginatedConversation(r,p.turnId,S);',
-         b'if(ceLocal&&(!e.hasLocalHistorySubscription(r)||ceTail()!==ceOriginalTail||e.getConversation(r)?.cwd!==m.cwd))throw Error("Edit history changed");'
-         b'if(y)h=await e.revertPaginatedConversation(r,p.turnId,S);'),
-        (b'let g=[...p.params.input],f=g.findIndex',
-         br'''let g=[...p.params.input];
-         if(s.ceEdit?.previous?.length){
-           const prior=s.ceEdit.previous;
+    "assets/async/431217.5f0c096d93.js": [
+        (b'let u=e.getConversation(r),c=eq.h(u,s.turnId,n);', EDIT_RESUME),
+        (b'm=(a=e,"paginated"===h.historyMode&&T.J(a.requestClient.getAppServerVersion(),"threadRevert"))',
+         b'm=ceLocal||"paginated"===h.historyMode&&T.J(e.requestClient.getAppServerVersion(),"threadRevert")'),
+        (b'if(n.some(({status:e})=>"inProgress"===e))throw Error("Cannot edit a message while a turn is in progress.");',
+         b'if(!ceLocal&&n.some(({status:e})=>"inProgress"===e))throw Error("Cannot edit a message while a turn is in progress.");'),
+        (b'w=await lB(e.requestClient,r,p);', b'w=await lB(e.requestClient,r,p);const ceTurns=y;' + EDIT_CHECK),
+        (b'let p=function(e,t){let r=[...e.params.input],s=r.findIndex',
+         br"""let p=function(e,t,prior){let r=[...e.params.input];
+         if(prior?.length){
            if(prior.some(x=>typeof x!=="string"))throw Error("Missing previous input");
-           const text=g.filter(x=>x.type==="text");
+           const text=r.filter(x=>x.type==="text");
            if(text.length>1)throw Error("Ambiguous turn inputs");
            const kept=prior.join("\n\n");
-           if(text.length)g[g.indexOf(text[0])]={...text[0],text:kept,text_elements:[]};
-           else g.unshift({type:"text",text:kept,text_elements:[]});
-           s={...s,message:kept+"\n\n"+s.message};
+           if(text.length)r[r.indexOf(text[0])]={...text[0],text:kept,text_elements:[]};
+           else r.unshift({type:"text",text:kept,text_elements:[]});
+           t=kept+"\n\n"+t;
          }
-         let f=g.findIndex'''),
-        (b'await n({threadId:r,turnTrigger:"edit_user_message"',
-         b'let ceRetry=()=>n({threadId:r,turnTrigger:"edit_user_message"'),
-        (b'additionalContext:s.additionalContext},p,null==P||void 0)}({current:r,manager:this',
-         br'''additionalContext:s.additionalContext},p,null==P||void 0);
-         const ceBefore=window.__CE_WORKBENCH_ENABLED__&&e.getConversation(r)?eq.f(e.getConversation(r).turnHistory).at(-1)?.turnId:null;
+         let s=r.findIndex"""),
+        (b'}(c,s.message),m=', b'}(c,s.message,s.ceEdit?.previous),m='),
+        (b'startTurn:d}){let u,c=r.cwd||t.cwd', b'startTurn:d}){const ceManager=e;let u,c=r.cwd||t.cwd'),
+        (b'await h?.(),await d({request:u.request,context:{...u.context,assertRequestCurrent:h}})}catch(e){throw e}',
+         br"""await h?.();
+         const ceRetry=()=>d({request:u.request,context:{...u.context,assertRequestCurrent:h}});
+         const ceBefore=window.__CE_WORKBENCH_ENABLED__&&ceManager.getConversation(s)?eq.f(ceManager.getConversation(s).turnHistory).at(-1)?.turnId:null;
          try{await ceRetry()}catch(err){
-           window.__ceEditFailed?.(r,s.message,async()=>{
-             const state=e.getConversation(r);
-             if(!state||!e.hasLocalHistorySubscription(r)||eq.f(state.turnHistory).at(-1)?.turnId!==ceBefore)
+           window.__ceEditFailed?.(s,i.message,async()=>{
+             const state=ceManager.getConversation(s);
+             if(!state||!ceManager.hasLocalHistorySubscription(s)||eq.f(state.turnHistory).at(-1)?.turnId!==ceBefore)
                throw Error("Conversation changed");
              await ceRetry();
            });
            throw err
-         }}({current:r,manager:this'''),
+         }}catch(e){throw e}"""),
     ],
-    "assets/async/360989.507d282ccf.js": [
-        (b'tO=eH.K(async(e,t,r)=>{try{await nn.J(G,f,n,{turnId:e,message:r,',
-         b'tO=eH.K(async(e,t,r,ceEdit)=>{const ceSubmit=async()=>{try{await nn.J(G,f,n,{turnId:e,message:r,ceEdit,'),
-        (b'if(e instanceof no.y)throw e;throw G.get(ee.I).danger(tu.formatMessage({id:"localConversation.editLastMessageFailed"',
-         b'if(e instanceof no.y)throw e;if(window.__ceEditError){window.__ceEditError(e);throw e}throw G.get(ee.I).danger(tu.formatMessage({id:"localConversation.editLastMessageFailed"'),
-        (b'toastId:"localConversation.editLastMessageFailed"}}),e}}),tD=',
-         b'toastId:"localConversation.editLastMessageFailed"}}),e}};return window.__ceSubmitEdit?window.__ceSubmitEdit(n,e,r,ceSubmit):ceSubmit()}),tD='),
-        (b'allowEarlierMessages:ed,agentMode:td', b'allowEarlierMessages:!!window.__CE_WORKBENCH_ENABLED__||ed,agentMode:td'),
-        (b'onEditLastTurnMessage:!g&&tB?tO', b'onEditLastTurnMessage:!g&&(tB||window.__CE_WORKBENCH_ENABLED__)?tO'),
+    "assets/async/276539.5a85d749a3.js": [
+        (b'a=async(e,t,...n)=>{let[r,,,s]=n,i={hostId:d,threadId:c};',
+         b'a=async(e,t,...n)=>{let[r,ceEdit,,s]=n,i={hostId:d,threadId:c};const ceSubmit=async()=>{'),
+        (b'if(e instanceof lg.y)throw e;throw M.get(ee.I).danger(j.formatMessage({id:"localConversation.editLastMessageFailed"',
+         b'if(e instanceof lg.y)throw e;if(window.__ceEditError){window.__ceEditError(e);throw e}throw M.get(ee.I).danger(j.formatMessage({id:"localConversation.editLastMessageFailed"'),
+        (b'toastId:"localConversation.editLastMessageFailed"}}),e}},u[11]=I',
+         b'toastId:"localConversation.editLastMessageFailed"}}),e}};return window.__ceSubmitEdit?window.__ceSubmitEdit(c,e,r,ceSubmit):ceSubmit()},u[11]=I'),
+        (b'allowEarlierMessages:T,agentMode:I', b'ceEdit,allowEarlierMessages:!!window.__CE_WORKBENCH_ENABLED__||T,agentMode:I'),
+        (b'_=!m&&E?L:void 0', b'_=!m&&(E||window.__CE_WORKBENCH_ENABLED__&&p&&!P)?L:void 0'),
         (b'parentThreadAttachmentSourceConversationId:a}=r?e:{}',
          b'parentThreadAttachmentSourceConversationId:a}=r?e:window.__CE_WORKBENCH_ENABLED__?{onEditLastTurnMessage:e.onEditLastTurnMessage}:{}'),
     ],
     COMPOSER: [
-        (b'st.o("add-context-file",sv.view.dom,e8);',
-         br'''st.o("add-context-file",sv.view.dom,e8);
-         (0,p.useLayoutEffect)(()=>{
-           const dom=sv.view.dom;
+        (b'let t=[{disabled:!1,icon:e.supportsFileAttachments?"paperclip":"image",id:"pick-local-files",label:e.supportsFileAttachments?e.labels.filesAndFolders:e.labels.addPhotos,run:()=>g2(e,!e.supportsFileAttachments)}];',
+         br"""let t=[{disabled:!1,icon:"image",id:"pick-photos",
+           label:/^zh([-_]|$)/i.test(window.__CE_HOST_LOCALE__||document.documentElement.lang||navigator.language)?"\u7167\u7247":e.labels.addPhotos,
+           run:()=>g2(e,true)}];
+         if(e.supportsFileAttachments)t.push({disabled:!1,icon:"paperclip",id:"pick-local-files",
+           label:e.labels.filesAndFolders,run:()=>g2(e,false)});"""),
+        (b'sf.o("add-context-file",sM.view.dom,nj);',
+         br'''sf.o("add-context-file",sM.view.dom,nj);
+         (0,m.useLayoutEffect)(()=>{
+           const dom=sM.view.dom;
            const quote=ev=>{
-             if (!dom.isConnected || !dom.getClientRects().length || !sv.view.editable) return;
+             if (!dom.isConnected || !dom.getClientRects().length || !sM.view.editable) return;
              const {kind,text}=ev.detail||{};
-             if(typeof text!=="string"||sv.view.composing||ev.defaultPrevented)return;
-             const {state}=sv.view;
+             if(typeof text!=="string"||sM.view.composing||ev.defaultPrevented)return;
+             const {state}=sM.view;
              if(kind==="resend"&&(state.doc.textContent||state.doc.content.size>2))return;
              const value=(kind==="path"||kind==="resend")?text:"> "+text.replace(/\r\n?|\n/g,"\n> ")+"\n";
              const pos=state.doc.content.size-1;
@@ -352,35 +356,35 @@ CHANGES = {
              const tr=state.tr;
              if(value)tr.insertText((state.doc.textContent?"\n\n":"")+value,pos,pos);
              tr.setSelection(state.selection.constructor.atEnd(tr.doc));
-             sv.view.dispatch(tr.scrollIntoView());
+             sM.view.dispatch(tr.scrollIntoView());
              ev.preventDefault();
-             sv.view.focus();
+             sM.view.focus();
            };
            dom.addEventListener("ce:quote",quote);
            return ()=>dom.removeEventListener("ce:quote",quote);
-         },[sv]);'''),
-        (b'u=sz.d();return null==s&&null==i&&null==l?',
-         br'''u=sz.d();
+         },[sM]);'''),
+        (b'u=ir.d();return null==s&&null==i&&null==l?',
+         br'''u=ir.d();
          if(window.__CE_WORKBENCH_ENABLED__) return null;
          return null==s&&null==i&&null==l?'''),
-        (b'function rh(e){let t,n,r,s,i,l,d,c,u,m,p,g=(0,a.c)(29)',
-         USAGE + b'function rh(e){let t,n,r,s,i,l,d,c,u,m,p,g=(0,a.c)(29)'),
-        (b'(0,o.jsx)(eS.m,{content:d,align:"center",sideOffset:4,children:m})',
+        (b'function rI(e){let t,n,r,s,i,l,d,c,u,m,h,g=(0,a.c)(29)',
+         USAGE + b'function rI(e){let t,n,r,s,i,l,d,c,u,m,h,g=(0,a.c)(29)'),
+        (b'(0,o.jsx)(ro.m,{content:d,align:"center",sideOffset:4,children:m})',
          b'(0,o.jsx)(CeUsage,{content:d,label:c,children:m})'),
     ],
     REQUEST: [
-        (b'summaryProduct:f,isImmediateResponse:!0,autoResolution:_,fitViewport:c',
-         b'summaryProduct:f,ceManualConfirm:!0,isImmediateResponse:!0,autoResolution:_,fitViewport:c'),
+        (b'summaryProduct:O,isImmediateResponse:!0,autoResolution:B,isPlanMode:M',
+         b'summaryProduct:O,ceManualConfirm:!0,isImmediateResponse:!0,autoResolution:B,isPlanMode:M'),
     ],
     NAVIGATION: [
-        (b'case"gateways":case"appearance":case"debug":',
-         b'case"appearance":return{visible:!0,pending:!1};case"gateways":case"debug":'),
+        (b'case"gateways":return{visible:ne,pending:t9};',
+         b'case"appearance":return{visible:!0,pending:!1};case"gateways":return{visible:ne,pending:t9};'),
     ],
     MENU: [
-        (b'function C(e){let t,n,b,x,v,C,N,I,M,T,E,L,P,z,R,D,O,B,_,F,W=(0,a.c)(103)',
-         CODE_FOLD+b'function C(e){let t,n,b,x,v,C,N,I,M,T,E,L,P,z,R,D,O,B,_,F,W=(0,a.c)(103)'),
-        (b'eB?J:null,ew&&(0,r.jsx)(g.i,{variant:eH.copyVariant',
-         b'eB?J:null,!eR&&window.__CE_WORKBENCH_ENABLED__&&(0,r.jsx)(CeFold,{content:G,style:eH}),ew&&(0,r.jsx)(g.i,{variant:eH.copyVariant'),
+        (b'function C(e){let t,n,b,x,v,C,N,I,M,T,E,L,P,z,_,R,O,D,B,F,W=(0,a.c)(104)',
+         CODE_FOLD+b'function C(e){let t,n,b,x,v,C,N,I,M,T,E,L,P,z,_,R,O,D,B,F,W=(0,a.c)(104)'),
+        (b'eB?J:null,ew&&(0,r.jsx)(g.i,{variant:eq.copyVariant',
+         b'eB?J:null,!eR&&window.__CE_WORKBENCH_ENABLED__&&(0,r.jsx)(CeFold,{content:G,style:eq}),ew&&(0,r.jsx)(g.i,{variant:eq.copyVariant'),
         (b'icon:s?(0,r.jsx)(y.y,{as:"span"}):n.icon,item:n,reserveIcon:t.some(j)',
          b'icon:s?(0,r.jsx)(y.y,{as:"span"}):ceMenuGlyph(n),item:n,reserveIcon:t.some(j)'),
         (b'function k(e){let t=e.target;if(!(t instanceof HTMLElement))return;let n=t.querySelector(\'[role="menuitem"]',
@@ -401,16 +405,15 @@ CHANGES = {
         (b'function e0(e){let t,s,a,l,i,o,d,u,g,h,p=(0,r.c)(25)',
          APPEARANCE + b'function e0(e){return window.__ceAppearanceRows?(0,n.jsx)(CePreferences,e):'
          b'(0,n.jsx)(CeOriginalAppearance,e)}function CeOriginalAppearance(e){let t,s,a,l,i,o,d,u,g,h,p=(0,r.c)(25)'),
-        (b'title:s,children:[e,a]}),i[6]=e',
-         b'title:s,children:[e,window.__ceAppearanceRows&&(0,n.jsx)(CePreferences,{input:true}),a]}),i[6]=e'),
-        (b'checked:S.has("persistent"),disabled:z||!C,onChange:e=>A("persistent",e)',
+        (b'title:s,children:[e,a,l]}),o[7]=e',
+         b'title:s,children:[e,window.__ceAppearanceRows&&(0,n.jsx)(CePreferences,{input:true}),a,l]}),o[7]=e'),
+        (b'checked:S.has("persistent"),disabled:z||!E,onChange:e=>A("persistent",e)',
          b'checked:S.has("persistent"),disabled:N,onChange:e=>A("persistent",e)'),
     ],
     CATALOG: [
-        (b'h=n&&t(i?f.J:m.P,"3693343337")', b'h=i||n&&t(i?f.J:m.P,"3693343337")'),
-        (b'persistentEntry:e.includes("persistent")?y:null', b'persistentEntry:y'),
+        (b'persistentEntry:e.includes("persistent")?m:null', b'persistentEntry:m'),
     ],
-    "assets/async/381003.69acfc58ce.js": [
+    "assets/async/386956.b1e3a67d77.js": [
         (b'g=n("vLsY");let m=["low","medium","high","xhigh"]',
          b'g=n("vLsY");' + PREF + b'let m=["low","medium","high","xhigh"]'),
         (b'new Set(t(y)?t(v)??m:[...f.C(t,a.Kl.enabledReasoningEfforts),"persistent"])',
@@ -419,21 +422,21 @@ CHANGES = {
          b'codingModel:n,enabled:r,reasoningEffort:i}){if(i==="persistent"){'
          b'localStorage.setItem(ceKey,r?"1":"0");window.dispatchEvent(new Event(ceKey));return}'
          b'let p=e.get(u.S)'),
-        (b'v.F,{fitViewport:s,isBusy:L,submissionDisabled:Q',
-         b'v.F,{ceManualConfirm:!0,fitViewport:s,isBusy:L,submissionDisabled:Q'),
+        (b'c.F,{fitViewport:y,isBusy:O,submissionDisabled:V',
+         b'c.F,{ceManualConfirm:!0,fitViewport:y,isBusy:O,submissionDisabled:V'),
     ],
-    "assets/async/575697.1bb949a677.js": [
-        (b'e.value=M.value,"true"===M.dataset.edited', b'e.cePendingText=M.cePendingText,e.value=M.value,"true"===M.dataset.edited'),
-        (b'i.initialPaste=t?.pendingPaste),et.current=', b'i.initialPaste=t?.pendingPaste),i.cePendingText=t?.cePendingText,et.current='),
+    "assets/async/118137.43a4ef2945.js": [
+        (b'e.value=P.value,["edited","singlePaste","firstInputAtMs"]', b'e.cePendingText=P.cePendingText,e.value=P.value,["edited","singlePaste","firstInputAtMs"]'),
+        (b'i.initialPaste=t?.pendingPaste),Z.current=', b'i.initialPaste=t?.pendingPaste),i.cePendingText=t?.cePendingText,Z.current='),
         (b's.U,{productSurface:"chatgpt",embedded:D,onMinimize:q',
          b's.U,{ceManualConfirm:!0,productSurface:"chatgpt",embedded:D,onMinimize:q'),
-        (b'{productSurface:tn,summaryProduct:tr,isImmediateResponse:ti',
-         b'{ceManualConfirm:ceManual=!1,productSurface:tn,summaryProduct:tr,isImmediateResponse:ti'),
-        (b'let t=rt(e);if(!nE){if(!tz)return void ro',
-         b'let t=rt(e);if(ceManual)return;if(!nE){if(!tz)return void ro'),
-        (b'if(rn(),n5||nE&&(nB?.length??0)>0)return void ro({})',
-         b'if(rn(),n5||ceManual&&F(t5[t3])||nE&&(nB?.length??0)>0)return void ro({})'),
-        (b'showAnswerAction:n5||!0===nE', b'showAnswerAction:n5||ceManual&&n6||!0===nE'),
+        (b'{productSurface:tb,summaryProduct:tw,isImmediateResponse:tI',
+         b'{ceManualConfirm:ceManual=!1,productSurface:tb,summaryProduct:tw,isImmediateResponse:tI'),
+        (b'let t=rh(e);if(!nz){if(!t9)return void rw',
+         b'let t=rh(e);if(ceManual)return;if(!nz){if(!t9)return void rw'),
+        (b'if(rv(),rp||nz&&(n4?.length??0)>0)return void rw()',
+         b'if(rv(),rp||ceManual&&W(nm[nd])||nz&&(n4?.length??0)>0)return void rw()'),
+        (b'showAnswerAction:rp||!0===nz', b'showAnswerAction:rp||ceManual&&rm||!0===nz'),
     ],
 }
 

@@ -1,10 +1,10 @@
 """Expose the pinned webview's controlled model picker to a task form."""
 
-ASSET = "assets/async/575697.1bb949a677.js"
+ASSET = "assets/async/118137.43a4ef2945.js"
 EXPORT = b'AKdv(e,t,n){n.d(t,{M:()=>e2});'
-SCOPE = b'var r=n("Kkz8"),i=n("tB0X"),a=n("zFPc"),o=n("RqCy"),l=n("iRMi"),s=n("QBk8"),d=n("mF7k"),c=n("fo2r"),u=n("vGdt"),p=n("dfum"),h=n("AMYo"),f=n("PsLZ"),g=n("vuOj"),m=n("Wm8S"),v=n("tUnq"),y=n("q7pe"),b=n("StMt"),_=n("E8Sp"),w=n("Biv6"),I=n("TDcV"),S=n("Ietk"),k=n("CLax"),x=n("SPnB"),C=n("FHB0"),A=n("o7Xo"),E=n("iniR"),T=n("CPwi"),P=n("ZY6E");'
-ROUTE = b'children:[eS,ek]}),eC[56]'
-ROUTE_PATCH = b'children:[eS,ek,(0,r.jsx)(CeTaskPortal,{})]}),eC[56]'
+SCOPE = b'var r=n("Kkz8"),i=n("tB0X"),a=n("zFPc"),o=n("RqCy"),s=n("iRMi"),l=n("QBk8"),d=n("mF7k"),c=n("fo2r"),u=n("blRf"),p=n("xS3h"),h=n("AMYo"),f=n("PsLZ"),g=n("vuOj"),m=n("Wm8S"),v=n("tUnq"),y=n("q7pe"),b=n("StMt"),_=n("E8Sp"),w=n("Biv6"),I=n("TDcV"),S=n("Ietk"),k=n("CLax"),x=n("SPnB"),C=n("FHB0"),E=n("o7Xo"),A=n("iniR"),P=n("CPwi"),T=n("ZY6E");'
+ROUTE = b'children:[ek,ex]}),eE[60]'
+ROUTE_PATCH = b'children:[ek,ex,(0,r.jsx)(CeTaskPortal,{})]}),eE[60]'
 
 # The router stays mounted even on the conversation list without a composer.
 ROUTER_BRIDGE = b"""
@@ -31,28 +31,28 @@ function CeTaskPortal() {
 }
 """
 
-# U.i and ek.W are the composer's picker and catalog. Do not call the composer
+# U.i and eC.W are the composer's picker and catalog. Do not call the composer
 # preference setters: task changes live only in the draft until it is saved.
 PICKER = br"""
 function CeTaskPicker({request:q}) {
-  const [choice, setChoice] = y.useState(q.choice);
-  const [open, setOpen] = y.useState(false);
-  const [view, setView] = y.useState("advanced");
-  const anchor = y.useRef(null), content = y.useRef(null);
+  const [choice, setChoice] = _.useState(q.choice);
+  const [open, setOpen] = _.useState(false);
+  const [view, setView] = _.useState("advanced");
+  const anchor = _.useRef(null), content = _.useRef(null);
   const target = q.target;
-  const intl = b.w();
-  const effortLabels = d.L(a.W(eV.x, "default"));
-  const supported = d.L(a.L(eA.p));
-  const {catalog,isEnabled} = ek.W({
+  const intl = y.w();
+  const effortLabels = c.L(a.W(e$.x, "default"));
+  const supported = c.L(a.L(ek.p));
+  const {catalog,isEnabled} = eC.W({
     hostId:"local", conversationId:target || null,
     additionalAvailableModels:new Set(choice.model ? [choice.model] : []),
-    enabledReasoningEfforts:v._.options
+    enabledReasoningEfforts:h._.options
   });
-  const {data:current,status} = a.S(ek.z,catalog,{enabled:isEnabled});
-  const cached = d.N(a.W(ek.X,catalog));
+  const {data:current,status} = a.S(eC.z,catalog,{enabled:isEnabled});
+  const cached = c.N(a.W(eC.X,catalog));
   const data = current ?? cached;
   const {serviceTierAccess:access, isLoading} = ey.B({hostId:"local"});
-  y.useLayoutEffect(() => {
+  _.useLayoutEffect(() => {
     q.closeMenu = open ? () => setOpen(false) : null;
     return () => { q.closeMenu = null; };
   },[open,q]);
@@ -61,8 +61,8 @@ function CeTaskPicker({request:q}) {
   const options = visible.map(model => ({model, disabledReason:model.disabledByAdmin ? {id:'cea.adminUnavailable',defaultMessage:'Disabled by your administrator'} : null}));
   const active = visible.find(m => m.model === (choice.model || data?.defaultModel?.model) && !m.disabledByAdmin)
     ?? (!choice.model ? visible.find(m => m.isDefault && !m.disabledByAdmin) : null);
-  const speeds = model => ej.H(model).filter(s =>
-    s.value == null || (s.iconKind === "fast" && _.u(s.value, access)));
+  const speeds = model => eR.H(model).filter(s =>
+    s.value == null || (s.iconKind === "fast" && v.u(s.value, access)));
   const tiers = speeds(active);
   const fast = tiers.find(s => s.iconKind === "fast");
   const tier = choice.serviceTier === "fast" ? fast?.value : null;
@@ -85,12 +85,12 @@ function CeTaskPicker({request:q}) {
     choice.serviceTier === "fast" ? "Fast" : choice.serviceTier === "default" ? q.standard : null
   ].filter(Boolean).join(" \u00b7 ");
   const jsx = r.jsx;
-  y.useLayoutEffect(() => {
+  _.useLayoutEffect(() => {
     if (visible.length) q.ready();
     else if (status !== "pending") q.loadCatalog();
   },[visible.length,status,q,target]);
   if (!visible.length) return null;
-  const power = eG.C(visible.filter(m => !m.disabledByAdmin),{stripGptPrefix:true})
+  const power = eF.C(visible.filter(m => !m.disabledByAdmin),{stripGptPrefix:true})
     .filter(p => supported.has(p.reasoningEffort) || p.reasoningEffort === choice.effort);
   const picker = jsx(U.i, {
     portalContainer:q.popup, align:"start", triggerRef:anchor, contentRef:content,
@@ -118,8 +118,8 @@ function CeTaskPicker({request:q}) {
 
 
 def patch(original):
-    for marker in (EXPORT, b'U=n("uR3p")', b'ek=n("j44z")', b'eG=n("TWUU")',
-                   b'ej=n("l2g8")', b'ey=n("ipV4")', b'function e2({serviceTierDefaults:'):
+    for marker in (EXPORT, b'U=n("uR3p")', b'eC=n("j44z")', b'eF=n("TWUU")',
+                   b'eR=n("l2g8")', b'ey=n("ipV4")', b'function e2({serviceTierDefaults:'):
         if marker not in original:
             raise ValueError(f"Missing task model picker dependency {marker}")
     if original.count(EXPORT) != 1:

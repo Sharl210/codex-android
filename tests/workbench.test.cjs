@@ -33,7 +33,7 @@ test("single rail, visible range, active tick only and bookmark readback", async
   t.after(async () => {root.unmount();await new Promise(resolve=>setImmediate(resolve));w.close();});
   w.c = React;
   w.n = () => dom;
-  w.ri = {ceReady:true};
+  w.rf = {ceReady:true};
   w.T = {y:v=>v};
   w.innerHeight = 648;
   const Outline = w.eval(read("web/__ce_outline.js")+"\nCeOutline");
@@ -59,7 +59,7 @@ test("single rail, visible range, active tick only and bookmark readback", async
   const pointerNode=rail.querySelector(".ce-rail-pointer");
   assert.ok(pointerNode);
   let jumps=0;
-  w.rg=()=>body;
+  w.rC=()=>body;
   body.scrollIntoView=()=>jumps++;
   rail.getBoundingClientRect = () => ({top:50,height:216,bottom:266});
   body.dispatchEvent(new w.Event("scroll"));
@@ -141,7 +141,7 @@ test("single rail, visible range, active tick only and bookmark readback", async
   assert.equal(bookmark.querySelector("path").getAttribute("fill"),"none");
   assert(!items[0].isBookmarked);
   assert(rail.isConnected);
-  w.ri.ceReady=false;
+  w.rf.ceReady=false;
   let resolveAccount;
   w.fetch=()=>new Promise(resolve=>{resolveAccount=resolve;});
   dom.flushSync(()=>root.render(null));
@@ -579,7 +579,7 @@ test("side chat bridge works without desktop configuration and rejects a replace
     assert.equal(host,"local");assert.equal(s,scope);seen.push(p);
     return {conversationId:"child",ephemeral:true,synchronization:{status:"complete"}};
   }}};
-  const bridge=Function("scope","parent","routes","n","l","const bridge={"+src+"}; return bridge;")(
+  const bridge=Function("scope","parent","routes","n","s","const bridge={"+src+"}; return bridge;")(
     scope,parent,routes,k=>modules[k],{});
   routes.set(parent,bridge);
   const result=await bridge.create({lastTurnId:"turn"},{cwd:"/demo",model:"fixture"});

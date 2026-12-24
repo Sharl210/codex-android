@@ -48,10 +48,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download rust-v0.179.0 --repo openai/codex --pattern codex-x86_64-unknown-linux-musl.tar.gz --dir "$RUNNER_TEMP"
+          gh release download rust-v0.180.0 --repo openai/codex --pattern codex-x86_64-unknown-linux-musl.tar.gz --dir "$RUNNER_TEMP"
           tar -xzf "$RUNNER_TEMP/codex-x86_64-unknown-linux-musl.tar.gz" -C "$RUNNER_TEMP" codex-x86_64-unknown-linux-musl
           core="$RUNNER_TEMP/codex-x86_64-unknown-linux-musl"
-          echo "edfc602904a8b44824d8741ee1c38574ba880734157e17181de72aa56deac316  $core" | sha256sum -c -
+          echo "046cfe6da4cb02263537141873d63f8a7b457062aabc4a47d99a08c37ccec51b  $core" | sha256sum -c -
           node tests/core-mcp.cjs "$core"
   build:
     needs: test
@@ -75,15 +75,28 @@ jobs:
           staging="$RUNNER_TEMP/codex-runtime"
           mkdir -p "$staging/downloads"
           cat core/codex-core.tar.gz.part-* > core/codex-core.tar.gz
-          gh release download rust-v0.179.0 --repo openai/codex \
+          gh release download rust-v0.180.0 --repo openai/codex \
             --pattern codex-aarch64-unknown-linux-musl.tar.gz \
             --pattern codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz \
             --dir "$staging/downloads"
           curl --fail --location --retry 3 \
-            'https://openai.gallerycdn.vsassets.io/extensions/openai/chatgpt/26.51215.22330/1797529645209/Microsoft.VisualStudio.Services.VSIXPackage' \
+            'https://openai.gallerycdn.vsassets.io/extensions/openai/chatgpt/26.51218.51550/1797992780646/Microsoft.VisualStudio.Services.VSIXPackage' \
             --output "$staging/downloads/extension-edge.vsix"
           python3 build/tools/stage_runtime_upgrade.py --downloads "$staging/downloads" \
             --baseline core/codex-core.tar.gz --output "$staging/staged"
+          python3 - "$staging/staged" <<'PY'
+          import gzip, json, sys
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          index = json.loads((root / 'host/webview-index.json').read_text())
+          with (root / 'webview-bundle.pak').open('rb') as pak:
+              for name, (start, size, compressed, *_) in index.items():
+                  if name.startswith('assets/async/414724.'):
+                      pak.seek(start)
+                      data = pak.read(size)
+                      (root.parent / 'composer.mjs').write_bytes(gzip.decompress(data) if compressed else data)
+          PY
+          node tests/composer-actions.cjs "$staging/composer.mjs"
           printf 'CE_RUNTIME_CANDIDATE=%s\n' "$staging/staged" >> "$GITHUB_ENV"
         env:
           GH_TOKEN: ${{ github.token }}

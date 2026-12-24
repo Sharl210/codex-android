@@ -461,8 +461,8 @@ async function servePakAsset(req, res, relPath) {
   const meta = pakIndex[clean];
   if (!meta) return false;
   const [offset, length, isGz, mime] = meta;
-  const patched = /(?:381003|698949|885943|360989|258045|388825|575697|752753|464700|143703|442182|759087|391223)\.[a-f0-9]+\.js$/.test(clean);
-  const version = patched ? 'W/"' + offset + '-' + length + '-265121540"' : null;
+  const patched = /(?:43646|290654|613960|658077|386956|698949|431217|276539|408433|563505|118137|414724|464700|143703|237775|759087|210724)\.[a-f0-9]+\.js$/.test(clean);
+  const version = patched ? 'W/"' + offset + '-' + length + '-265121546"' : null;
   if (version && req.headers["if-none-match"] === version) {
     res.writeHead(304, {"ETag":version, "Cache-Control":"no-cache"});
     res.end();
@@ -1050,11 +1050,11 @@ function isRtlLocale(localeTag) {
 
 // SettingsLayout and GeneralSettings imports in the pinned webview.
 const settingsModules = Object.keys(pakIndex)
-  .filter(key => /^assets\/async\/(?:759087|658077|442182|143703)\.[0-9a-f]+\.js$/.test(key))
+  .filter(key => /^assets\/async\/(?:759087|658077|237775|143703)\.[0-9a-f]+\.js$/.test(key))
   .map(key => "/ext/webview/" + key);
 
 const homeModules = Object.keys(pakIndex)
-  .filter(key => /^assets\/async\/(?:512906|381003|264708|575697|968505|388825|752753|742986|462367)\.[0-9a-f]+\.js$/.test(key));
+  .filter(key => /^assets\/async\/(?:512906|386956|552380|118137|644022|563505|414724|742986|462367)\.[0-9a-f]+\.js$/.test(key));
 const chineseMessages = Object.keys(pakIndex).find(key => /^assets\/async\/1561\.[0-9a-f]+\.js$/.test(key));
 
 function renderPanelHtml(panel, themeHint, isSubPanelView, localeHint) {

@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.45.md">本次更新</a>
+    <a href="docs/releases/v26.51215.46.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -60,10 +60,11 @@
 
 </details>
 
-## ✨ v26.51215.45
+## ✨ v26.51215.46
 
-- **后台任务回执**　任务结束后，原对话会显示一行可展开的回执。任务结果和 AI 接收状态分别显示，方便区分「命令失败」和「通知未送达」。
-- **停止后编辑**　手动停止重连中的回复后，可在原消息上修改并重发。保留此前的对话，替换所选消息及后续内容。
+- **一键添加照片**　输入框旁的「＋」菜单增加「照片」，从 Android 系统相册挑选图片，支持多选并保留原有附件预览和发送。文件与文件夹入口继续保留。
+- **更新运行核心**　Codex CLI 升至 0.180.0，扩展升至 26.51218.51550。Chromium Android ARM64 快照更新至修订版 1782116。
+- **沿用工作台能力**　保留本地终端、Linux 沙盒、SSH、文件管理、浏览器和对话工作台功能。
 
 ## 终端与任务
 
@@ -84,7 +85,7 @@ bash build.sh --help
 
 应用使用 ARM64 Codex CLI 和 Node.js 扩展宿主。Chromium 随应用一起更新，其他 MCP 服务和插件可在设置中管理。构建使用 Shell 脚本和 Android SDK 工具，无需 Gradle。
 
-正式版包名为 `com.ce.ide`，开发版 `com.ce.dev` 可并行安装。正式流水线使用 Android Build Tools 34.0.0 和平台 37.0，固定 Codex CLI 0.179.0 和扩展 26.51215.22330，签名后校验 APK 内容。
+正式版包名为 `com.ce.ide`，开发版 `com.ce.dev` 可并行安装。正式流水线使用 Android Build Tools 34.0.0 和平台 37.0，固定 Codex CLI 0.180.0 和扩展 26.51218.51550，签名后校验 APK 内容。
 
 [构建与测试流程](.github/workflows/fork-apk.yml) · [真机工具链](env/README) · [Chromium 维护说明](docs/maintenance.md) · [签名证书指纹](config/fork-signing.sha256)
 

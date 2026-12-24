@@ -90,8 +90,8 @@ test("terminal receipts use a single per-thread feed, never a user bubble or a d
 test("Android edit restores dropped subscriptions, checks stop with the server and rejects drift",async()=>{
   const source=read("build/tools/patch_mobile_controls.py");
   const block=name=>source.split(name+' = br"""')[1].split('"""')[0];
-  const run=new Function("globalThis","e","eq","r","s","i",
-    "return (async()=>{"+block("EDIT_RESUME")+"const S=eq.t(e.getConversation(r));"+block("EDIT_CHECK")+"return p;})()");
+  const run=new Function("globalThis","e","eq","r","s","n",
+    "return (async()=>{"+block("EDIT_RESUME")+"const ceTurns=eq.t(e.getConversation(r));"+block("EDIT_CHECK")+"return c;})()");
   let rows=[{turnId:"a",status:"interrupted"}],active=false,latest={id:"a",status:"interrupted"};
   const manager={getHostId:()=>"local",getConversation:()=>({rows,cwd:"/project"}),needsResume:()=>!active,
     hasLocalHistorySubscription:()=>active,resumeConversationForExecution:async opts=>{

@@ -16,25 +16,25 @@ from patch_musl_resolv import patch_elf
 from patch_workbench_webview import WORKBENCH_ASSETS, patch_asset
 
 
-CLI_VERSION = "0.179.0"
-EXTENSION_VERSION = "26.51215.22330"
-CLI_RELEASE = "https://github.com/openai/codex/releases/tag/rust-v0.179.0"
+CLI_VERSION = "0.180.0"
+EXTENSION_VERSION = "26.51218.51550"
+CLI_RELEASE = "https://github.com/openai/codex/releases/tag/rust-v0.180.0"
 EXTENSION_SOURCE = (
     "https://openai.gallerycdn.vsassets.io/extensions/openai/chatgpt/"
-    "26.51215.22330/1797529645209/Microsoft.VisualStudio.Services.VSIXPackage"
+    "26.51218.51550/1797992780646/Microsoft.VisualStudio.Services.VSIXPackage"
 )
 PINNED_INPUTS = {
     "codex-aarch64-unknown-linux-musl.tar.gz": (
-        "822d7addc8c196cb61a6e34a6f5f95bbd8a60932c348784e70d6535582097a04"
+        "4ed8e88d543f90fb5d695303f739f3ec50a515cf1d8cf04f6c24e3d5c9b7409c"
     ),
     "codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz": (
-        "7dd644f82480a0b45ea7e0591b2a5153d3052d8493d952ef2dbd4d8562b20d35"
+        "e8bf862489d767f387807ddfd3b1c2c5fd51ecfba38d9fc432a35c83b92590e8"
     ),
-    "extension-edge.vsix": "45a18ae4792018b76a254cf621fb9db75d18451336cd5d124ccdc951faf7721e",
+    "extension-edge.vsix": "c0c2125f7abd46d999e68db5019f44e3c76b9c531a26e61003b2543d5aacde84",
 }
 PATCHED_DIGESTS = {
-    "codex.elf": "a30d57b24291766a8cac875f2d93567f718a278a779bd7c594fbad032e9eb0b9",
-    "codex-code-mode-host": "e159ff0db4eaac5421ddc68b66d64e1ed759b4339c105f66e662f52de3b4a13b",
+    "codex.elf": "e45203265bd316bc09cee188a45fbcb73c16237d8b9709b30711a2faed555b7e",
+    "codex-code-mode-host": "fd5ab40d8b11ae4e7fec7b7e66ed79768bfeb68fb7ede16de271eba19e2de123",
 }
 MIME_TYPES = {
     ".html": "text/html; charset=utf-8",

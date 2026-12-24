@@ -14,6 +14,7 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import android.content.ActivityNotFoundException;
+import android.provider.MediaStore;
 import android.content.ClipData;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -54,6 +55,7 @@ public class MainActivity extends Activity
     public static final String EXTRA_APPLY_OTA_UPDATE = "com.ce.ide.extra.APPLY_OTA_UPDATE";
     private static final int REQUEST_STORAGE = 100;
     private static final int REQUEST_FILE_CHOOSER = 1002;
+    private static final int REQUEST_PHOTOS = 1005;
     private static final int REQUEST_AUDIO_PERMISSION = 1003;
     private static final int REQUEST_DIRECTORY_PICKER = 1004;
     private static final long SPLASH_TIMEOUT_MS = 45000;
@@ -63,6 +65,7 @@ public class MainActivity extends Activity
     public static volatile MainActivity activeActivity;
 
     private ValueCallback<Uri[]> filePathCallback;
+    private int activeFileRequest;
     private android.webkit.PermissionRequest pendingWebPermissionRequest;
     private String pendingMicJsCallbackId;
     private String pendingDirectoryJsCallbackId;
@@ -709,6 +712,33 @@ public class MainActivity extends Activity
         }
     }
 
+    private boolean openPhotos(boolean multiple) {
+        Intent picker = new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*");
+        if (multiple) {
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                picker.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit());
+            } else {
+                picker.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 150);
+            }
+            picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        }
+        Intent gallery = new Intent(Intent.ACTION_PICK)
+                .setDataAndType(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
+        Intent images = new Intent(Intent.ACTION_GET_CONTENT).setType("image/*")
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
+        for (Intent intent : new Intent[]{picker, gallery, images}) {
+            try {
+                startActivityForResult(intent, REQUEST_PHOTOS);
+                return true;
+            } catch (ActivityNotFoundException | SecurityException unavailable) {
+                Log.i(TAG, "Photo provider unavailable: " + intent.getAction());
+            }
+        }
+        return false;
+    }
+
     @Override
     public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> callback,
                                       WebChromeClient.FileChooserParams fileChooserParams) {
@@ -716,7 +746,17 @@ public class MainActivity extends Activity
             filePathCallback.onReceiveValue(null);
             filePathCallback = null;
         }
-        this.filePathCallback = callback;
+        filePathCallback = callback;
+        activeFileRequest = REQUEST_FILE_CHOOSER;
+        if (fileChooserParams != null && PhotoRequest.matches(fileChooserParams.getAcceptTypes(),
+                fileChooserParams.isCaptureEnabled(), fileChooserParams.getMode())) {
+            activeFileRequest = REQUEST_PHOTOS;
+            if (!openPhotos(fileChooserParams.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE)) {
+                filePathCallback = null;
+                callback.onReceiveValue(null);
+            }
+            return true;
+        }
 
         Intent chooserIntent = null;
 
@@ -806,8 +846,30 @@ public class MainActivity extends Activity
         }
         if(browser!=null)browser.result(requestCode,resultCode,data);
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQUEST_FILE_CHOOSER) {
-            if (filePathCallback != null) {
+        if (requestCode == REQUEST_FILE_CHOOSER || requestCode == REQUEST_PHOTOS) {
+            if (filePathCallback != null && activeFileRequest == requestCode) {
+                ValueCallback<Uri[]> callback = filePathCallback;
+                filePathCallback = null;
+                if (requestCode == REQUEST_PHOTOS) {
+                    List<Uri> photos = new ArrayList<>();
+                    if (resultCode == RESULT_OK && data != null) {
+                        ClipData selected = data.getClipData();
+                        if (selected != null) {
+                            for (int i = 0; i < selected.getItemCount(); i++) {
+                                Uri uri = selected.getItemAt(i).getUri();
+                                if (uri != null && "content".equals(uri.getScheme()) && !photos.contains(uri)) {
+                                    photos.add(uri);
+                                }
+                            }
+                        }
+                        Uri single = data.getData();
+                        if (photos.isEmpty() && single != null && "content".equals(single.getScheme())) {
+                            photos.add(single);
+                        }
+                    }
+                    callback.onReceiveValue(photos.isEmpty() ? null : photos.toArray(new Uri[0]));
+                    return;
+                }
                 Uri[] results = null;
                 try {
                     results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
@@ -839,8 +901,7 @@ public class MainActivity extends Activity
                         }
                     }
                 }
-                filePathCallback.onReceiveValue(results);
-                filePathCallback = null;
+                callback.onReceiveValue(results);
             }
             return;
         }

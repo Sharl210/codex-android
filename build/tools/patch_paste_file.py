@@ -1,34 +1,34 @@
 """Attach large clipboard text in the pinned Codex composer before ProseMirror parses it."""
 
-ASSETS = ("assets/async/752753.e8e1981423.js",)
-ANCHOR = b'(0,p.useEffect)(()=>{let e=aA.X(sv,dG,d$);return lS&&sv.addPastedTextHandler(vP,'
+ASSETS = ("assets/async/414724.075ac7fbda.js",)
+ANCHOR = b'(0,m.useEffect)(()=>{let e=aT.X(sM,dZ,d0);return lR&&sM.addPastedTextHandler(vF,'
 
-# aAgP.ComposerContent owns both the editor and the scoped attachment actions.
-# The normal add-context-file listener uses dH([file]). Give it the reserved
+# nJgF.ComposerContent owns both the editor and the scoped attachment actions.
+# The normal add-context-file listener uses dQ([file]). Give it the reserved
 # order slot so simultaneous pastes keep their positions even if writes race.
 PASTE = br"""
-(0,p.useLayoutEffect)(function ceBindPasteFile() {
-  const {view} = sv;
+(0,m.useLayoutEffect)(function ceBindPasteFile() {
+  const {view} = sM;
   const {dom} = view;
   const pending = new Set();
   let mounted = true;
 
   async function attach(text) {
-    const generation = dM.current;
-    const revision = on.get(td.T);
-    const id = sh.A();
-    const slot = nG.X("pending", id);
+    const generation = dN.current;
+    const revision = oP.get(eN.T);
+    const id = sW.A();
+    const slot = ni.X("pending", id);
     const request = new AbortController();
-    const operation = cv.M(on, {id, hostId:iH, onCancel:() => request.abort()});
+    const operation = nF.M(oP, {id, hostId:iV, onCancel:() => request.abort()});
     pending.add(operation);
     const current = () => mounted && operation.isPending() &&
-      dM.current === generation && on.get(td.T) === revision && to.a(on) === ra;
+      dN.current === generation && oP.get(eN.T) === revision && eE.a(oP) === rT;
     try {
-      const label = sF.formatMessage({
+      const label = sZ.formatMessage({
         id:"composer.fileAttachment.pastedTextLabel", defaultMessage:"Pasted text.txt"
       });
-      td.l1(on, [slot]);
-      dk(files => [...files, {id, label}]);
+      eN.l1(oP, [slot]);
+      iB(files => [...files, {id, label}]);
       const parts = [];
       for (let i=0;i<text.length;) {
         let end = Math.min(i+262144,text.length);
@@ -50,30 +50,30 @@ PASTE = br"""
           typeof name !== "string" || !name.endsWith(".txt") ||
           name !== path.slice(path.lastIndexOf("/") + 1)) throw Error();
       const file = {label:name, path, fsPath:path};
-      if (!dH([file], new Map([[file, slot]]))) throw Error();
+      if (!dQ([file], new Map([[file, slot]]))) throw Error();
       operation.succeed();
     } catch {
-      if (current()) on.get(Z.I).danger(sF.formatMessage({
+      if (current()) oP.get(Z.I).danger(sZ.formatMessage({
         id:"composer.fileAttachment.pastedTextError",
         defaultMessage:"Large pasted text could not be attached"
       }), {errorAnalytics:{toastId:"composer.fileAttachment.pastedTextError"}});
     } finally {
       pending.delete(operation);
       operation.fail();
-      td.pQ(on, [slot]);
-      dk(files => files.filter(file => file.id !== id));
-      dA.current.delete(id);
+      eN.pQ(oP, [slot]);
+      iB(files => files.filter(file => file.id !== id));
+      dF.current.delete(id);
     }
   }
 
   const unbind = window.__ceBindPaste?.(dom, attach);
-  for (const text of sv.cePendingText?.splice(0) ?? []) void attach(text);
+  for (const text of sM.cePendingText?.splice(0) ?? []) void attach(text);
   return () => {
     mounted = false;
     unbind?.();
     for (const operation of pending) operation.fail();
   };
-}, [sv, on, ra, rs, iH, dM, dA]);
+}, [sM, oP, rT, rP, iV, dN, dF]);
 """
 
 
@@ -82,14 +82,14 @@ def patch(name: str, original: bytes) -> bytes:
         return original
     if original.count(ANCHOR) != 1 or b"ceBindPasteFile" in original:
         raise ValueError(f"Unexpected composer paste handler in {name}")
-    scope = original[original.index(b"aAgP(e,t,n){"):original.index(ANCHOR)]
+    scope = original[original.index(b"nJgF(e,t,n){"):original.index(ANCHOR)]
     for symbol in (
-        b'ComposerContent:()=>gK', b'p=n("PsLZ")', b'tc=n("NySd")', b'cv=n("uIyc")',
-        b'nG=n("A8Az")', b'sh=n("DD2M")', b'td=n("Tx0J")', b'to=n("Sd8U")', b'Z=n("SGsN")',
-        b'on=r.g(to.P)', b'sv=ol.a()', b'conversationId:ra,isElectron:rr,isSideChat:rs',
-        b'attachmentGenRef:dM,canceledPendingFileAttachmentIdsRef:dA',
-        b'addFileDescriptorsAsMentions:dH', b'setPendingFileAttachments:dk',
-        b'executionHostId:iH,intl:sF', b'dH([e.file])',
+        b'ComposerContent:()=>fB', b'm=n("PsLZ")', b'eF=n("NySd")', b'nF=n("uIyc")',
+        b'ni=n("A8Az")', b'sW=n("DD2M")', b'eN=n("TSib")', b'eE=n("Sd8U")', b'Z=n("SGsN")',
+        b'oP=r.g(eE.P)', b'sM=nB.a()', b'conversationId:rT,isElectron:rj,isSideChat:rP',
+        b'attachmentGenRef:dN,canceledPendingFileAttachmentIdsRef:dF',
+        b'addFileDescriptorsAsMentions:dQ', b'setPendingFileAttachments:iB',
+        b'executionHostId:iV,intl:sZ', b'dQ([e.file])',
     ):
         if symbol not in scope:
             raise ValueError(f"Missing composer paste dependency in {name}: {symbol!r}")

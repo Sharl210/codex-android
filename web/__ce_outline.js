@@ -1,4 +1,4 @@
-// Injected in k557 next to rw. rg resolves a search unit inside a virtual turn.
+// Injected in QE2t next to rA. rC resolves a search unit inside a virtual turn.
 function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPreviewItem}) {
   const h=c.createElement, portal=n("vuOj").createPortal;
   const zh=(window.__CE_HOST_LOCALE__ || document.documentElement.lang || navigator.language).startsWith("zh");
@@ -8,7 +8,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
   const [origin,setOrigin]=c.useState(null), operation=c.useRef(null);
   const [active,show]=c.useState(false);
   const panel=c.useRef(null), finger=c.useRef(null), rail=c.useRef(null);
-  const official=T.y(ri.ceReady);
+  const official=T.y(rf.ceReady);
   const [scope,setScope]=c.useState(null),[localMarks,updateMarks]=c.useState({});
   const [queued,queue]=c.useState(null);
   const [unavailable,setUnavailable]=c.useState(false);
@@ -344,7 +344,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
     const root=scroll();
     if (!root || !local() || pending) return;
     const before={item:items[index.get(current)],top:root.scrollTop,
-      delta:current?rg(root,current)?.getBoundingClientRect().top:null};
+      delta:current?rC(root,current)?.getBoundingClientRect().top:null};
     operation.current?.abort();
     const job=new AbortController();
     operation.current=job;
@@ -354,16 +354,16 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
     try {
       hold();
       if (item) {
-        let node=rg(root,item.id);
+        let node=rC(root,item.id);
         if (!node) {
           const id=await onRevealItem(item,job.signal);
           if (!valid()) return;
           if (!id) throw Error();
-          node=rg(root,id);
+          node=rC(root,id);
           const end=performance.now()+1800;
           while (!node && valid() && performance.now()<end) {
             await new Promise(requestAnimationFrame);
-            node=rg(root,id);
+            node=rC(root,id);
           }
         }
         if (!valid()) return;
