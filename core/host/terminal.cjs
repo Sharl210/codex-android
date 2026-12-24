@@ -120,7 +120,7 @@ module.exports = ({auth,send=exchange,session,linuxHome,accountId,requestCore})=
     try{await notify(t);}catch{t.notified=false;}
   }
   function background(request,result,autoBackground){
-    const task={...result,id:result.job,request,startedAt:Date.now(),autoBackground,
+    const task={...result,id:result.job,request,startedAt:result.startedAt||request.startedAt,autoBackground,
       command:request.args.command,execution:"background",state:result.state||"submitted"};
     tasks.set(task.id,task);
     later(()=>watch(task),100);
@@ -207,6 +207,7 @@ module.exports = ({auth,send=exchange,session,linuxHome,accountId,requestCore})=
       const matches=Array.isArray(available?.hosts)?available.hosts.filter(item=>item?.id===args.host):[];
       if(matches.length!==1)throw Error("SSH host is not available to this conversation. Run terminal_list and select an authorized host id.");
     }
+    if(executes)message.startedAt=Date.now();
     const result=await send(message);
     if(!executes||!result?.job){
       if(!context.validate())throw Error("Request expired");
@@ -230,7 +231,7 @@ module.exports = ({auth,send=exchange,session,linuxHome,accountId,requestCore})=
     return {...latest,...portion,command:args.command,execution:"blocking"};
   },
   backgroundTasks(){
-    return [...tasks.values()].filter(visible).reverse().map(info);
+    return [...tasks.values()].filter(visible).reverse().sort((a,b)=>b.startedAt-a.startedAt).map(info);
   },
   async backgroundOutput(id,cursor){
     const t=tasks.get(id);

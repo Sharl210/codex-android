@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.43.md">本次更新</a>
+    <a href="docs/releases/v26.51215.44.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -60,7 +60,12 @@
 
 </details>
 
-## ✨ v26.51215.43
+## ✨ v26.51215.44
+
+- **紧凑侧栏**　子代理和后台任务切换栏更薄。任务 ID 右侧的红色方块用于停止，点击后需要确认。终端图标打开居中的实时输出窗口。
+- **最新交办优先**　子代理按最后收到用户或父代理消息的时间排列，后台任务按命令开始时间排列。回复、输出刷新和完成状态不影响顺序。
+
+## 终端与任务
 
 - **真机、Linux 沙盒和 SSH**　每种环境都支持一次性命令和持久终端。普通真机与 Root 共用一组入口，按设置切换。
 - **命令回显**　工具卡片显示原命令和任务 ID，持久命令还可按标签、实例和序号对应到每次执行。

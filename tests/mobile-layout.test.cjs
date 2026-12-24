@@ -258,6 +258,7 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
       {id:"bd77dfa0-3110",environment:"ssh",command:"git status --short",state:"exited",exitCode:0,target:"构建主机"},
       {id:"4260ffff-951a",environment:"device",command:"ls -l /storage/emulated/0/Download",state:"exited",exitCode:1}
     ];
+    const cancellations=[];
     let n=0;
     const findTask=selector=>document.querySelector(selector);
     const taskList=()=>findTask("#ce-pane-jobs");
@@ -268,7 +269,7 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
       const {action,id,cursor}=JSON.parse(req.body||"{}");
       if(!action)return Response.json({tasks});
       const job=tasks.find(t=>t.id===id);
-      if(action==="cancel"){job.state="cancelled";return Response.json(job);}
+      if(action==="cancel"){cancellations.push(id);job.state="cancelled";return Response.json(job);}
       if(action!=="output")return new Response(null,{status:400});
       const line=Number(cursor||0);
       n++;
@@ -280,12 +281,39 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   `);
   await waitFor('taskList().childElementCount===3 && document.querySelector(".ce-wb-right").getBoundingClientRect().right<=innerWidth+1');
   assert.equal(await run('!taskList().hidden && taskList().scrollWidth<=taskList().clientWidth && findTask("#ce-pane-agents").hidden'),true);
-  assert.equal(await run('getComputedStyle(findTask(".ce-wb-background-task .ce-wb-background-command")).webkitLineClamp'),"3");
-  assert.equal(await run('findTask(".ce-wb-background-task .ce-wb-background-command").clientHeight<=63'),true);
+  await run(`
+    const reset=document.createElement("style");
+    reset.textContent="*,:after,:before,::backdrop{box-sizing:border-box;border:0 solid;margin:0;padding:0}";
+    document.head.prepend(reset);
+    const centered=el=>{
+      const r=el.getBoundingClientRect();
+      return Math.abs(r.x+r.width/2-innerWidth/2)<1 && Math.abs(r.y+r.height/2-innerHeight/2)<1;
+    };
+    const stopDialog=()=>findTask(".ce-wb-stop-confirm[open]");
+    const stopTask=()=>findTask(".ce-wb-task-stop").click();
+    const aligned=()=>{
+      const rect=s=>findTask(s).getBoundingClientRect();
+      const center=r=>r.top+r.height/2;
+      const left=rect(".ce-task-meta"),stop=rect(".ce-wb-task-stop"),view=rect(".ce-wb-task-open");
+      return Math.abs(center(left)-center(view))<1 && Math.abs(center(stop)-center(view))<1 &&
+        left.right<=stop.left && stop.right<=view.left && stop.width>=44 && view.height>=44 &&
+        rect(".ce-task-state").bottom<center(stop) && Math.abs(rect(".ce-wb-background-task").right-view.right)<2;
+    };
+    true;
+  `);
+  await waitFor("aligned()");
+  assert.equal(await run('findTask(".ce-wb-panel-tabs").offsetHeight<=35 && findTask(".ce-wb-background-task").offsetHeight<=110'),true);
+  assert.equal(await run('!!findTask(".ce-wb-task-open svg") && !findTask(".ce-wb-task-stop").textContent && getComputedStyle(findTask(".ce-wb-task-stop"),"::before").width==="12px"'),true);
+  assert.equal(await run('getComputedStyle(findTask(".ce-wb-background-task .ce-wb-background-command")).textOverflow'),"ellipsis");
   for(const close of ["icon","outside","systemBack","onBack","escape"]){
     await run("showOutput()");
     await waitFor('jobDetail()?.querySelector(".ce-wb-background-output")?.textContent.includes("构建开始")');
+    assert.equal(await run("centered(jobDetail())"),true);
     if(close==="icon"){
+      for(const [width,height,deviceScaleFactor] of [[375,812,1],[812,375,2.625],[360,740,3],[320,684,1]]){
+        await call("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor,mobile:true});
+        await waitFor("centered(jobDetail())");
+      }
       await waitFor('jobDetail().textContent.includes("已编译 1 个模块") && jobDetail().querySelector(".ce-task-error")');
       assert.equal(await run('jobDetail().querySelector("code").textContent==="$ "+tasks[0].command'),true);
       await run('jobDetail().querySelector(".ce-wb-icon").click()');
@@ -298,7 +326,22 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     await waitFor('!document.querySelector(".ce-wb-background-detail")');
     assert.equal(await run('!taskList().hidden && !!taskList().closest(".ce-wb-visible") && findTask("#ce-tab-jobs").ariaSelected==="true"'),true,close);
   }
-  await run('findTask(".ce-wb-task-stop").click()');
+  for(const dismiss of ["cancel","systemBack","onBack","outside","escape"]){
+    await run("stopTask()");
+    await waitFor("stopDialog()&&centered(stopDialog())");
+    assert.equal(await run('stopDialog().querySelector("code").textContent===tasks[0].command&&cancellations.length===0'),true);
+    if(dismiss==="cancel")await run('findTask(".ce-wb-stop-cancel").click()');
+    else if(dismiss==="outside"){
+      for(const type of ["mousePressed","mouseReleased"])
+        await call("Input.dispatchMouseEvent",{type,x:3,y:6,button:"left",clickCount:1});
+    }else if(dismiss==="escape")await call("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+    else await run("workbench."+dismiss+"()");
+    await waitFor('!findTask(".ce-wb-stop-confirm")');
+    assert.equal(await run('cancellations.length===0&&!!taskList().closest(".ce-wb-visible")&&!taskList().hidden'),true);
+  }
+  await run('stopTask();const applyStop=findTask(".ce-wb-stop-apply");applyStop.click();applyStop.click()');
+  await waitFor("cancellations.length===1");
+  assert.deepEqual(await run("cancellations"),["ac29581c-1870"]);
   await waitFor('findTask(".ce-wb-task-stop").hidden&&findTask(".ce-task-state").innerText.includes("已停止")');
   await run('findTask("#ce-tab-agents").click()');
   assert.equal(await run('taskList().hidden&&!findTask("#ce-pane-agents").hidden'),true);

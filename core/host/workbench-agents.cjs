@@ -44,6 +44,8 @@ function timestamp(value) {
 
 function createWorkbenchAgents({ listHistory } = {}) {
   const threads = new Map();
+  const pendingInputs=new Map();
+  const keyFor=(parent,id)=>parent+":"+id;
 
   function update(value, patch, live, at) {
     const id = threadId(value);
@@ -51,6 +53,11 @@ function createWorkbenchAgents({ listHistory } = {}) {
     const record = threads.get(id) || { id, updatedAt: 0, status: "unknown" };
     if (patch.parentThreadId && patch.parentThreadId !== id) {
       record.parentThreadId ||= patch.parentThreadId;
+      const key=keyFor(record.parentThreadId,id);
+      if(pendingInputs.has(key)){
+        record.receivedAt=Math.max(record.receivedAt||0,pendingInputs.get(key));
+        pendingInputs.delete(key);
+      }
     }
     for (const field of ["title", "role"]) {
       if (patch[field] && (live || !record[field])) record[field] = patch[field];
@@ -63,13 +70,20 @@ function createWorkbenchAgents({ listHistory } = {}) {
       record.status = patch.status;
     }
     record.updatedAt = Math.max(record.updatedAt, at);
+    if(patch.receivedAt)record.receivedAt=Math.max(record.receivedAt||0,patch.receivedAt);
     record.live ||= live;
     threads.delete(id);
     threads.set(id, record);
     if (threads.size > MAX_TRACKED_THREADS) threads.delete(threads.keys().next().value);
   }
 
-  function recordItem(item, owner, live, at) {
+  function recordItem(item, owner, live, at, inputAt=at, completed=false) {
+    if(item?.type==="userMessage"&&owner){
+      if(completed&&item.id&&threads.get(owner)?.lastUserItem===item.id)return;
+      update(owner,{receivedAt:inputAt},live,at);
+      if(item.id)threads.get(owner).lastUserItem=item.id;
+      return;
+    }
     if (item?.type === "collabAgentToolCall") {
       const parent = threadId(item.senderThreadId) || owner;
       const receivers = Array.isArray(item.receiverThreadIds) ? item.receiverThreadIds : [];
@@ -77,10 +91,23 @@ function createWorkbenchAgents({ listHistory } = {}) {
         const id = threadId(value);
         if (!id || !parent || parent !== owner || parent === id) continue;
         const spawn = item.tool === "spawnAgent";
-        if (!spawn && threads.get(id)?.parentThreadId !== parent) continue;
+        const message=["sendInput","sendMessage","followupTask"].includes(item.tool);
+        const knownParent=threads.get(id)?.parentThreadId;
+        if(knownParent&&knownParent!==parent)continue;
+        if(message&&item.status!=="completed")continue;
+        if(!spawn&&!knownParent){
+          // A message to another agent does not establish a parent-child relationship.
+          if(message){
+            const key=keyFor(parent,id);
+            pendingInputs.set(key,Math.max(pendingInputs.get(key)||0,inputAt));
+            if(pendingInputs.size>MAX_TRACKED_THREADS)pendingInputs.delete(pendingInputs.keys().next().value);
+          }
+          continue;
+        }
         const closed = item.tool === "closeAgent" && item.status === "completed";
         const status = collabStatus(item.agentsStates?.[id]) || (closed ? "stopped" : null);
-        update(id, { parentThreadId: parent, status }, live, at);
+        const receivedAt=(message||spawn)&&item.status==="completed"?inputAt:0;
+        update(id, { parentThreadId: parent, status, receivedAt }, live, at);
       }
       return;
     }
@@ -91,7 +118,8 @@ function createWorkbenchAgents({ listHistory } = {}) {
       interrupted: "stopped",
     }[item.kind];
     const title = typeof item.agentPath === "string" ? label(item.agentPath.split(".").at(-1)) : "";
-    update(item.agentThreadId, { parentThreadId: owner, title, status }, live, at);
+    const receivedAt=item.kind==="started"||item.kind==="interacted"?inputAt:0;
+    update(item.agentThreadId, { parentThreadId: owner, title, status, receivedAt }, live, at);
   }
 
   function recordThread(thread, live, at) {
@@ -103,12 +131,13 @@ function createWorkbenchAgents({ listHistory } = {}) {
     const role = label(thread.agentRole ?? spawn?.agent_role ?? spawn?.agent_type);
     const status = threadStatus(thread.status);
     if (parentThreadId || status) {
-      update(id, { parentThreadId, title, role, status, generic: true }, live, at);
+      const receivedAt=parentThreadId?timestamp(thread.createdAt):0;
+      update(id, { parentThreadId, title, role, status, generic: true, receivedAt }, live, at);
     }
     if (Array.isArray(thread.turns)) {
       for (const turn of thread.turns) {
         if (!Array.isArray(turn?.items)) continue;
-        for (const item of turn.items) recordItem(item, id, live, at);
+        for (const item of turn.items) recordItem(item,id,live,at,item.startedAtMs||timestamp(turn.startedAt));
       }
     }
   }
@@ -135,7 +164,7 @@ function createWorkbenchAgents({ listHistory } = {}) {
         break;
       case "item/started":
       case "item/completed":
-        recordItem(params.item, id, true, at);
+        recordItem(params.item,id,true,at,params.startedAtMs||params.completedAtMs||at,method==="item/completed");
         break;
       case "turn/started":
         update(id, { status: "running" }, true, at);
@@ -185,6 +214,7 @@ function createWorkbenchAgents({ listHistory } = {}) {
         role: label(row.agentRole),
         status: "unknown",
         updatedAt: timestamp(row.updatedAt),
+        receivedAt: Math.max(row.receivedAt||0,pendingInputs.get(keyFor(parentThreadId,id))||0),
       });
     }
     let liveAvailable = false;
@@ -200,6 +230,7 @@ function createWorkbenchAgents({ listHistory } = {}) {
         role: fromDisk?.role || record.role || "",
         status: record.status,
         updatedAt: Math.max(fromDisk?.updatedAt ?? 0, record.updatedAt),
+        receivedAt:Math.max(fromDisk?.receivedAt||0,record.receivedAt||0),
       });
     }
     const source = liveAvailable ? (historyAvailable ? "live+history" : "live")
@@ -207,7 +238,7 @@ function createWorkbenchAgents({ listHistory } = {}) {
     return {
       parentThreadId,
       agents: Array.from(agents.values()).sort((a, b) =>
-        Number(b.status === "running") - Number(a.status === "running") || b.updatedAt - a.updatedAt),
+        b.receivedAt-a.receivedAt || a.id.localeCompare(b.id)),
       source,
     };
   }

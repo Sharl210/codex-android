@@ -135,6 +135,7 @@ function createWorkbenchSessions({ codexDir, storageDir, normalizeWorkspace, isA
   const pinsPath = path.join(storageDir, "workbench-pins.json");
   const indexPath = path.join(codexDir, "session_index.jsonl");
   const headers = new Map();
+  const inbound = new Map();
   const recent = {};
   const full = {};
   let pinWrite = Promise.resolve();
@@ -277,17 +278,84 @@ function createWorkbenchSessions({ codexDir, storageDir, normalizeWorkspace, isA
     return null;
   }
 
+  // Index only the displayed family. Resume on a complete JSONL boundary after appends.
+  async function received(row){
+    const old=inbound.get(row.filename);
+    if(old?.mtime===row.updatedAt&&old.size===row.size)return old;
+    const file=await fsp.open(row.filename,NOFOLLOW_READ);
+    try{
+      const stat=await file.stat();
+      if(!stat.isFile())return null;
+      const resume=old&&old.ino===stat.ino&&old.size<stat.size;
+      const state={ino:stat.ino,mtime:stat.mtimeMs,size:stat.size,offset:resume?old.offset:0,
+        direct:resume?old.direct:0,created:resume?old.created:0,to:new Map(resume?old.to:[])};
+      let pieces=[];
+      if(state.offset<stat.size)for await(const chunk of file.createReadStream({start:state.offset,end:stat.size-1,autoClose:false})){
+        let pos=0,end;
+        while((end=chunk.indexOf(10,pos))!==-1){
+          const part=chunk.subarray(pos,end);
+          const line=pieces.length?Buffer.concat([...pieces,part]):part;
+          pieces=[];
+          state.offset+=line.length+1;
+          pos=end+1;
+          if(!/user_message|session_meta|collab_agent_(interaction|spawn)_end|sub_agent_activity|"role"\s*:\s*"user"/.test(line))continue;
+          let event;
+          try{event=JSON.parse(line);}catch{continue;}
+          const p=event?.payload;
+          const at=typeof event.timestamp==="number"?(event.timestamp<1e12?event.timestamp*1000:event.timestamp):Date.parse(event.timestamp);
+          if(!Number.isFinite(at)||at<=0||!p)continue;
+          if(event.type==="session_meta"&&sessionId(p.id)===row.id)state.created=at;
+          if(event.type==="event_msg"&&p.type==="user_message"||
+              event.type==="response_item"&&p.type==="message"&&p.role==="user"&&
+                !p.content?.some?.(part=>/^\s*<(?:subagent_notification|environment_context|turn_aborted|permissions instructions)\b/.test(part?.text))){
+            state.direct=Math.max(state.direct,at);
+          }
+          if(event.type!=="event_msg"||p.error||p.sender_thread_id&&sessionId(p.sender_thread_id)!==row.id)continue;
+          if(p.type==="collab_agent_interaction_end"||p.type==="collab_agent_spawn_end"||
+             p.type==="sub_agent_activity"&&["started","interacted"].includes(p.kind)){
+            const targets=Array.isArray(p.receiver_thread_ids)?p.receiver_thread_ids:[p.receiver_thread_id||p.new_thread_id||p.agent_thread_id];
+            for(const target of targets){
+              const id=sessionId(target);
+              if(id)state.to.set(id,Math.max(state.to.get(id)||0,at));
+            }
+          }
+        }
+        if(pos<chunk.length)pieces.push(chunk.subarray(pos));
+      }
+      inbound.set(row.filename,state);
+      return state;
+    }finally{await file.close();}
+  }
+
   async function listChildren(parentThreadId) {
     const normalized = sessionId(parentThreadId);
     if (!normalized) return [];
-    const state = await refresh();
+    const state = await refresh(true);
     const sessions = [];
     const rows = Array.from(state.rows.values());
+    if(!state.inboundPruned){
+      const keep=new Set(rows.map(r=>r.filename));
+      for(const file of inbound.keys())if(!keep.has(file))inbound.delete(file);
+      state.inboundPruned=true;
+    }
     for (let i = 0; i < rows.length; i += 12) {
       const batch = await Promise.all(rows.slice(i, i + 12).map((row) => readSession(row, state)));
       sessions.push(...batch.filter((session) => session?.parentThreadId === normalized));
     }
-    return sessions.sort((a, b) => a.updatedAt - b.updatedAt);
+    const lookup=async id=>{
+      const row=state.rows.get(id);
+      if(!row)return;
+      try{return await received(row);}
+      catch(error){if(!["ENOENT","ELOOP","ENOTDIR"].includes(error.code))throw error;}
+    };
+    const parent=sessions.length?await lookup(normalized):null;
+    for(let i=0;i<sessions.length;i+=12){
+      await Promise.all(sessions.slice(i,i+12).map(async session=>{
+        const input=await lookup(session.id);
+        session.receivedAt=Math.max(input?.direct||0,parent?.to.get(session.id)||0,input?.created||0);
+      }));
+    }
+    return sessions.sort((a,b)=>b.receivedAt-a.receivedAt||a.id.localeCompare(b.id));
   }
 
   async function invalidate(id, removed) {

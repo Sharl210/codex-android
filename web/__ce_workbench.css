@@ -106,30 +106,48 @@ html[dir="rtl"] .ce-wb-right { --ce-wb-slide: -1; }
 }
 .ce-wb-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 9px; }
 .ce-wb-background-detail-head .ce-wb-icon,.ce-wb-head .ce-wb-icon {width:44px;height:44px}
-.ce-wb-panel-tabs { display:flex; gap:4px; margin:4px 10px 8px; padding:3px; border-radius:14px; background:var(--ce-bg-hover,#8882) }
-.ce-wb-panel-tabs .ce-wb-tab { flex:1; min-width:0; min-height:44px; border-radius:11px; color:var(--ce-fg-secondary); font-weight:550 }
-.ce-wb-panel-tabs .ce-wb-tab[aria-selected=true] { background:var(--ce-bg-primary); color:var(--ce-fg-primary); box-shadow:0 1px 4px #0002 }
-.ce-wb-background-task { padding:12px; margin-bottom:10px; border:1px solid var(--ce-border,#8884); border-radius:15px; background:var(--ce-bg-primary) }
+.ce-wb-panel-tabs { flex:none; display:flex; gap:2px; margin:7px 10px 5px; padding:2px; border-radius:10px; background:var(--ce-bg-hover,#8882) }
+.ce-wb-panel-tabs .ce-wb-tab { position:relative; flex:1; min-width:0; min-height:29px; padding:3px 6px; border-radius:8px; color:var(--ce-fg-secondary); font-size:13px; font-weight:550 }
+.ce-wb-panel-tabs .ce-wb-tab::before { content:""; position:absolute; inset:-7px 0 -8px }
+.ce-wb-panel-tabs .ce-wb-tab[aria-selected=true] { background:var(--ce-bg-primary); color:var(--ce-fg-primary); box-shadow:0 1px 3px #0002 }
+.ce-wb-background-body { padding:5px 10px 10px }
+.ce-wb-background-task { padding:9px 10px; margin-bottom:6px; border:1px solid var(--ce-border,#8884); border-radius:12px; background:var(--ce-bg-primary) }
 .ce-wb-background-task-head,.ce-wb-background-actions,.ce-wb-background-detail-head { display:flex; align-items:center; gap:6px }
-.ce-wb-background-task-head strong,.ce-wb-background-detail-head strong { flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:15px; font-weight:600 }
+.ce-wb-background-task-head strong,.ce-wb-background-detail-head strong { flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:14px; font-weight:600 }
+.ce-wb-background-detail-head strong { font-size:15px }
 .ce-task-state,.ce-task-meta,.ce-task-footer { font-size:13px; color:var(--ce-fg-secondary); font-variant-numeric:tabular-nums }
-.ce-task-meta { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin:4px 0 10px }
-.ce-task-state::before { content:""; display:inline-block; width:7px; height:7px; margin-inline-end:5px; border-radius:50%; background:currentColor }
+.ce-task-meta { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.ce-wb-background-task :is(.ce-task-meta,.ce-task-state) { font-size:12px; white-space:nowrap }
+.ce-task-state::before { content:""; display:inline-block; width:6px; height:6px; margin-inline-end:5px; border-radius:50%; background:currentColor; vertical-align:2px }
 .ce-task-state[data-state="running"]::before {background:var(--ce-accent,#218b5e)}
 .ce-task-state[data-state="failed"]::before {background:#e45d4d}
 .ce-wb-background-command,.ce-wb-background-output { display:block; margin:0; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font:14px/1.5 ui-monospace,monospace; user-select:text; -webkit-user-select:text }
 .ce-wb-background-command { border-radius:9px; background:var(--ce-bg-secondary); padding:10px; direction:ltr; word-break:break-word }
-.ce-wb-background-task .ce-wb-background-command { display:-webkit-box; padding:0; border:10px solid var(--ce-bg-secondary); -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden }
-.ce-wb-background-body .ce-task-state { white-space:nowrap }
+.ce-wb-background-task .ce-wb-background-command { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:4px 7px; font-size:13px; border-radius:6px }
 .ce-wb-background-detail .ce-wb-icon:focus-visible,.ce-wb-head .ce-wb-icon:focus-visible { outline:2px solid var(--ce-accent); outline-offset:-4px; border-radius:14px }
-html[data-ce-theme="light"] .ce-wb-background-actions .ce-wb-task-stop,html[data-ce-theme="light"] .ce-task-error { color:#ba2d23 }
-.ce-wb-background-actions { justify-content:flex-end; margin:8px 0 -4px }
-.ce-wb-background-actions button,.ce-wb-background-detail-head button { min-height:44px; min-width:44px; padding:0 12px; font-weight:550; border-radius:12px }
-.ce-wb-background-actions .ce-wb-task-open { background:var(--ce-bg-hover,#8882) }
-.ce-wb-background-actions .ce-wb-task-stop,.ce-task-error { color:var(--vscode-errorForeground,#c53932) }
-dialog.ce-wb-background-detail { width:min(92vw,600px); max-width:calc(100vw - 24px); padding:0; border:1px solid var(--ce-border,#8884); border-radius:20px; background:var(--ce-bg-primary); box-shadow:0 18px 60px #0004; overflow:hidden }
-dialog.ce-wb-background-detail[open] { display:flex; flex-direction:column; height:min(76dvh,680px) }
-.ce-wb-background-detail::backdrop { background:#10131b66 }
+.ce-wb-background-actions { height:34px; gap:0; margin:0 0 4px; margin-inline-end:-10px }
+.ce-wb-background-actions .ce-task-meta { flex:1; min-width:0 }
+.ce-wb-background-actions .ce-wb-task-stop::before { content:""; display:block; width:12px; height:12px; border-radius:2px; background:#e51d28 }
+html[data-ce-theme="dark"] .ce-wb-background-actions .ce-wb-task-stop::before { background:#ff464d }
+.ce-wb-background-actions .ce-wb-task-open { color:var(--ce-fg-primary) }
+.ce-wb .ce-wb-background-actions button svg { width:20px; height:20px }
+.ce-wb .ce-wb-background-actions .ce-wb-icon { width:44px; height:44px; padding:0; border-radius:10px }
+.ce-task-error { color:var(--vscode-errorForeground,#c53932) }
+html[data-ce-theme="light"] .ce-task-error { color:#ba2d23 }
+dialog.ce-wb-background-detail,dialog.ce-wb-stop-confirm {
+  position:fixed; inset:0; margin:auto; box-sizing:border-box; max-width:calc(100vw - 24px);
+  max-height:calc(100dvh - 24px); padding:0; border:1px solid var(--ce-border,#8884);
+  border-radius:20px; background:var(--ce-bg-primary); color:var(--ce-fg-primary); box-shadow:0 18px 60px #0004;
+}
+dialog.ce-wb-background-detail[open] { display:flex; flex-direction:column; width:min(92vw,600px); height:min(76vh,680px); height:min(76dvh,680px); overflow:hidden }
+.ce-wb-background-detail::backdrop,.ce-wb-stop-confirm::backdrop { background:#10131b66 }
+dialog.ce-wb-stop-confirm { width:min(350px,calc(100vw - 36px)); height:fit-content; padding:18px; overflow:auto; overscroll-behavior:contain }
+.ce-wb-stop-confirm h2 { margin:0 0 4px; font-size:17px; font-weight:600 }
+.ce-wb-stop-confirm .ce-wb-background-command { margin:12px 0 16px; max-height:28dvh; font-size:13px }
+.ce-stop-actions { display:flex; gap:10px }
+.ce-stop-actions button { flex:1; min-width:0; min-height:44px; padding:0 8px; border-radius:12px; font-weight:550; background:var(--ce-bg-hover,#8882) }
+.ce-stop-actions .ce-wb-stop-apply { background:#c72e35; color:#fff }
+.ce-stop-actions .ce-wb-stop-apply:is(:active,:hover) { background:#aa242a }
 .ce-wb-background-detail-head { padding:6px 8px 6px 16px }
 .ce-wb-background-detail .ce-wb-background-command { margin:0 14px; flex:none; max-height:min(calc(9em + 20px),25dvh); overscroll-behavior:contain }
 .ce-wb-background-output { font-size:clamp(14px,1.9vw,16px); direction:ltr; flex:1; min-height:0; padding:14px 16px; overscroll-behavior:contain; overflow-anchor:none; line-height:1.6 }

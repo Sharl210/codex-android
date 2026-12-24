@@ -1223,7 +1223,7 @@
       }
     }
 
-    let outputDialog=null;
+    let taskDialog=null;
     function refreshTasks(){
       return agentPanelTab==="background"?pollBackgroundTasks():pollAgents();
     }
@@ -1264,20 +1264,20 @@
             const meta=element("span","ce-task-meta",(t.environment==="ssh"?(t.target||t.host)+" · ":"")+t.id.slice(0,8));
             meta.title=t.id;
             const actions=element("div","ce-wb-background-actions");
-            const detail=button(zhTasks?"查看输出":"View output",()=>showBackgroundDetail(item.task),null,"task-open");
-            const stop=button(zhTasks?"停止":"Stop",async()=>{
-              if(stop.disabled)return;
-              stop.disabled=true;
-              try{item.apply(await api("background-tasks",{id:t.id,action:"cancel"}));}
-              catch{stop.disabled=false;notify(zhTasks?"未能停止，请核对任务状态":"Could not stop task");}
-            },null,"task-stop");
-            actions.append(stop,detail);
-            row.append(head,meta,command,actions);
+            const detail=button(zhTasks?"查看输出":"View output",()=>showBackgroundDetail(item.task),"terminal","icon");
+            detail.classList.add("ce-wb-task-open");
+            detail.setAttribute("aria-haspopup","dialog");
+            const stop=button(zhTasks?"停止任务":"Stop task",()=>confirmStop(item),null,"icon");
+            stop.classList.add("ce-wb-task-stop");
+            stop.setAttribute("aria-haspopup","dialog");
+            actions.append(meta,stop,detail);
+            row.append(head,actions,command);
             item={row,apply(task){
               this.task=task;
               state.textContent=taskStatus(task);
               state.dataset.state=task.unavailable?"unknown":task.exitCode&&task.state==="exited"?"failed":task.state;
-              stop.hidden=endedTask(task);stop.disabled=task.state==="stopping"||task.unavailable;
+              stop.hidden=endedTask(task);
+              stop.disabled=!!this.cancelling||task.state==="stopping"||task.unavailable;
             }};
             taskRows.set(t.id,item);
           }
@@ -1288,9 +1288,57 @@
         if(backgroundRequest===pending){taskRows.clear();backgroundBody.replaceChildren();note(backgroundBody,error);}
       }finally{if(backgroundRequest===pending)backgroundRequest=null;}
     }
+    function presentTaskDialog(dialog){
+      taskDialog=dialog;
+      dialog.addEventListener("click",e=>{
+        if(e.target!==dialog)return;
+        const r=dialog.getBoundingClientRect();
+        if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close();
+      });
+      dialog.addEventListener("close",()=>{
+        dialog.remove();
+        if(taskDialog===dialog)taskDialog=null;
+      },{once:true});
+      document.body.append(dialog);
+      dialog.showModal();
+    }
+    function confirmStop(item){
+      if(taskDialog?.open||item.cancelling)return;
+      const {id,command}=item.task;
+      const dialog=element("dialog","ce-wb ce-wb-stop-confirm");
+      const heading=element("h2","",zhTasks?"停止这个任务？":"Stop this task?");
+      heading.id="ce-stop-heading";
+      dialog.setAttribute("aria-labelledby",heading.id);
+      const context=element("div","ce-task-meta",taskTitle(item.task)+" · "+id.slice(0,8));
+      const preview=element("code","ce-wb-background-command",command);
+      preview.id="ce-stop-command";
+      dialog.setAttribute("aria-describedby",preview.id);
+      const actions=element("div","ce-stop-actions");
+      const cancel=button(zhTasks?"取消":"Cancel",()=>dialog.close(),null,"stop-cancel");
+      cancel.autofocus=true;
+      const confirm=button(zhTasks?"停止任务":"Stop task",async()=>{
+        if(!dialog.open||item.cancelling)return;
+        dialog.close();
+        if(taskRows.get(id)!==item||endedTask(item.task)||item.task.state==="stopping"||item.task.unavailable)return;
+        item.cancelling=true;
+        item.apply(item.task);
+        try{
+          const result=await api("background-tasks",{id,action:"cancel"});
+          if(!endedTask(item.task))item.apply(result);
+        }catch{
+          notify(zhTasks?"未能停止，请核对任务状态":"Could not stop task");
+        }finally{
+          item.cancelling=false;
+          item.apply(item.task);
+        }
+      },null,"stop-apply");
+      actions.append(cancel,confirm);
+      dialog.append(heading,context,preview,actions);
+      presentTaskDialog(dialog);
+    }
     function showBackgroundDetail(task){
-      if(outputDialog?.open)return;
-      const dialog=outputDialog=element("dialog","ce-wb ce-wb-background-detail");
+      if(taskDialog?.open)return;
+      const dialog=element("dialog","ce-wb ce-wb-background-detail");
       const head=element("div","ce-wb-background-detail-head");
       const title=element("strong","",taskTitle(task));
       title.id="ce-task-heading";
@@ -1306,16 +1354,10 @@
       dialog.append(head,command,output,status);
       let timer,cursor,omitted=false,characters=0;
       const controller=new AbortController();
-      dialog.addEventListener("click",e=>{
-        if(e.target!==dialog)return;
-        const r=dialog.getBoundingClientRect();
-        if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close();
-      });
       dialog.addEventListener("close",()=>{
-        clearTimeout(timer);controller.abort();dialog.remove();
-        if(outputDialog===dialog)outputDialog=null;
-      });
-      document.body.append(dialog);dialog.showModal();
+        clearTimeout(timer);controller.abort();
+      },{once:true});
+      presentTaskDialog(dialog);
       async function read(){
         if(!dialog.open)return;
         let wait=320;
@@ -1707,7 +1749,7 @@
         setTool("chat");
         return;
       }
-      if(event.key==="Escape"&&outputDialog?.open){event.preventDefault();outputDialog.close();return;}
+      if(event.key==="Escape"&&taskDialog?.open){event.preventDefault();taskDialog.close();return;}
       if (event.key !== "Escape" || event.defaultPrevented || modalOpen() || document.querySelector(".ce-fx-confirm[open],.ce-fx-menu[open]") || wide.matches || !drawer) return;
       if (!chatActions.cancel()) closeDrawer();
       event.preventDefault();
@@ -1734,7 +1776,7 @@
         return true;
       },
       closeIfOpen() {
-        if(outputDialog?.open){outputDialog.close();return true;}
+        if(taskDialog?.open){taskDialog.close();return true;}
         if (!drawer) return false;
         return closeDrawer();
       },
@@ -1742,7 +1784,7 @@
       onRoute,
       cancelExit:explorer.cancelExit,
       systemBack() {
-        if(outputDialog?.open){outputDialog.close();return true;}
+        if(taskDialog?.open){taskDialog.close();return true;}
         if (chatActions.cancel()) return;
         if (drawer || rightView) {
           if (rightView === "tools" && tool) {
@@ -1767,8 +1809,8 @@
         return "home";
       },
       onBack() {
-        if(outputDialog?.open){
-          outputDialog.close();
+        if(taskDialog?.open){
+          taskDialog.close();
           if(backEntry)options.pushBack();
           return true;
         }

@@ -112,6 +112,10 @@ public final class TerminalTest {
         }
         ok(bash.waitFor()==0&&trackedCommand.done&&second.done);
         ok(screen.toString("UTF-8").equals("hello\n/tmp:hello\n"));
+        long start=tracked.summary().getLong("startedAt");
+        ok(start>0&&follow.summary().getLong("startedAt")>=start);
+        tracked.markStart();
+        ok(tracked.summary().getLong("startedAt")==start);
         JSONObject trackedArgs=new JSONObject().put("job",tracked.id()).put("monitor",true);
         ok(RemoteJob.invoke(null,resultQuery,trackedArgs).getString("stdout").equals("hello\n"));
         trackedArgs.remove("monitor");

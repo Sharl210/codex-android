@@ -653,3 +653,56 @@ test("single completed turn seeds a new local side chat once without a saved for
     assert.equal((await snapshot("parent",bridge,true)).seed,undefined);
   }
 });
+
+test("agent rank uses only incoming user and parent messages, including restored history",async t=>{
+  const dir=fs.mkdtempSync(path.join(require("node:os").tmpdir(),"ce-agent-order-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const {randomUUID}=require("node:crypto"),parent=randomUUID(),a=randomUUID(),b=randomUUID();
+  const sessions=path.join(dir,"sessions");
+  fs.mkdirSync(sessions);
+  const file=id=>path.join(sessions,"rollout-2026-01-01-"+id+".jsonl");
+  const row=(type,payload,time)=>JSON.stringify({type,payload,timestamp:time})+"\n";
+  for(const id of [parent,a,b]){
+    const source=id===parent?"cli":{subagent:{thread_spawn:{parent_thread_id:parent,agent_nickname:id}}};
+    fs.writeFileSync(file(id),row("session_meta",{id,cwd:dir,source},1)+
+      row("event_msg",{type:"user_message",message:"task"},id===a?10:20)+
+      row("event_msg",{type:"agent_message",message:"own reply"},id===a?300:50));
+  }
+  const ctx=require("../core/host/workbench-sessions.cjs").createWorkbenchSessions({
+    codexDir:dir,storageDir:dir,normalizeWorkspace:v=>v,isAllowedWorkspace:()=>true
+  });
+  const host=require("../core/host/workbench-agents.cjs").createWorkbenchAgents({listHistory:id=>ctx.listChildren(id)});
+  const ids=async()=> (await host.list(parent)).agents.map(e=>e.id);
+  assert.deepEqual(await ids(),[b,a]);
+  fs.appendFileSync(file(a),row("response_item",{type:"message",role:"user",content:[{text:"<subagent_notification>done</subagent_notification>"}]},56));
+  await ctx.invalidate(parent);
+  assert.deepEqual(await ids(),[b,a]);
+  const input=row("event_msg",{type:"collab_agent_interaction_end",sender_thread_id:parent,receiver_thread_id:a},30);
+  fs.appendFileSync(file(parent),input.slice(0,20));
+  await ctx.invalidate(parent);
+  assert.deepEqual(await ids(),[b,a]);
+  fs.appendFileSync(file(parent),input.slice(20));
+  await ctx.invalidate(parent);
+  assert.deepEqual(await ids(),[a,b]);
+  const event=(method,threadId,params)=>host.observePanelMessage({type:"mcp-notification",hostId:"local",method,params:{threadId,...params}});
+  for(const id of [a,b])event("thread/started",id,{thread:{id,parentThreadId:parent,createdAt:1}});
+  event("turn/started",b,{});
+  event("item/completed",b,{item:{type:"agentMessage"}});
+  event("thread/name/updated",b,{threadName:"new title"});
+  assert.deepEqual(await ids(),[a,b]);
+  event("item/started",b,{startedAtMs:40000,item:{type:"userMessage",id:"u1"}});
+  assert.deepEqual(await ids(),[b,a]);
+  const parentTool=(tool,status,completedAtMs,child)=>event("item/completed",parent,{completedAtMs,
+    item:{type:"collabAgentToolCall",tool,status,senderThreadId:parent,receiverThreadIds:[child]}});
+  parentTool("sendMessage","completed",49000,randomUUID());
+  parentTool("wait","completed",50000,a);
+  parentTool("sendMessage","failed",51000,a);
+  assert.deepEqual(await ids(),[b,a]);
+  parentTool("followupTask","completed",52000,a);
+  event("item/completed",b,{completedAtMs:53000,item:{type:"userMessage",id:"u1"}});
+  assert.deepEqual(await ids(),[a,b]);
+  parentTool("sendInput","completed",54000,b);
+  assert.deepEqual(await ids(),[b,a]);
+  parentTool("sendMessage","completed",55000,a);
+  assert.deepEqual(await ids(),[a,b]);
+});

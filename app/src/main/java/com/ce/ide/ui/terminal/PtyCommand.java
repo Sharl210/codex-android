@@ -55,6 +55,7 @@ final class PtyCommand {
             String status=new String(data,i+n,end-i-n,StandardCharsets.US_ASCII);
             if(!capturing&&status.equals("start")){
                 emit(data,start,i,display);
+                job.markStart();
                 capturing=true;
             }else if(capturing&&status.matches("[0-9]{1,3}")){
                 emit(data,start,i,display);

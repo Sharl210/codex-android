@@ -30,7 +30,7 @@ final class RemoteJob {
     private volatile boolean revoked;
     private volatile Process localProcess;
     private volatile Ssh.Stream sshStream;
-    private long revision;
+    private long revision,startedAt;
     private static final AtomicLong commandSequence=new AtomicLong();
     private RemoteJob(JSONObject source,JSONObject args)throws Exception {
         host=args.getString("host");
@@ -67,7 +67,11 @@ final class RemoteJob {
         }
         if(live()&&tab==0)new Thread(()->{try{stop();}catch(IOException|JSONException ignored){}},"CeJobCleanup").start();
     }
+    synchronized void markStart(){
+        if(startedAt==0)startedAt=System.currentTimeMillis();
+    }
     synchronized void started(Interrupt action){
+        if(tab==0)markStart();
         interrupt=action;
         state="running";signal();
     }
@@ -201,6 +205,7 @@ final class RemoteJob {
         JSONObject result=new JSONObject().put("job",job).put("state",state).put("host",host)
             .put("environment",environment).put("mode",tab>0?"persistent":"one-shot").put("command",command)
             .put("commandSequence",sequence).put("commandState",commandState);
+        if(startedAt>0)result.put("startedAt",startedAt);
         if(tab>0)result.put("tab",tab).put("instance",instance).put("target",target);
         if(exit>=0)result.put("exitCode",exit);
         return result;

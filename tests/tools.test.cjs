@@ -445,3 +445,16 @@ test("missed completion is attached only to the next acknowledged turn of its ow
   host.observe({type:"mcp-notification",method:"turn/started",params:{threadId:"origin",turn:{id:"active"}}});
   assert(!next("origin").includes("后台任务 missed"));
 });
+
+test("job ordering follows execution start, including a delayed background promotion",async()=>{
+  const host=require("../core/host/terminal.cjs")({send:async req=>{
+    if(req.verb==="status")return {state:req.args.job==="early"?"running":"exited"};
+    return {job:req.args.command,state:"running",startedAt:req.args.command==="early"?1000:2000};
+  }});
+  const call=(command,execution)=>host.call({name:"terminal_device_exec",arguments:{command,execution,timeoutSeconds:1}},
+    {threadId:"origin",owner:"A",workspace:"/work",validate:()=>true,budget:2048});
+  const early=call("early","blocking");
+  await call("later","background");
+  assert((await early).autoBackground);
+  assert.deepEqual(host.backgroundTasks().map(t=>t.id),["later","early"]);
+});
