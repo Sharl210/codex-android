@@ -1,0 +1,119 @@
+"use strict";
+const test=require("node:test");
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const path=require("node:path");
+const {JSDOM}=require("jsdom");
+const {randomUUID}=require("node:crypto");
+const read=name=>fs.readFileSync(path.join(__dirname,"..",name),"utf8");
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+
+test("terminal receipts use a single per-thread feed, never a user bubble or a duplicate segment",async t=>{
+  const {window:w}=new JSDOM('<html lang="zh"><body><div id="root"></div></body></html>',{
+    runScripts:"outside-only",pretendToBeVisual:true,url:"https://localhost"
+  });
+  global.window=w;global.document=w.document;
+  const React=require("react");
+  const {flushSync}=require("react-dom");
+  const root=require("react-dom/client").createRoot(document.getElementById("root"));
+  t.after(async()=>{root.unmount();await pause(5);w.close();});
+  w.eval(read("web/__ce_workbench.js"));
+  const thread=randomUUID(),other=randomUUID();
+  const requests=[];
+  const row={turnId:"a",id:randomUUID(),finishedAt:Date.now(),environment:"ssh",state:"exited",exitCode:17,available:true};
+  let rows=[row],hold;
+  w.fetch=async url=>{
+    requests.push(url);
+    const snapshot=rows;
+    if(hold)await hold;
+    return {ok:true,json:async()=>({events:snapshot})};
+  };
+  const original="终端后台任务 "+row.id+" 已结束，状态 exited，退出码 17。按需用 terminal_result 查询原任务，不要重跑。";
+  const turn=(id,turnId,extras,content)=>w.__ceTaskTurn(React,{conversationId:id,turnId,includeTranscriptTurnExtras:extras},content);
+  const render=id=>flushSync(()=>root.render(React.createElement("main",null,
+    turn(id,"a",false,React.createElement("div",{"data-user-message-bubble":""},original)),
+    turn(id,"a",true,"Original tool output"),turn(id,"b",true,"Second turn"))));
+  const all=q=>Array.from(document.querySelectorAll(q));
+  const event=()=>w.dispatchEvent(new w.CustomEvent("ce:host-event",{detail:{__ce_host_event:"terminal_events"}}));
+  async function until(fn){
+    for(let i=0;i<100&&!fn();i++)await pause(10);
+    assert(fn());
+  }
+  render(thread);
+  await until(()=>all("details").length===1);
+  assert.equal(requests.length,1);
+  assert(requests[0].endsWith("threadId="+thread));
+  assert.equal(all("[data-user-message-bubble]")[0].textContent,original);
+  const box=all(".ce-receipt")[0];
+  assert.match(box.textContent,/注入中/);
+  assert.match(box.textContent,/退出码 17/);
+  assert.equal(box.closest("[data-user-message-bubble]"),null);
+  box.querySelector("summary").click();
+  assert(box.open);
+  let output;
+  w.__ceReceiptOutput=id=>{output=id;};
+  box.querySelector("button").click();
+  assert.equal(output,row.id);
+  rows=[{...row,notified:true},{...row,id:randomUUID(),state:"cancelled",notified:false,available:false}];
+  event();event();
+  await until(()=>all("details").length===2);
+  assert.match(box.textContent,/已注入 AI/);
+  assert(box.open);
+  assert.match(all("details")[1].textContent,/待补送/);
+  assert.equal(all("details button").length,1);
+  assert.equal(all("[data-user-message-bubble]").length,1);
+  let release;
+  hold=new Promise(resolve=>{release=resolve;});
+  event();
+  hold=null;rows=[];render(other);release();
+  await pause(30);
+  assert.equal(all("details").length,0);
+  rows=[{...row,notified:true}];
+  w.dispatchEvent(new w.Event("ce:host-connected"));
+  await until(()=>all("details").length===1);
+  assert(requests.at(-1).endsWith("threadId="+other));
+  assert.equal(w.__ceTaskTurn(React,{hostId:"remote",conversationId:thread,turnId:"a"},"x"),"x");
+
+  let count=0;
+  const submit=async()=>{count++;await pause(25);};
+  const send=()=>w.__ceSubmitEdit(thread,"a","edit",submit);
+  const p=send();
+  assert.equal(send(),p);
+  await assert.rejects(w.__ceSubmitEdit(thread,"a","new",submit),/pending/);
+  await p;
+  assert.equal(count,1);
+  await assert.rejects(w.__ceSubmitEdit(thread,"a","edit",async()=>{throw Error("offline");}));
+  await send();
+  assert.equal(count,2);
+});
+
+test("Android edit restores dropped subscriptions, checks stop with the server and rejects drift",async()=>{
+  const source=read("build/tools/patch_mobile_controls.py");
+  const block=name=>source.split(name+' = br"""')[1].split('"""')[0];
+  const run=new Function("globalThis","e","eq","r","s","i",
+    "return (async()=>{"+block("EDIT_RESUME")+"const S=eq.t(e.getConversation(r));"+block("EDIT_CHECK")+"return p;})()");
+  let rows=[{turnId:"a",status:"interrupted"}],active=false,latest={id:"a",status:"interrupted"};
+  const manager={getHostId:()=>"local",getConversation:()=>({rows,cwd:"/project"}),needsResume:()=>!active,
+    hasLocalHistorySubscription:()=>active,resumeConversationForExecution:async opts=>{
+      assert.deepEqual(opts.workspaceRoots,["/project"]);
+      active=true;return {status:"ready"};
+    },sendRequest:async(method,params)=>{
+      assert.equal(method,"thread/turns/list");assert.equal(params.sortDirection,"desc");
+      return {data:[latest]};
+    }};
+  const send=()=>run({__CE_WORKBENCH_ENABLED__:true},manager,{t:c=>c.rows,h:c=>c.rows[0]},"thread",{turnId:"a"});
+  assert.equal(await send(),rows[0]);
+  assert(active);
+  latest={id:"b",status:"completed"};
+  await assert.rejects(send(),/history changed/);
+  latest={id:"a",status:"inProgress"};
+  await assert.rejects(send(),/still running/);
+  const pending=send();
+  setTimeout(()=>{latest.status="interrupted";},20);
+  assert.equal(await pending,rows[0]);
+  rows[0].status="inProgress";
+  assert.equal(await send(),rows[0]);
+  active=false;
+  manager.resumeConversationForExecution=async()=>({status:"not-ready"});
+  await assert.rejects(send(),/reconnect/);
+});

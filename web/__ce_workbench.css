@@ -670,3 +670,32 @@ html[data-ce-theme=light] .ce-linux .ce-linux-reset { color:#bf2424; }
 .ce-linux-refresh:active { background:#8882; }
 .ce-linux-refresh:focus-visible { outline:2px solid currentColor; outline-offset:-5px; }
 .ce-linux-refresh:disabled { opacity:.35; cursor:default; }
+
+.ce-receipts {
+  display:grid; min-width:0; margin-block:4px 8px; color:var(--ce-fg-secondary);
+  font-size:13px; line-height:1.5; font-variant-numeric:tabular-nums;
+}
+.ce-receipt { min-width:0; }
+.ce-receipt > summary {
+  display:flex; align-items:center; flex-wrap:wrap; gap:3px 9px;
+  min-height:40px; width:fit-content; max-width:100%; cursor:pointer;
+  list-style:none; border-radius:8px; text-align:start; touch-action:manipulation;
+}
+.ce-receipt > summary::-webkit-details-marker {display:none;}
+.ce-receipt > summary:active {background:var(--ce-bg-active);}
+.ce-receipt > summary svg {
+  width:16px; height:16px; fill:none; stroke:currentColor;
+  stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round;
+}
+.ce-receipt[open] > summary svg:last-child {transform:rotate(180deg);}
+.ce-receipt .ce-delivery {font-size:12px;color:light-dark(#087355,#70d9b8);}
+.ce-receipt .ce-delivery[data-pending=true] {color:inherit;}
+.ce-receipt-meta {
+  padding-inline-start:16px; margin:0 0 6px 7px; border-inline-start:2px solid var(--ce-border);
+  display:grid; gap:3px; overflow-wrap:anywhere; font-size:12px;
+}
+.ce-receipt-meta code {font:12px/1.5 monospace; color:var(--ce-fg-primary); background:none; padding:0;}
+.ce-receipt-meta button {
+  justify-self:start; min-height:40px; border:none; padding:0; color:var(--ce-fg-primary);
+  background:transparent; font:inherit; font-weight:500; cursor:pointer;
+}

@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.44.md">本次更新</a>
+    <a href="docs/releases/v26.51215.45.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -60,10 +60,10 @@
 
 </details>
 
-## ✨ v26.51215.44
+## ✨ v26.51215.45
 
-- **紧凑侧栏**　子代理和后台任务切换栏更薄。任务 ID 右侧的红色方块用于停止，点击后需要确认。终端图标打开居中的实时输出窗口。
-- **最新交办优先**　子代理按最后收到用户或父代理消息的时间排列，后台任务按命令开始时间排列。回复、输出刷新和完成状态不影响顺序。
+- **后台任务回执**　任务结束后，原对话会显示一行可展开的回执。任务结果和 AI 接收状态分别显示，方便区分「命令失败」和「通知未送达」。
+- **停止后编辑**　手动停止重连中的回复后，可在原消息上修改并重发。保留此前的对话，替换所选消息及后续内容。
 
 ## 终端与任务
 

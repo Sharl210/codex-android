@@ -20,7 +20,8 @@ async function main(deferStart,readOnly=false) {
   const home=fs.mkdtempSync(path.join(require("node:os").tmpdir(),"ce-test-"));
   const requests=[],notifications=[],sent=[],acted=[],contexts=[];
   const delivered=[];
-  let allowCompletion=false;
+  let allowCompletion=false,reconnect=false,attempts=0;
+  const userMessages=[];
   const requestCore=async(method,params)=>{
     const ack=await rpc(method,params);
     delivered.push({method,params});
@@ -60,6 +61,16 @@ async function main(deferStart,readOnly=false) {
       contexts.push(JSON.stringify(input.input));
       sent.push(names);
       console.log("model turn",number,names.filter(n=>/terminal|automations/.test(n)));
+      if(reconnect){
+        attempts++;
+        res.writeHead(503,{"Content-Type":"application/json"});
+        res.end('{"error":{"message":"temporary error"}}');
+        return;
+      }
+      if(number===2&&!deferStart&&!readOnly){
+        allowCompletion=true;
+        for(let i=0;i<100&&!delivered.length;i++)await new Promise(resolve=>setTimeout(resolve,50));
+      }
       const emit=event=>res.write("event: "+event.type+"\ndata: "+JSON.stringify(event)+"\n\n");
       res.writeHead(200,{"Content-Type":"text/event-stream"});
       const response={id:"resp_"+number,object:"response",model:"gpt-5.4",status:"in_progress",output:[]};
@@ -102,7 +113,9 @@ async function main(deferStart,readOnly=false) {
     if(msg.method&&msg.id!=null){write({id:msg.id,error:{code:-32601,message:"unsupported"}});return;}
     if(msg.id!=null){pending.get(msg.id)?.(msg);pending.delete(msg.id);return;}
     if(msg.method==="item/started"||msg.method==="item/completed"){
-      const i=msg.params.item;notifications.push([msg.method,i.type,i.server,i.tool,i.id]);
+      const i=msg.params.item;
+      if(msg.method==="item/started"&&i.type==="userMessage")userMessages.push(i.content[0].text);
+      notifications.push([msg.method,i.type,i.server,i.tool,i.id]);
     }
     const event={type:"mcp-notification",...msg};
     registry.get("android_terminal").observe(event);
@@ -119,7 +132,7 @@ async function main(deferStart,readOnly=false) {
     const thread=(await rpc("thread/start",{cwd:home,approvalPolicy:"never",sandbox:readOnly?"read-only":"danger-full-access"})).thread;
     const status=await rpc("mcpServerStatus/list");
     console.log(status.data.map(s=>[s.name,Object.keys(s.tools||{}).length]));
-    await rpc("turn/start",{threadId:thread.id,input:[{type:"text",text:"List attached terminals.",text_elements:[]}]});
+    const initial=await rpc("turn/start",{threadId:thread.id,input:[{type:"text",text:"List attached terminals.",text_elements:[]}]});
     await done;
     assert.match(contexts[0],/terminal_linux_sandbox_exec/);
     assert.match(contexts[0],/Linux 沙盒/);
@@ -128,9 +141,20 @@ async function main(deferStart,readOnly=false) {
       for(let i=0;i<100&&delivered.length<2;i++)await new Promise(resolve=>setTimeout(resolve,50));
       assert.equal(delivered.length,2,"app-server did not acknowledge both background completions");
       assert(delivered.every(d=>d.method==="thread/inject_items"&&d.params.threadId===thread.id));
+      assert.deepEqual(userMessages,["List attached terminals."]);
+      const rows=registry.get("android_terminal").terminalEvents(thread.id);
+      assert.equal(rows.length,2);
+      assert(rows.every(row=>row.turnId===initial.turn.id&&row.notified));
+      if(!deferStart){
+        const during=JSON.parse(contexts[3]);
+        assert(during.some(m=>m.role==="developer"&&m.content.some(c=>c.text?.includes("终端后台任务 fixture-2 已结束"))));
+        assert(during.some(m=>m.type==="function_call_output"&&m.call_id==="call_test3"));
+        console.log("in-flight developer receipt and tool output preserved");
+      }
       const followup=new Promise(resolve=>{finished=resolve;});
       await rpc("turn/start",{threadId:thread.id,input:[{type:"text",text:"Review finished jobs.",text_elements:[]}]});
       await followup;
+      assert.deepEqual(userMessages,["List attached terminals.","Review finished jobs."]);
       const notices=JSON.parse(contexts.at(-1)).filter(m=>m.role==="developer").flatMap(m=>m.content.map(c=>c.text));
       for(const job of ["fixture-2","fixture-4"])assert.equal(notices.filter(s=>s?.includes("终端后台任务 "+job+" 已结束")).length,1);
       console.log("app-server delivered both completion notices to the originating model context");
@@ -146,6 +170,28 @@ async function main(deferStart,readOnly=false) {
       assert(messages.some(m=>m.role==="developer" && m.content.some(c=>c.text?.includes("独立的用户空间")&&c.text.includes("terminal_linux_sandbox_open"))));
       assert.equal(messages.at(-1).content[0].text,text);
       console.log("regenerated turn includes on-device Debian context");
+      const threadId=thread.id;
+      reconnect=true;
+      const stop=new Promise(resolve=>{finished=resolve;});
+      const before=await rpc("turn/start",{threadId,input:[{type:"text",text:"Original before stop",text_elements:[]}]});
+      for(let i=0;i<150&&attempts<2;i++)await new Promise(resolve=>setTimeout(resolve,20));
+      assert(attempts>=2);
+      await rpc("turn/interrupt",{threadId,turnId:before.turn.id});
+      await stop;
+      reconnect=false;
+      const list=async()=> (await rpc("thread/turns/list",{threadId,limit:10,sortDirection:"desc",itemsView:"summary"})).data;
+      const old=await list();
+      assert.equal(old[0].status,"interrupted");
+      assert.equal(old[0].id,before.turn.id);
+      await rpc("thread/revert",{threadId,beforeTurnId:before.turn.id});
+      const revised=new Promise(resolve=>{finished=resolve;});
+      const updated=await rpc("turn/start",{threadId,input:[{type:"text",text:"Edited after stop",text_elements:[]}]});
+      await revised;
+      assert.deepEqual((await list()).map(t=>t.id),[updated.turn.id,...old.slice(1).map(t=>t.id)]);
+      assert(!contexts.at(-1).includes("Original before stop"));
+      assert(contexts.at(-1).includes("Edited after stop"));
+      assert(contexts.at(-1).includes(text));
+      console.log("provider retry, manual stop, revert, resend and original prefix verified");
     }
     const parent=thread.id;
     const latest=(await rpc("thread/turns/list",{threadId:parent,limit:1,sortDirection:"desc",itemsView:"full"})).data[0];

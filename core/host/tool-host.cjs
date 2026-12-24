@@ -114,7 +114,7 @@ function createToolHost({registry,session,accountId,monitor,startTimeoutMs=1500}
     if(method==="item/started" && item?.type==="mcpToolCall" && registry.has(item.server)) {
       // A started event is for correlation only. A real authorized tools/call request is required.
       const key=id+":"+item.id;
-      if(!calls.has(key))calls.set(key,{service:item.server,tool:item.tool,owner:accountId()});
+      if(!calls.has(key))calls.set(key,{service:item.server,tool:item.tool,turnId:params.turnId,owner:accountId()});
       waiting.get(key)?.(calls.get(key));
     }
     if(method==="item/completed") {
@@ -167,7 +167,7 @@ function createToolHost({registry,session,accountId,monitor,startTimeoutMs=1500}
     let actual=0;
     const result=Promise.resolve().then(()=>{
       if(!validate())throw Error("Request expired");
-      return entry.call(params,{threadId,workspace,callId,owner,validate,budget});
+      return entry.call(params,{threadId,turnId:active.turnId,workspace,callId,owner,validate,budget});
     }).then(out=>{
       if(service==="android_terminal"&&!manual)actual=["text","stdout","stderr","errorPreview"].reduce((n,k)=>n+Buffer.byteLength(out[k]||""),0);
       return out;

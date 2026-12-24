@@ -98,6 +98,97 @@
     return match && UUID.test(match[1]) ? match[1].toLowerCase() : null;
   };
 
+  const feeds=new Map();
+  function refreshReceipts(feed){
+    if(feed.loading){feed.dirty=true;return;}
+    feed.loading=true;
+    clearTimeout(feed.retry);
+    api("terminal-events?threadId="+encodeURIComponent(feed.id)).then(({events})=>{
+      if(feeds.get(feed.id)!==feed||feed.dirty)return;
+      const byTurn=new Map();
+      for(const row of events){
+        if(!byTurn.has(row.turnId))byTurn.set(row.turnId,[]);
+        byTurn.get(row.turnId).push(row);
+      }
+      feed.rows=byTurn;
+      for(const [turn,handlers] of feed.listeners)for(const send of handlers)send(byTurn.get(turn));
+    }).catch(()=>{
+      if(feeds.get(feed.id)===feed)feed.retry=setTimeout(()=>refreshReceipts(feed),3000);
+    }).finally(()=>{
+      feed.loading=false;
+      if(feed.dirty&&feeds.get(feed.id)===feed){feed.dirty=false;refreshReceipts(feed);}
+    });
+  }
+  const refreshAll=()=>feeds.forEach(refreshReceipts);
+  window.addEventListener("ce:host-connected",refreshAll);
+  window.addEventListener("ce:host-event",event=>{
+    if(event.detail?.__ce_host_event==="terminal_events")refreshAll();
+  });
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)refreshAll();});
+
+  function TerminalReceipts({react,thread,turn}){
+    const [rows,setRows]=react.useState();
+    react.useEffect(()=>{
+      let feed=feeds.get(thread);
+      if(!feed){
+        feed={id:thread,listeners:new Map(),rows:new Map()};
+        feeds.set(thread,feed);
+        refreshReceipts(feed);
+      }
+      if(!feed.listeners.has(turn))feed.listeners.set(turn,new Set());
+      const listeners=feed.listeners.get(turn);
+      listeners.add(setRows);
+      setRows(feed.rows.get(turn));
+      return ()=>{
+        listeners.delete(setRows);
+        if(!listeners.size)feed.listeners.delete(turn);
+        if(!feed.listeners.size){clearTimeout(feed.retry);feeds.delete(thread);}
+      };
+    },[thread,turn]);
+    if(!rows?.length)return null;
+    const h=react.createElement,zh=/^zh/i.test(document.documentElement.lang);
+    return h("div",{className:"ce-receipts","data-markdown-copy":"exclude"},rows.map(row=>{
+      const {id,environment,state,exitCode,notified}=row;
+      const env={device:zh?"真机":"Device","device-root":"Root","linux-sandbox":"Linux",ssh:"SSH"}[environment]||(zh?"终端":"Terminal");
+      const failed=state==="failed"||state==="exited"&&!!exitCode;
+      const result=failed?(zh?"失败":"Failed"):state==="cancelled"?(zh?"已停止":"Stopped"):
+        state==="exited"?(zh?"已完成":"Completed"):(zh?"结果未知":"Unknown");
+      const delivery=notified===true?(zh?"已注入 AI":"Sent to AI"):
+        notified===false?(zh?"待补送":"Pending"):(zh?"注入中":"Sending");
+      const time=new Date(row.finishedAt);
+      return h("details",{key:id,className:"ce-receipt"},
+        h("summary",null,
+          h("svg",{viewBox:"0 0 24 24","aria-hidden":true},h("path",{d:ICONS.terminal})),
+          h("span",null,env+" · "+id.slice(0,6)),
+          h("span",{className:failed?"ce-task-error":""},result+(Number.isInteger(exitCode)?" · "+exitCode:"")),
+          h("span",{className:"ce-delivery","data-pending":!notified},delivery),
+          h("svg",{viewBox:"0 0 16 16","aria-hidden":true},h("path",{d:"m4 6 4 4 4-4"}))),
+        h("div",{className:"ce-receipt-meta"},
+          h("div",null,(zh?"后台任务":"Background job")+(row.tab?" · #"+row.tab+" · "+(zh?"第 "+row.commandSequence+" 条":"Run "+row.commandSequence):"")),
+          h("code",null,id),
+          h("div",null,time.toLocaleString(zh?"zh-CN":undefined)+(Number.isInteger(exitCode)?(zh?" · 退出码 ":" · Exit code ")+exitCode:"")),
+          row.available&&h("button",{type:"button",onClick:()=>window.__ceReceiptOutput?.(id)},zh?"查看输出":"View output")));
+    }));
+  }
+  window.__ceTaskTurn=(react,props,content)=>{
+    const {conversationId:thread,hostId,turnId:turn}=props;
+    if((hostId&&hostId!=="local")||!turn||props.includeTranscriptTurnExtras===false||!UUID.test(thread))return content;
+    return react.createElement(react.Fragment,null,content,
+      react.createElement(TerminalReceipts,{key:thread+":"+turn,thread,turn,react}));
+  };
+
+  const edits=new Map();
+  window.__ceSubmitEdit=(thread,turn,text,submit)=>{
+    const active=edits.get(thread);
+    if(active){
+      if(active.turn===turn&&active.text===text)return active.request;
+      return Promise.reject(Error("Edit already pending"));
+    }
+    const request=Promise.resolve().then(submit).finally(()=>edits.delete(thread));
+    edits.set(thread,{turn,text,request});
+    return request;
+  };
+
   function mount(options) {
     const root = document.getElementById("root");
     if (!root || document.body.classList.contains("ce-wb-mounted")) return null;
@@ -431,6 +522,16 @@
       return false;
     }
 
+    window.__ceEditError=err=>{
+      if(document.querySelector(".ce-retry-edit[open]"))return;
+      const zh=locale==="zh";
+      const message={
+        "Edit history changed":zh?"对话有更新，请核对后再编辑":"Conversation changed. Review before editing.",
+        "Edit still running":zh?"回复仍在进行，请停止后再编辑":"Stop the active response before editing.",
+        "Edit reconnect failed":zh?"会话尚未重连，请稍后重试":"Reconnect to the conversation and retry."
+      }[err?.message];
+      notify(message||(zh?"编辑未发送，请重试":"Edit not sent. Try again."));
+    };
     window.__ceEditFailed=(id,text,resend)=>{
       if(threadId!==id)return;
       const box=element("dialog","ce-wb ce-retry-edit");
@@ -1336,6 +1437,15 @@
       dialog.append(heading,context,preview,actions);
       presentTaskDialog(dialog);
     }
+    window.__ceReceiptOutput=async id=>{
+      try{
+        const {tasks}=await api("background-tasks");
+        const task=tasks.find(item=>item.id===id);
+        if(task)return showBackgroundDetail(task);
+        refreshAll();
+        notify(zhTasks?"任务输出已过期":"Task output expired");
+      }catch{showError();}
+    };
     function showBackgroundDetail(task){
       if(taskDialog?.open)return;
       const dialog=element("dialog","ce-wb ce-wb-background-detail");

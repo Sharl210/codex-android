@@ -706,7 +706,7 @@ let openDialogSeq = 0;
 function broadcastHostEvent(eventType, payload = {}) {
   const frame = { __ce_host_event: eventType, ...payload };
   for (const c of uiClients) {
-    if (c.panelId === "sidebar" || !c.panelId) {
+    if (eventType === "terminal_events" || c.panelId === "sidebar" || !c.panelId) {
       c.ws.sendJson(frame);
     }
   }
@@ -744,7 +744,9 @@ const processMonitor = require("./process-monitor.cjs").monitor({
 const accountId = () => require("./tool-host.cjs").account(CODEX_DIR);
 const linuxHome=process.env.CE_LINUX_HOME;
 delete process.env.CE_LINUX_HOME;
-const terminalHost=require("./terminal.cjs")({auth:configCap,linuxHome,accountId,requestCore,session:async id=>await workbenchSessions.get(id)||workbenchAgents.lookup(id)});
+const terminalHost=require("./terminal.cjs")({auth:configCap,linuxHome,accountId,requestCore,
+  storage:HOST_STORAGE_DIR,changed:()=>broadcastHostEvent("terminal_events"),
+  session:async id=>await workbenchSessions.get(id)||workbenchAgents.lookup(id)});
 const toolRegistry = new Map([
   ["android_automations",require("./automation-mcp.cjs")(workbenchAutomations)],
   ["android_terminal",terminalHost],
@@ -1224,6 +1226,7 @@ function renderPanelHtml(panel, themeHint, isSubPanelView, localeHint) {
           var url = proto + "//" + location.host + "/ws?panel=" + encodeURIComponent(PANEL_ID);
           ws = new WebSocket(url);
           ws.onopen = function() {
+            window.dispatchEvent(new Event("ce:host-connected"));
             var isReconnect = everOpened;
             everOpened = true;
             reconnectAttempt = 0;
@@ -1879,6 +1882,11 @@ const server = http.createServer(async (req, res) => {
           const id = parsed.searchParams.get("threadId") || "";
           if (!WORKBENCH_THREAD_ID.test(id)) return sendJson(res, 400, { error: "Invalid thread ID" });
           return sendJson(res, 200, await workbenchAgents.list(id));
+        }
+        if (route === "terminal-events") {
+          const id=parsed.searchParams.get("threadId")||"";
+          if(!WORKBENCH_THREAD_ID.test(id))return sendJson(res,400,{error:"Invalid thread ID"});
+          return sendJson(res,200,{events:terminalHost.terminalEvents(id)});
         }
         if (route === "background-tasks") {
           return sendJson(res, 200, { tasks: await terminalHost.backgroundTasks() });

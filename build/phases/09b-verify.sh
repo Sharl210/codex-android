@@ -184,9 +184,10 @@ with zipfile.ZipFile(apk, "r") as z:
             "assets/async/381003.69acfc58ce.js": [b"window.__ceNavigate", b"data-ce-active-thread", b"window.__ceAttachFile",
                 b"window.__ceSideRequest", b"window.__ceSourceSettings", b"window.__ceSetTitle", b"window.__ceNativeSide",
                 b"CeMenuPortal", b"CeAndroidSide", b"LocalConversationSideChatTab", b"CeTaskPortal", b"ceLevels", b"ceManualConfirm", b"__ceThreadRunning"],
+            "assets/async/504169.cf353b438f.js": [b"__ceTaskTurn"],
             "assets/async/613960.91c66e2f8f.js": [b"__ceOpenReadFile", b"__ceTerminalResult"],
             "assets/async/698949.29e71a1332.js": [b"__ceExtendMenu"],
-            "assets/async/885943.e8ad8941e7.js": [b"ceRecovery.__ceRecoverFork"],
+            "assets/async/885943.e8ad8941e7.js": [b"ceRecovery.__ceRecoverFork", b"ceOriginalTail", b"Edit still running"],
             "assets/async/388825.566ef30fff.js": [b"!!window.__CE_HOST_LOCALE__"],
             "assets/async/575697.1bb949a677.js": [b"__ceStartHomeFlags", b"CeTaskPicker", b"onSelectServiceTier:speed", b"if(ceManual)return"],
             "assets/async/752753.e8e1981423.js": [b"ceBindPasteFile", b"CeUsage"],
@@ -196,7 +197,7 @@ with zipfile.ZipFile(apk, "r") as z:
             "assets/async/442182.c2d21c93a6.js": [b"persistentEntry:y"],
             "assets/async/759087.1b87c92763.js": [b'case"appearance":return{visible:!0'],
             "assets/async/391223.eff55bab8c.js": [b"CeMenuLevel"],
-            "assets/async/360989.507d282ccf.js": [b"window.__ceToggleOutline", b"CeOutline", b"__ceOpenOutline"],
+            "assets/async/360989.507d282ccf.js": [b"window.__ceToggleOutline", b"CeOutline", b"__ceOpenOutline", b"__ceSubmitEdit"],
             "assets/async/258045.daaf7e163e.js": [b"window.__ceToggleOutline"],
         }.items():
             offset, size, compressed, *_ = pak_index[asset]

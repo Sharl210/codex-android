@@ -416,8 +416,12 @@ test("six active terminal choices, default waits, independent background output 
   done=true;
   const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   for(let i=0;i<60&&!notices.length;i++)await wait(25);
-  assert.equal(notices[0].method,"turn/steer");
-  assert.equal(notices[0].params.expectedTurnId,"active");
+  assert.equal(notices[0].method,"thread/inject_items");
+  assert.equal(notices[0].params.items[0].role,"developer");
+  assert.equal(notices[0].params.threadId,"origin");
+  assert(!("input" in notices[0].params));
+  assert.equal(host.terminalEvents("origin")[0].turnId,"active");
+  assert.equal(host.terminalEvents("origin")[0].exitCode,17);
   host.observe({type:"mcp-notification",method:"turn/completed",params:{threadId:"origin",turn:{id:"active"}}});
   done=false;
   const promoted=await call("device_exec",{command:"slow",timeoutSeconds:1});
@@ -457,4 +461,55 @@ test("job ordering follows execution start, including a delayed background promo
   await call("later","background");
   assert((await early).autoBackground);
   assert.deepEqual(host.backgroundTasks().map(t=>t.id),["later","early"]);
+});
+
+test("receipts survive reopening, preserve the origin and never persist commands or output",async t=>{
+  const storage=fs.mkdtempSync(path.join(require("node:os").tmpdir(),"ce-receipt-"));
+  t.after(()=>fs.rmSync(storage,{recursive:true,force:true}));
+  let owner="A",release;
+  const ack=new Promise(resolve=>{release=resolve;});
+  const deliveries=[],states=[];
+  const options={storage,accountId:()=>owner,auth:"hidden-auth",
+    changed:id=>states.push(host.terminalEvents(id).map(r=>r.notified)),
+    requestCore:async(method,params)=>{
+      deliveries.push([method,params]);
+      await ack;
+      if(params.items[0].content[0].text.includes("job-2"))throw Error("offline");
+    },
+    send:async r=>r.verb==="status"?{state:r.args.job==="job-2"?"cancelled":"exited",exitCode:1,stdout:"hidden-output"}:
+      {job:r.callId,state:"running",environment:"device-root"}};
+  const host=require("../core/host/terminal.cjs")(options);
+  for(const callId of ["job-1","job-2"])await host.call({name:"terminal_device_exec",
+    arguments:{command:"hidden-command",execution:"background"}},
+    {threadId:"original",turnId:"old",owner,callId,validate:()=>true});
+  const start=id=>({type:"mcp-notification",method:"turn/started",params:{threadId:id,turn:{id:"new"}}});
+  host.observe(start("original"));
+  const wait=async condition=>{
+    for(let i=0;i<100&&!condition();i++)await new Promise(resolve=>setTimeout(resolve,20));
+    assert(condition());
+  };
+  await wait(()=>deliveries.length===2);
+  assert.deepEqual(states.at(-1),[undefined,undefined]);
+  assert(deliveries.every(([method,p])=>method==="thread/inject_items"&&p.items[0].role==="developer"));
+  release();
+  await wait(()=>states.length===4);
+  const reopened=require("../core/host/terminal.cjs")(options);
+  const rows=reopened.terminalEvents("original");
+  assert.equal(rows.length,2);
+  assert(rows.every(r=>r.turnId==="old"&&!r.available));
+  assert.equal(rows.find(r=>r.id==="job-2").notified,false);
+  assert.deepEqual(reopened.terminalEvents("other"),[]);
+  owner="B";
+  assert.deepEqual(reopened.terminalEvents("original"),[]);
+  const next=()=>reopened.forTurn({type:"mcp-request",request:{method:"turn/start",params:{threadId:"original"}}})
+    .request.params.additionalContext.ce_android_terminals.value;
+  assert(!next().includes("job-2"));
+  owner="A";
+  assert(next().includes("job-2")&&!next().includes("job-1"));
+  reopened.observe(start("original"));
+  assert(!next().includes("job-2"));
+  const dir=path.join(storage,"terminal-events");
+  for(const file of fs.readdirSync(dir))assert(!fs.readFileSync(path.join(dir,file),"utf8").includes("hidden-"));
+  assert(!JSON.stringify(deliveries).includes("hidden-"));
+  assert(require("../core/host/terminal.cjs")(options).terminalEvents("original").every(r=>r.notified));
 });

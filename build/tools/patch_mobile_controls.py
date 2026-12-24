@@ -219,6 +219,44 @@ const ceLinux=window.__CE_IS_SUBPANEL__&&(0,i.jsx)(P.m,{
 },"ce-linux");
 """
 
+# The local server is pinned to a build with thread/revert. Reconnect can leave
+# a rendered turn in memory after its history subscription has been detached.
+EDIT_RESUME = br"""
+const ceLocal=globalThis.__CE_WORKBENCH_ENABLED__&&e.getHostId()==="local";
+const ceTail=()=>{const state=e.getConversation(r);return state?eq.t(state).at(-1)?.turnId:null};
+const ceOriginalTail=ceTail();
+if(ceLocal&&e.needsResume(r)){
+  const before=e.getConversation(r);
+  if(!before||!ceOriginalTail)throw Error("Edit target unavailable");
+  const resumed=await e.resumeConversationForExecution({
+    conversationId:r,model:null,reasoningEffort:null,workspaceRoots:[before.cwd||"/"],
+    collaborationMode:before.latestCollaborationMode??null
+  });
+  if(resumed?.status==="not-ready"||!e.hasLocalHistorySubscription(r))throw Error("Edit reconnect failed");
+  if(ceTail()!==ceOriginalTail)throw Error("Edit history changed");
+}
+let c,h,p=eq.h(e.getConversation(r),s.turnId,i);
+"""
+
+EDIT_CHECK = br"""
+if(ceLocal){
+  const tail=S.at(-1);
+  if(!tail.turnId||tail.turnId!==ceOriginalTail)throw Error("Edit history changed");
+  if(S.some(row=>["interrupted","failed","inProgress"].includes(row.status))){
+    const read=async()=> (await e.sendRequest("thread/turns/list",{
+      threadId:r,sortDirection:"desc",itemsView:"summary",limit:1
+    })).data[0];
+    let last=await read();
+    if(last?.id===tail.turnId&&last.status==="inProgress"&&tail.status==="interrupted"){
+      await new Promise(resolve=>setTimeout(resolve,250));
+      last=await read();
+    }
+    if(last?.id!==tail.turnId)throw Error("Edit history changed");
+    if(!["completed","interrupted","failed"].includes(last.status))throw Error("Edit still running");
+  }
+}else if(S.some(({status:e})=>"inProgress"===e))throw Error("Cannot edit a message while a turn is in progress.");
+"""
+
 CHANGES = {
     SETTINGS_NAV: [
         (b'let tp=b?"account":"settings";', LINUX_NAV + b'let tp=b?"account":"settings";'),
@@ -228,6 +266,8 @@ CHANGES = {
     # The pre-hydration textarea is swapped for a scoped editor. Transfer its
     # queue along the same path as the extension's initial image attachments.
     TURNS: [
+        (b'n[0]=e,n[1]=t):t=n[1],t}function nK(e)',
+         b'n[0]=e,n[1]=t):t=n[1],window.__ceTaskTurn?.(c,e,t)??t}function nK(e)'),
         (b'u=(eE||(null==N?eb:A.turnId===N))&&null!=H',
          b'u=(window.__CE_WORKBENCH_ENABLED__||eE||(null==N?eb:A.turnId===N))&&null!=H'),
         (b'onEditMessage:n?nn:void 0', b'onEditMessage:window.__CE_WORKBENCH_ENABLED__&&nn&&t?value=>nn(value,{previous:ri.slice(0,t).map(item=>item.message),original:e.message}):window.__CE_WORKBENCH_ENABLED__||n?nn:void 0'),
@@ -247,6 +287,14 @@ CHANGES = {
         (b'onEditMessage:em?e7:void 0', b'onEditMessage:window.__CE_WORKBENCH_ENABLED__||em?e7:void 0'),
     ],
     "assets/async/885943.e8ad8941e7.js": [
+        (b'let c,h,p=eq.h(e.getConversation(r),s.turnId,i);', EDIT_RESUME),
+        (b'let y="paginated"===m.historyMode&&C.J(e.requestClient.getAppServerVersion(),"threadRevert");',
+         b'let y=ceLocal||"paginated"===m.historyMode&&C.J(e.requestClient.getAppServerVersion(),"threadRevert");'),
+        (b'if(S.some(({status:e})=>"inProgress"===e))throw Error("Cannot edit a message while a turn is in progress.");',
+         EDIT_CHECK),
+        (b'if(y)h=await e.revertPaginatedConversation(r,p.turnId,S);',
+         b'if(ceLocal&&(!e.hasLocalHistorySubscription(r)||ceTail()!==ceOriginalTail||e.getConversation(r)?.cwd!==m.cwd))throw Error("Edit history changed");'
+         b'if(y)h=await e.revertPaginatedConversation(r,p.turnId,S);'),
         (b'let g=[...p.params.input],f=g.findIndex',
          br'''let g=[...p.params.input];
          if(s.ceEdit?.previous?.length){
@@ -277,7 +325,11 @@ CHANGES = {
     ],
     "assets/async/360989.507d282ccf.js": [
         (b'tO=eH.K(async(e,t,r)=>{try{await nn.J(G,f,n,{turnId:e,message:r,',
-         b'tO=eH.K(async(e,t,r,ceEdit)=>{try{await nn.J(G,f,n,{turnId:e,message:r,ceEdit,'),
+         b'tO=eH.K(async(e,t,r,ceEdit)=>{const ceSubmit=async()=>{try{await nn.J(G,f,n,{turnId:e,message:r,ceEdit,'),
+        (b'if(e instanceof no.y)throw e;throw G.get(ee.I).danger(tu.formatMessage({id:"localConversation.editLastMessageFailed"',
+         b'if(e instanceof no.y)throw e;if(window.__ceEditError){window.__ceEditError(e);throw e}throw G.get(ee.I).danger(tu.formatMessage({id:"localConversation.editLastMessageFailed"'),
+        (b'toastId:"localConversation.editLastMessageFailed"}}),e}}),tD=',
+         b'toastId:"localConversation.editLastMessageFailed"}}),e}};return window.__ceSubmitEdit?window.__ceSubmitEdit(n,e,r,ceSubmit):ceSubmit()}),tD='),
         (b'allowEarlierMessages:ed,agentMode:td', b'allowEarlierMessages:!!window.__CE_WORKBENCH_ENABLED__||ed,agentMode:td'),
         (b'onEditLastTurnMessage:!g&&tB?tO', b'onEditLastTurnMessage:!g&&(tB||window.__CE_WORKBENCH_ENABLED__)?tO'),
         (b'parentThreadAttachmentSourceConversationId:a}=r?e:{}',
