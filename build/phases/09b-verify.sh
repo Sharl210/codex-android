@@ -184,7 +184,8 @@ with zipfile.ZipFile(apk, "r") as z:
             "assets/async/386956.b1e3a67d77.js": [b"window.__ceNavigate", b"data-ce-active-thread", b"window.__ceAttachFile",
                 b"window.__ceSideRequest", b"window.__ceSourceSettings", b"window.__ceSetTitle", b"window.__ceNativeSide",
                 b"CeMenuPortal", b"CeAndroidSide", b"LocalConversationSideChatTab", b"CeTaskPortal", b"ceLevels", b"ceManualConfirm", b"__ceThreadRunning"],
-            "assets/async/43646.9a5b669128.js": [b"__ceTaskTurn"],
+            "assets/async/43646.9a5b669128.js": [b"__ceTaskTurn", b"ceEditItem(no,"],
+            "assets/async/290654.30ac3e3cbb.js": [b"e5.ceEditKey", b"ce-edit-resend"],
             "assets/async/613960.1816da22f2.js": [b"__ceOpenReadFile", b"__ceTerminalResult"],
             "assets/async/698949.170a0fd763.js": [b"__ceExtendMenu"],
             "assets/async/431217.5f0c096d93.js": [b"ceRecovery.__ceRecoverFork", b"ceOriginalTail", b"Edit still running"],
@@ -197,7 +198,7 @@ with zipfile.ZipFile(apk, "r") as z:
             "assets/async/237775.9484e01d50.js": [b"persistentEntry:m"],
             "assets/async/759087.afcfe3ad43.js": [b'case"appearance":return{visible:!0'],
             "assets/async/210724.31be726c49.js": [b"CeMenuLevel"],
-            "assets/async/276539.5a85d749a3.js": [b"window.__ceToggleOutline", b"CeOutline", b"__ceOpenOutline", b"__ceSubmitEdit"],
+            "assets/async/276539.5a85d749a3.js": [b"window.__ceToggleOutline", b"CeOutline", b"__ceOpenOutline", b"__ceSubmitEdit", b"ceSplitEdit(e.onEditLastTurnMessage"],
             "assets/async/408433.c8e71e99b5.js": [b"window.__ceToggleOutline"],
         }.items():
             offset, size, compressed, *_ = pak_index[asset]

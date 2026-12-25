@@ -46,7 +46,8 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     const channel = new MessageChannel();
     const emit = (type,data)=>channel.port1.postMessage(JSON.stringify({type,data}));
     window.postMessage("ce-terminal","*",[channel.port2]);
-    const rows = [[1,false,false,"本机"],[2,true,true,"构建服务器 · 长名称的远程工作站",true,false,false,"正在执行测试工作流"]];
+    const rows = [[1,false,false,"真机终端"],[2,true,true,"构建服务器 · 长名称的远程工作站",true,false,false,"正在执行测试工作流"]];
+    rows[0][17]="device";rows[1][17]="ssh";
     emit("config",{locale:"zh",theme:"light",workspace:"/demo",status:""});
     emit("reset",2);
     emit("tabs",rows);
@@ -75,6 +76,20 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   assert.equal(await run("strip.scrollLeft"),0);
   await run('emit("reset",1);emit("tabs",rows)');
   await waitFor('strip.querySelector("[aria-pressed=true]")?.textContent.startsWith("#1")');
+  for(const width of [288,375,420,768]){
+    await resize(width);
+    assert.equal(await run('(()=>{const btn=strip.querySelector("[aria-pressed=true]"),label=btn.firstElementChild;'+
+      'return btn.title==="#1 · 真机终端" && label.textContent==="#1 真机" && label.scrollWidth<=label.clientWidth+1 && '+
+      'btn.parentNode.offsetWidth<strip.clientWidth && btn.parentNode.offsetWidth<=120 && '+
+      'btn.nextElementSibling.offsetWidth===44 && fits(btn.parentNode,strip) && strip.lastElementChild.offsetWidth<=192;})()'),
+      true,"compact tab "+width);
+  }
+  await resize(288);
+  await run('rows[0][17]="root";emit("tabs",rows)');
+  await waitFor('strip.querySelector("span").textContent==="#1 ROOT"');
+  await run('rows[0][17]="linux";emit("tabs",rows)');
+  await waitFor('strip.querySelector("span").textContent==="#1 Linux"');
+  await run('rows[0][17]="device";emit("tabs",rows)');
   await run('emit("reset",2);emit("tabs",rows)');
   await waitFor('strip.querySelector("[aria-pressed=true]")?.textContent.startsWith("#2") && strip.scrollLeft>0');
 

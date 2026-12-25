@@ -462,7 +462,7 @@ async function servePakAsset(req, res, relPath) {
   if (!meta) return false;
   const [offset, length, isGz, mime] = meta;
   const patched = /(?:43646|290654|613960|658077|386956|698949|431217|276539|408433|563505|118137|414724|464700|143703|237775|759087|210724)\.[a-f0-9]+\.js$/.test(clean);
-  const version = patched ? 'W/"' + offset + '-' + length + '-265121546"' : null;
+  const version = patched ? 'W/"' + offset + '-' + length + '-265121547"' : null;
   if (version && req.headers["if-none-match"] === version) {
     res.writeHead(304, {"ETag":version, "Cache-Control":"no-cache"});
     res.end();

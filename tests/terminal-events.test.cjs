@@ -80,11 +80,50 @@ test("terminal receipts use a single per-thread feed, never a user bubble or a d
   const p=send();
   assert.equal(send(),p);
   await assert.rejects(w.__ceSubmitEdit(thread,"a","new",submit),/pending/);
+  await assert.rejects(w.__ceSubmitEdit(thread,"a","edit",submit,"different-item"),/pending/);
   await p;
   assert.equal(count,1);
   await assert.rejects(w.__ceSubmitEdit(thread,"a","edit",async()=>{throw Error("offline");}));
   await send();
   assert.equal(count,2);
+});
+
+test("one pencil owns one draft, including identical prompts and split history rows",()=>{
+  const source=read("build/tools/patch_mobile_controls.py");
+  const block=name=>source.split(name+' = br"""')[1].split('"""')[0];
+  const bind=new Function(block("EDIT_ITEM")+"return ceEditItem")();
+  const key=new Function("window","eX","e7","e9","e4","e5","return "+block("EDIT_DRAFT"));
+  const env={__CE_WORKBENCH_ENABLED__:true};
+  const draft=(callback,thread="chat")=>key(env,null,"turn","local",thread,callback);
+  const rows=["first","next","next"].map(message=>({message,clientUserMessageId:"same"}));
+  const calls=[];
+  const send=(...args)=>calls.push(args);
+  const callbacks=rows.map((item,i)=>bind(send,"segment",rows,i,item));
+  const keys=callbacks.map(cb=>draft(cb));
+  assert.equal(new Set(keys).size,3);
+  assert.notEqual(keys[0],draft(callbacks[0],"elsewhere"));
+  assert.equal(keys[1],draft(bind(send,"segment",rows,1,{...rows[1]})));
+  assert.equal(key(env,{draftId:"followup"},"turn","local","chat",callbacks[0]),"followup");
+  assert.equal(key({},null,"turn","local","chat",callbacks[0]),"turn");
+  assert.equal(key(env,null,null,"local","chat",callbacks[0]),null);
+  assert.equal(bind(undefined,"segment",rows,0,rows[0]),undefined);
+  callbacks[1]("edited","markdown","hints","latest");
+  assert.deepEqual(calls.pop(),["edited",{key:callbacks[1].ceEditKey,previous:["first"],original:"next"},"hints","latest"]);
+  callbacks[0]("edited");
+  assert.deepEqual(calls.pop()[1].previous,[]);
+
+  const project=turn=>({items:[{type:"user-message",message:turn.params.input},...turn.items]});
+  const split=new Function("re",block("EDIT_SPLIT")+"return ceSplitEdit")(project);
+  const turn={params:{input:"first"},items:[{id:"a",type:"user-message",message:"second"},
+    {type:"user-message",isToolOutput:true,message:"tool"},{id:"b",type:"user-message",message:"next"}]};
+  const edit=split(send,turn,"b",{}).bind(null,"turn","model");
+  const cb=bind(edit,"split-b",[rows[2]],0,rows[2]);
+  assert.notEqual(draft(cb),keys[0]);
+  cb("final",undefined,undefined,"latest");
+  assert.deepEqual(calls.pop(),["turn","model","final",{key:cb.ceEditKey,previous:["first","second"],original:"next"},undefined,"latest"]);
+  turn.items.pop();
+  assert.throws(()=>cb("invalid"),/history changed/);
+  assert.equal(calls.length,0);
 });
 
 test("Android edit restores dropped subscriptions, checks stop with the server and rejects drift",async()=>{

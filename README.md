@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.46.md">本次更新</a>
+    <a href="docs/releases/v26.51215.47.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -60,11 +60,10 @@
 
 </details>
 
-## ✨ v26.51215.46
+## ✨ v26.51215.47
 
-- **一键添加照片**　输入框旁的「＋」菜单增加「照片」，从 Android 系统相册挑选图片，支持多选并保留原有附件预览和发送。文件与文件夹入口继续保留。
-- **更新运行核心**　Codex CLI 升至 0.180.0，扩展升至 26.51218.51550。Chromium Android ARM64 快照更新至修订版 1782116。
-- **沿用工作台能力**　保留本地终端、Linux 沙盒、SSH、文件管理、浏览器和对话工作台功能。
+- **逐条编辑消息**　同一轮连续发送多条消息时，点击铅笔只编辑选中的那条。重发会替换对应回复并移除后续消息。
+- **紧凑终端标签**　标签按名称收宽，真机、ROOT 和 Linux 使用短名称，SSH 保留主机名。长按休眠和单独关闭仍在原位。
 
 ## 终端与任务
 

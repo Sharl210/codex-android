@@ -178,14 +178,14 @@
   };
 
   const edits=new Map();
-  window.__ceSubmitEdit=(thread,turn,text,submit)=>{
+  window.__ceSubmitEdit=(thread,turn,text,submit,key)=>{
     const active=edits.get(thread);
     if(active){
-      if(active.turn===turn&&active.text===text)return active.request;
+      if(active.turn===turn&&active.key===key&&active.text===text)return active.request;
       return Promise.reject(Error("Edit already pending"));
     }
     const request=Promise.resolve().then(submit).finally(()=>edits.delete(thread));
-    edits.set(thread,{turn,text,request});
+    edits.set(thread,{turn,key,text,request});
     return request;
   };
 

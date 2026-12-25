@@ -257,6 +257,37 @@ if(ceLocal){
 }else if(ceTurns.some(({status:e})=>"inProgress"===e))throw Error("Cannot edit a message while a turn is in progress.");
 """
 
+# Several user items can share both a turn ID and a client message ID.
+# Only the editor registry uses the composite key. The RPC still takes a turn ID.
+EDIT_ITEM = br"""function ceEditItem(send,segment,items,index,item){
+  if(!send)return;
+  const key=JSON.stringify([segment,item.steeringItemId??item.searchItemId??null,index]);
+  const edit=(value,format,hints,latest)=>send(value,{
+    key,previous:items.slice(0,index).map(x=>x.message),original:item.message
+  },hints,latest);
+  edit.ceEditKey=key;
+  return edit;
+}
+"""
+
+EDIT_DRAFT = br"""eX?.draftId??(window.__CE_WORKBENCH_ENABLED__&&null!=e7&&e5?.ceEditKey!=null
+  ?JSON.stringify(["ce-edit",e9,e4,e7,e5.ceEditKey]):e7)"""
+
+# Split history rows have their own zero-based index. Recover earlier inputs
+# from the original turn on submission, without projecting it for every render.
+EDIT_SPLIT = br"""function ceSplitEdit(send,turn,itemId,options){
+  if(!send)return;
+  return (id,model,value,meta,hints,latest)=>{
+    const index=turn.items.findIndex(x=>x.id===itemId);
+    if(index<0)throw Error("Edit history changed");
+    const before=re({...turn,items:turn.items.slice(0,index)},[],{
+      isBackgroundSubagentsEnabled:options.isBackgroundSubagentsEnabled,preserveServerUserMessages:true
+    }).items.filter(x=>x.type==="user-message"&&!x.isToolOutput&&!x.hookFeedback&&x.codexDelegation==null);
+    return send(id,model,value,{...meta,previous:[...before.map(x=>x.message),...meta.previous]},hints,latest);
+  };
+}
+"""
+
 CHANGES = {
     SETTINGS_NAV: [
         (b'let n=e7?"account":"settings";', LINUX_NAV + b'let n=e7?"account":"settings";'),
@@ -270,9 +301,19 @@ CHANGES = {
          b'n[0]=e,n[1]=t):t=n[1],window.__ceTaskTurn?.(c,e,t)??t}function nH(e)'),
         (b'd=!eD&&(null==N?!eb:T.turnId!==N)||null==Y',
          b'd=!window.__CE_WORKBENCH_ENABLED__&&!eD&&(null==N?!eb:T.turnId!==N)||null==Y'),
-        (b'onEditMessage:n?no:void 0', b'onEditMessage:window.__CE_WORKBENCH_ENABLED__&&no&&t?value=>no(value,{previous:rp.slice(0,t).map(item=>item.message),original:e.message}):window.__CE_WORKBENCH_ENABLED__||n?no:void 0'),
+        (b'function n0(e){return"user-message"', EDIT_ITEM + b'function n0(e){return"user-message"'),
+        (b'for(let[e,t]of(sN?rl.filter(n0):rp).entries())',
+         b'const ceEditRows=sN?rl.filter(n0):rp;for(let[e,t]of ceEditRows.entries())'),
+        (b'onEditMessage:n?no:void 0',
+         b'onEditMessage:window.__CE_WORKBENCH_ENABLED__?ceEditItem(no,tE,ceEditRows,t,e):n?no:void 0'),
     ],
     MESSAGE: [
+        (b'tM=eX?.draftId??e7,', b'tM=' + EDIT_DRAFT + b','),
+        (b'children:(0,s.jsx)(p.s,{id:"codex.sentEdit.historyConsequence"',
+         br'''children:window.__CE_WORKBENCH_ENABLED__&&/^zh([-_]|$)/i.test(window.__CE_HOST_LOCALE__||document.documentElement.lang||navigator.language)
+            ?"\u91cd\u53d1\u5c06\u66ff\u6362\u56de\u590d\u5e76\u5220\u9664\u540e\u7eed\u6d88\u606f"
+            :(0,s.jsx)(p.s,{id:"codex.sentEdit.historyConsequence"'''),
+        (b'(0,s.jsx)(eM,{...v})]', b'(0,s.jsx)("div",{className:"flex shrink-0 gap-1.5",children:(0,s.jsx)(eM,{...v})})]'),
         (b'tk=null!=e5&&null!=tM&&!tb', b'tk=null!=e5&&null!=tM&&(window.__CE_WORKBENCH_ENABLED__||!tb)'),
         (b'tk&&!tg&&(0,s.jsx)(a.m,{content:t5',
          b'tk&&!tg&&!window.__CE_WORKBENCH_ENABLED__&&(0,s.jsx)(a.m,{content:t5'),
@@ -327,11 +368,12 @@ CHANGES = {
         (b'if(e instanceof lg.y)throw e;throw M.get(ee.I).danger(j.formatMessage({id:"localConversation.editLastMessageFailed"',
          b'if(e instanceof lg.y)throw e;if(window.__ceEditError){window.__ceEditError(e);throw e}throw M.get(ee.I).danger(j.formatMessage({id:"localConversation.editLastMessageFailed"'),
         (b'toastId:"localConversation.editLastMessageFailed"}}),e}},u[11]=I',
-         b'toastId:"localConversation.editLastMessageFailed"}}),e}};return window.__ceSubmitEdit?window.__ceSubmitEdit(c,e,r,ceSubmit):ceSubmit()},u[11]=I'),
+         b'toastId:"localConversation.editLastMessageFailed"}}),e}};return window.__ceSubmitEdit?window.__ceSubmitEdit(c,e,r,ceSubmit,ceEdit?.key):ceSubmit()},u[11]=I'),
         (b'allowEarlierMessages:T,agentMode:I', b'ceEdit,allowEarlierMessages:!!window.__CE_WORKBENCH_ENABLED__||T,agentMode:I'),
         (b'_=!m&&E?L:void 0', b'_=!m&&(E||window.__CE_WORKBENCH_ENABLED__&&p&&!P)?L:void 0'),
+        (b'function re(...e){let t=nX.f', EDIT_SPLIT + b'function re(...e){let t=nX.f'),
         (b'parentThreadAttachmentSourceConversationId:a}=r?e:{}',
-         b'parentThreadAttachmentSourceConversationId:a}=r?e:window.__CE_WORKBENCH_ENABLED__?{onEditLastTurnMessage:e.onEditLastTurnMessage}:{}'),
+         b'parentThreadAttachmentSourceConversationId:a}=r?e:window.__CE_WORKBENCH_ENABLED__?{onEditLastTurnMessage:ceSplitEdit(e.onEditLastTurnMessage,t,n.itemId,e)}:{}'),
     ],
     COMPOSER: [
         (b'let t=[{disabled:!1,icon:e.supportsFileAttachments?"paperclip":"image",id:"pick-local-files",label:e.supportsFileAttachments?e.labels.filesAndFolders:e.labels.addPhotos,run:()=>g2(e,!e.supportsFileAttachments)}];',

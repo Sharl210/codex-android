@@ -267,14 +267,16 @@
         seen=Math.max(seen||0,...packet.data.map(row=>row[9]||0));
         for(const id of positions.keys())if(!packet.data.some(row=>row[0]===id))positions.delete(id);
         sleepingTab=!!current?.[16];
-        const signature=JSON.stringify(packet.data.map(row=>[...row.slice(0,15),!!row[16]]));
+        const signature=JSON.stringify(packet.data.map(row=>[...row.slice(0,15),!!row[16],row[17]]));
         if(!switched&&signature===stripKey)break;
         stripKey=signature;
-        for (const [id, shared, busy, label, writer, ended, paused, activity, persistent, , remote, connected, exit, owner, , , sleeping] of packet.data.sort((a,b) => a[0]-b[0])) {
+        for (const [id, shared, busy, label, writer, ended, paused, activity, persistent, , remote, connected, exit, owner, , , sleeping, kind] of packet.data.sort((a,b) => a[0]-b[0])) {
           const btn = document.createElement("button");
           const endedLabel=remote&&exit<0?(zh?"已断开":"Disconnected"):(zh?"已结束":"Ended");
           const text=document.createElement("span");
-          text.textContent = "#" + id + (ended ? " · "+endedLabel : owner==="ai" ? " · AI" : "") + " · " + label;
+          const shortName=kind==="device"?(zh?"真机":"Device"):kind==="root"?"ROOT":kind==="linux"?"Linux":label;
+          const status=ended?endedLabel:owner==="ai"?"AI":"";
+          text.textContent=["#"+id,status,shortName].filter(Boolean).join(" ");
           const group=document.createElement("div");
           group.className="tab-group";
           group.classList.toggle("sleeping",!!sleeping);
@@ -287,7 +289,7 @@
           close.disabled=owner==="ai"&&!ended;
           close.onclick=()=>{clearPick();send(cancel?"cancelConnect":"closeTab",{id});};
           btn.append(text);
-          btn.title=text.textContent+(sleeping?(zh?" · 休眠":" · Sleeping"):"");
+          btn.title=["#"+id,status,label,sleeping?(zh?"休眠":"Sleeping"):""].filter(Boolean).join(" · ");
           btn.setAttribute("aria-label",btn.title);
           btn.classList.toggle("busy", busy&&!ended);
           btn.setAttribute("aria-pressed", String(tabId === id));

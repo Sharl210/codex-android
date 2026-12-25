@@ -524,7 +524,8 @@ public final class TerminalPanel {
                 .put(!tab.access.writer().isEmpty()).put(tab.ended).put(tab.access.paused())
                 .put(tab.events.peekLast()==null?"":tab.events.peekLast().split("\\n",2)[0]).put(tab.sessionName!=null).put(tab.activity)
                 .put(tab.remote!=null).put(tab.active).put(tab.exit).put(tab.access.state()).put(tab.access.handoff())
-                .put(android.os.SystemClock.elapsedRealtime()-tab.createdAt).put(tab.sleeping);
+                .put(android.os.SystemClock.elapsedRealtime()-tab.createdAt).put(tab.sleeping)
+                .put(tab.hostId.isEmpty()?(tab.rootMode?"root":"device"):"linux".equals(tab.hostId)?"linux":"ssh");
             list.put(item);
         }
         send("tabs", list);
