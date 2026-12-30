@@ -9,7 +9,7 @@ const web = path.resolve(__dirname, "../web");
 const read = name => fs.readFileSync(path.join(web, name), "utf8");
 const pause = ms => new Promise(done => setTimeout(done, ms));
 
-test("Markdown edits share source, phone layout, syntax and 10 MiB viewport", {
+test("Markdown edits share source, phone layout, syntax and 50 MiB viewport", {
   skip: !process.env.CHROME, timeout: 45000
 }, async t => {
   const {launch} = require("./fixtures/pipe.cjs");
@@ -51,9 +51,9 @@ test("Markdown edits share source, phone layout, syntax and 10 MiB viewport", {
   const md="# 春日行程\r\n\r\n去 **公园** 散步，查看 [地图](https://example.org)。\r\n\r\n## 随身物品\r\n- 水壶\r\n- 相机\r\n\r\n> 注意天气变化\r\n\r\n"+("记录这一段旅程。\r\n").repeat(120);
   await run(`
     const q=s=>document.querySelector(s), mode=()=>q(".ce-fx-mode").click();
-    let saved, picture, sample=${JSON.stringify(md)};
+    let saved, picture, override, sample=${JSON.stringify(md)};
     const api=window.__ceCreateFileExplorer({container:q("main"),workspace:"/work",locale:"zh",
-      request:async(url,body)=>picture?{image:"image/bmp",imageData:picture}:body?(saved=body,{revision:"new"}):{text:sample,workspace:"/work",revision:"old"},
+      request:async(url,body)=>override??(picture?{image:"image/bmp",size:100*1024*1024,imageData:picture}:body?(saved=body,{revision:"new"}):{text:sample,workspace:"/work",revision:"old"}),
       chooseViewer:()=>{},projects:async()=>({items:[]}),remoteFiles:async()=>({hosts:[]})});
     api.reveal("行程.md",null,"/work");
   `);
@@ -92,20 +92,72 @@ test("Markdown edits share source, phone layout, syntax and 10 MiB viewport", {
     await run("sample="+JSON.stringify(txt)+";api.reveal('test."+ext+"',null,'/work')");
     assert.ok(await run('q(".tok-keyword,.tok-typeName")!==null'),ext);
   }
-  const size=10*1024*1024;
+  await resize(304);
+  await run('document.documentElement.classList.remove("dark");sample="int main(){ return 0; }"+" ".repeat(120)+"// end";api.reveal("notes.txt",null,"/work")');
+  await run('const settings=()=>q(".ce-fx-settings").click(),pick=()=>q("dialog[open] select"),choose=id=>{pick().value=id;pick().dispatchEvent(new Event("change"))},done=()=>q("dialog[open] .ce-fx-done").click(),font=()=>parseFloat(getComputedStyle(q(".cm-scroller")).fontSize);settings()');
+  assert.equal(await run('pick().selectedOptions[0].textContent'),"自动 · 纯文本");
+  assert.equal(await run('!!q(".tok-keyword")'),false);
+  await run('choose("c");q(".ce-fx-wrap").click();q(".ce-fx-scale button:last-child").click()');
+  await waitFor('q(".tok-keyword,.tok-typeName")&&q(".cm-lineWrapping")&&font()>14');
+  await shot("settings-light");
+  assert.equal(await run('q(".ce-fx-save").disabled'),true);
+  await run('q(".ce-fx-wrap").click();q(".ce-fx-scale button:nth-child(2)").click();done()');
+  await waitFor('!q(".cm-lineWrapping")&&font()===13&&q(".cm-scroller").scrollWidth>304');
+  await call("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:5});
+  for(const [type,radius] of [["touchStart",40],["touchMove",60],["touchMove",80],["touchEnd",0]]){
+    const touchPoints=radius?[{id:1,x:152-radius,y:215},{id:2,x:152+radius,y:215}]:[];
+    await call("Input.dispatchTouchEvent",{type,touchPoints});
+    await pause(40);
+  }
+  assert.deepEqual(await run('[font(),visualViewport.scale]'),[26,1]);
+  await run('settings();choose("auto");done()');
+  await waitFor('!q(".tok-keyword,.tok-typeName")');
+  await run('document.documentElement.classList.add("dark");sample="# 标题\\r\\n\\r\\n**正文**";api.reveal("notes2.txt",null,"/work")');
+  await run('settings();choose("md")');
+  await waitFor('q(".ce-rich .ce-bold")');
+  await shot("settings-dark");
+  assert.equal(await run('q("dialog[open]").getBoundingClientRect().width<=innerWidth&&getComputedStyle(q("dialog[open]")).outlineStyle==="none"'),true);
+  await run('q(".ce-fx-scale button:last-child").click()');
+  await waitFor('font()>17&&font()<18');
+  await run('q(".ce-fx-scale button:nth-child(2)").click()');
+  await run('done();q(".cm-content").focus();getSelection().collapse(q(".ce-bold").firstChild,2)');
+  await pause(80);
+  await call("Input.insertText",{text:"内容"});
+  await waitFor('q(".ce-bold")?.textContent==="正文内容"');
+  await run('mode()');
+  await waitFor('q(".tok-heading")&&q(".cm-content").textContent.includes("**正文内容**")');
+  await run('settings();choose("text");choose("md");done()');
+  await waitFor('q(".ce-bold")?.textContent==="正文内容"');
+  await shot("txt-visual");
+  await run('q(".ce-fx-save").click()');
+  await waitFor('saved.path==="notes2.txt"');
+  assert.equal(await run("saved.text"),"# 标题\r\n\r\n**正文内容**");
+  await resize(360);
+  for(const [file,metadata,reason] of [
+    ["large.txt",{tooLarge:"text",size:50*1024*1024+1},"文本文件超过 50 MB"],
+    ["large.bmp",{tooLarge:"image",size:100*1024*1024+1},"图片超过 100 MB"],
+    ["file.bin",{binary:true,size:200},"二进制文件"]
+  ]){
+    await run("override="+JSON.stringify(metadata)+";api.reveal("+JSON.stringify(file)+",null,'/work')");
+    const visible=await run('q(".ce-fx-preview").innerText');
+    assert.ok(visible.includes(reason),file+" "+visible);
+    assert.ok(await run('!q(".cm-editor,img.ce-fx-image")&&q(".ce-fx-settings").hidden'));
+  }
+  await run('override=null');
+  const size=50*1024*1024;
   const stats=await run(`(async()=>{
-    sample=("X".repeat(79)+"\\n").repeat(${size}/80)+"END";
+    sample=("X".repeat(79)+"\\n").repeat(${size}/80-1)+"X".repeat(77)+"END";
     const start=performance.now();
-    await api.reveal("report.txt",1+(sample.length/80|0),"/work");
+    await api.reveal("report.txt",sample.length/80|0,"/work");
     return {ms:performance.now()-start,lines:document.querySelectorAll(".cm-line").length};
   })()`);
   t.diagnostic(JSON.stringify(stats));
   assert.ok(stats.lines<300);
   await waitFor('q(".cm-content").innerText.includes("END")');
   const image=await run(`(async()=>{
-    const bytes=6000*5826*3+54,header=new DataView(new ArrayBuffer(54));
+    const bytes=100*1024*1024,header=new DataView(new ArrayBuffer(54));
     header.setUint16(0,0x4d42,true);
-    for(const [off,val] of [[2,bytes],[10,54],[14,40],[18,6000],[22,5826]])header.setUint32(off,val,true);
+    for(const [off,val] of [[2,bytes],[10,54],[14,40],[18,6000],[22,5825]])header.setUint32(off,val,true);
     header.setUint16(26,1,true);header.setUint16(28,24,true);
     const blob=new Blob([header.buffer,new ArrayBuffer(bytes-54)],{type:"image/bmp"});
     const url=URL.createObjectURL(blob);
@@ -119,7 +171,7 @@ test("Markdown edits share source, phone layout, syntax and 10 MiB viewport", {
     URL.revokeObjectURL(url);
     return [node.naturalWidth,node.naturalHeight,node.style.transform,performance.now()-start,blob.size];
   })()`);
-  assert.deepEqual(image.slice(0,2),[6000,5826]);
+  assert.deepEqual(image.slice(0,2),[6000,5825]);
   assert.match(image[2],/scale\(1.5\)/);
   t.diagnostic("BMP decode "+image[4]+" bytes in "+image[3]+" ms");
 });

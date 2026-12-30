@@ -44,7 +44,7 @@ public final class DeviceReaderTest {
             JSONObject complete=read("files",downloads);
             check(!complete.getBoolean("truncated")&&complete.getJSONArray("entries").length()==2101);
             check(complete.toString().contains("示例_4.2.1.apk"));
-            byte[] large=new byte[10*1024*1024];
+            byte[] large=new byte[50*1024*1024];
             Arrays.fill(large,(byte)'X');
             large[large.length-1]='Z';
             Files.write(report,large);
@@ -53,7 +53,10 @@ public final class DeviceReaderTest {
             try(DeviceReader.Preview stream=take(preview)){
                 check(Arrays.equals(large,stream.readAllBytes()));
             }
-            int width=6000,height=5826, length=width*height*3+54;
+            Files.write(report,new byte[1],StandardOpenOption.APPEND);
+            JSONObject over=read("file",report);
+            check(over.getString("tooLarge").equals("text")&&!over.has("stream"));
+            int width=6000,height=5825, length=100*1024*1024;
             byte[] header=java.nio.ByteBuffer.allocate(54).order(java.nio.ByteOrder.LITTLE_ENDIAN)
                 .putShort((short)0x4d42).putInt(length).putInt(0).putInt(54).putInt(40)
                 .putInt(width).putInt(height).putShort((short)1).putShort((short)24).array();
@@ -70,6 +73,9 @@ public final class DeviceReaderTest {
                 check(stream.transferTo(java.io.OutputStream.nullOutputStream())==length-54);
             }
             System.out.println("Streamed "+length+" bytes in "+(System.nanoTime()-start)/1000000+" ms");
+            Files.write(report,new byte[1],StandardOpenOption.APPEND);
+            over=read("file",report);
+            check(over.getString("tooLarge").equals("image")&&!over.has("stream"));
             check(read("file",dir.resolve("missing")).has("error"));
             for(String action:new String[]{"save","delete","rename","upload","mkdir"}){
                 try{DeviceReader.validate(request(action,report));throw new AssertionError();}
@@ -79,8 +85,8 @@ public final class DeviceReaderTest {
                 try{DeviceReader.validate(request("stat",Paths.get(path)));throw new AssertionError();}
                 catch(IOException expected){}
             }
-            check(Files.size(report)==length);
-            System.out.println("PASS device read child: Unicode, list, 10 MiB text, 100 MiB image, single-use, missing, symlinks and write rejection");
+            check(Files.size(report)==length+1);
+            System.out.println("PASS device read child: Unicode, list, 50 MiB text, 100 MiB image, both +1 rejected, single-use, missing, symlinks and write rejection");
         } finally {
             try(java.util.stream.Stream<Path> files=Files.walk(dir)){
                 for(Path path:files.sorted(Comparator.reverseOrder()).toArray(Path[]::new))Files.deleteIfExists(path);

@@ -572,3 +572,48 @@ test("receipts survive reopening, preserve the origin and never persist commands
   assert(!JSON.stringify(deliveries).includes("hidden-"));
   assert(require("../core/host/terminal.cjs")(options).terminalEvents("original").every(r=>r.notified));
 });
+
+test("text and image limits include the last byte and preserve encoded Markdown",async t=>{
+  const dir=await fs.promises.mkdtemp(path.join(require("node:os").tmpdir(),"ce-preview-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const tools=createWorkbenchTools({getWorkspace:()=>dir,isAllowedWorkspace:p=>p===dir});
+  const name=".ocp-tail.md",file=path.join(dir,name);
+  const limit=50*1024*1024;
+  fs.writeFileSync(file,Buffer.alloc(limit,65));
+  const full=await tools.readFile(name);
+  assert.equal(full.text.length,limit);
+  assert.ok(full.revision);
+  const edited="B"+full.text.slice(1);
+  const saved=await tools.saveFile({...full,text:edited});
+  assert.equal(fs.statSync(file).size,limit);
+  assert.equal(fs.readFileSync(file)[0],66);
+  await assert.rejects(tools.saveFile({...full,revision:saved.revision,text:edited+"!"}),{statusCode:413});
+  assert.equal(fs.statSync(file).size,limit);
+  fs.appendFileSync(file,"!");
+  assert.equal((await tools.readFile(name)).tooLarge,"text");
+  fs.writeFileSync(file,Buffer.from("89504e470d0a1a0a0000000d","hex"));
+  fs.truncateSync(file,limit*2);
+  assert.equal((await tools.readFile(name)).image,"image/png");
+  fs.appendFileSync(file,"!");
+  assert.equal((await tools.readFile(name)).tooLarge,"image");
+  await assert.rejects(tools.streamImage(name,dir,{}),{statusCode:413});
+  for(const encoding of ["utf-16le","utf-16be","utf-8"]){
+    const encode=s=>{
+      const bytes=Buffer.from("\ufeff"+s,encoding==="utf-8"?"utf8":"utf16le");
+      return encoding==="utf-16be"?bytes.swap16():bytes;
+    };
+    const content="# 日志\r\n\u001b[32m成功\u001b[0m\r\n"+"记录\n".repeat(20000);
+    fs.writeFileSync(file,encode(content));
+    const entry=await tools.readFile(name);
+    assert.equal(entry.encoding,encoding);
+    assert.equal(entry.text,content);
+    await tools.saveFile({...entry,text:content+"完成"});
+    assert.deepEqual(fs.readFileSync(file),encode(content+"完成"));
+  }
+  fs.writeFileSync(file,Buffer.from("d6d0cec4","hex"));
+  const gb=await tools.readFile(name);
+  assert.equal(gb.text,"中文");
+  assert.equal(gb.revision,null);
+  fs.writeFileSync(file,Buffer.from([0,1,4,255,0]));
+  assert.equal((await tools.readFile(name)).binary,true);
+});

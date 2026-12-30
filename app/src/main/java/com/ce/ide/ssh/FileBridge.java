@@ -47,7 +47,7 @@ public final class FileBridge {
         }
         for(String field:new String[]{"host","identity"})req.put(field,input.getString(field));
         if(req.getString("host").isEmpty()||req.getString("identity").isEmpty())throw new SecurityException();
-        if(op.equals("save"))req.put("revision",input.getString("revision"));
+        if(op.equals("save"))req.put("revision",input.getString("revision")).put("encoding",input.optString("encoding","utf-8"));
         if(op.equals("save")||op.equals("create"))req.put("text",input.optString("text"));
         if(op.equals("rename")||op.equals("copy"))req.put("dest",input.getString("dest"));
         return req;
@@ -121,7 +121,9 @@ public final class FileBridge {
             java.nio.ByteBuffer probe=java.nio.ByteBuffer.wrap(header);
             probe.position(count);
             String mime=DeviceReader.image(probe);
-            long bytes=mime==null?Math.min(size,DeviceReader.PREVIEW):size;
+            JSONObject rejected=new JSONObject();
+            if(DeviceReader.exceedsLimit(rejected,size,mime,probe))return rejected;
+            long bytes=size;
             JSONObject info=new JSONObject().put("size",size).put("bytes",bytes).put("truncated",bytes<size);
             if(mime!=null){
                 info.put("image",mime).put("stream",DeviceReader.publish(in,mime,bytes,null));

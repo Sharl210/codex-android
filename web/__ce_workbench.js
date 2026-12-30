@@ -1753,7 +1753,7 @@
         const code=Number.isInteger(e?.code)?e.code:null;
         console.warn("side-chat",stage,e?.name||"Error",code,{parent:!!parentId,boundary:!!snapshot?.lastTurnId,child:!!chat.id,retries});
         const msg = String(e?.message || e || "");
-        status.textContent = /^[\u4e00-\u9fff]/.test(msg) && !msg.includes("/") ? msg
+        status.textContent = /^[\u4e00-\u9fff]/.test(msg) && !msg.includes("/") && msg!=="无法加载，请重试。" ? msg
           : saving ? trSide("另存失败，临时会话已保留，请重试。","Could not save. The side chat is still here.","تعذر الحفظ.")
           : trSide(...stages[stage],"تعذر تحميل المحادثة، حاول مجدداً.")+(code===null?"":" ("+code+")");
       };
@@ -1770,6 +1770,7 @@
       sideChats.set(parentId, chat);
       let opening = false, saving = false, bridge, snapshot, source;
       let waitTimer;
+      const starting=()=>performance.now()<45000 && threadId===parentId && !chat.id;
       connect(window.__ceNativeSide?.get(parentId));
 
       async function connect(route) {
@@ -1778,7 +1779,7 @@
           waitTimer = setTimeout(() => {
             if (!current() || opening || ready) return;
             const mounted = window.__ceNativeSide?.get(parentId);
-            if (mounted) return connect(mounted);
+            if (mounted || starting()) return connect(mounted);
             report(trSide("主对话尚未就绪。","Main chat not ready.","المحادثة غير جاهزة."));
             status.append(retryButton(() => connect(window.__ceNativeSide?.get(parentId))));
           }, 8000);
@@ -1796,7 +1797,10 @@
             Promise.resolve().then(()=>window.__ceSourceSettings?.(parentId)).catch(()=>null),
             new Promise(resolve=>setTimeout(resolve,2500,null))
           ]);
+          // History can return an empty placeholder before the first hydration completes.
           snapshot ??= await snapshotParent(parentId, bridge, refresh);
+          if(!chat.id&&bridge!==window.__ceNativeSide?.get(parentId))
+            throw Object.assign(Error("Route changed"),{ceStage:"context"});
           if (!current()) return;
           stage="create";
           if(!chat.id){
@@ -1843,11 +1847,13 @@
           if(!chat.id&&stage==="fork"&&!stale&&/history|not loaded|not ready|not initialized/i.test(String(e?.message||e))){stage="history";refresh=true;}
           header.hidden=!chat.id;
           const retry=()=>connect(window.__ceNativeSide?.get(parentId));
-          if(resync||((stage==="history"||stage==="connect"||stage==="context"||stage==="sync")&&retries<2)){
+          const preparing=starting()&&(stage==="history"||stage==="context");
+          if(preparing||resync||((stage==="history"||stage==="connect"||stage==="context"||stage==="sync")&&retries<2)){
+            if(preparing)refresh=true;
             retries++;
             status.textContent=stage==="sync"?trSide("正在重新连接侧聊…","Reconnecting…","جارٍ الاتصال…"):
               trSide("正在同步主对话…","Syncing conversation…","جارٍ المزامنة…");
-            waitTimer=setTimeout(()=>{if(current())retry();},350*retries);
+            waitTimer=setTimeout(()=>{if(current()&&threadId===parentId)retry();},Math.min(3000,350*retries));
             return;
           }
           report(e);

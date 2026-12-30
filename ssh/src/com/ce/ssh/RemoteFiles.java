@@ -20,7 +20,7 @@ final class RemoteFiles {
     private static String hash(byte[] data)throws Exception{
         return Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(data));
     }
-    private static final int PREVIEW=16*1024*1024;
+    private static final int PREVIEW=50*1024*1024;
     static byte[] content(ChannelSftp c,String path)throws Exception {
         try(InputStream stream=c.get(path);ByteArrayOutputStream buffer=new ByteArrayOutputStream()){
             byte[] block=new byte[16384];
@@ -92,7 +92,8 @@ final class RemoteFiles {
         if(file.equals("/"))throw new IOException("请选择文件");
         if(op.equals("file")){
             SftpATTRS attr=c.lstat(file);
-            if(attr.getSize()>PREVIEW||!attr.isReg())return result.put("binary",true);
+            if(!attr.isReg())return result.put("binary",true);
+            if(attr.getSize()>PREVIEW)return result.put("tooLarge","text").put("size",attr.getSize());
             byte[] data=content(c,file);
             String text;
             try{text=StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString();}
@@ -128,8 +129,11 @@ final class RemoteFiles {
         String revision=save?req.getString("revision"):"";
         check(c,dest,revision);
         String tmp=parent(dest)+".ce-"+UUID.randomUUID();
-        byte[] data=req.optString("text").getBytes(StandardCharsets.UTF_8);
-        if((save||op.equals("create"))&&data.length>PREVIEW)throw new IOException("请改用文件上传");
+        String encoding=req.optString("encoding","utf-8");
+        boolean le="utf-16le".equals(encoding),be="utf-16be".equals(encoding);
+        byte[] data=((le||be||"utf-8-bom".equals(encoding)?"\ufeff":"")+req.optString("text"))
+            .getBytes(le?StandardCharsets.UTF_16LE:be?StandardCharsets.UTF_16BE:StandardCharsets.UTF_8);
+        if((save||op.equals("create"))&&data.length>PREVIEW)throw new IOException("文本超过 50 MB，无法保存");
         if(copy&&!c.lstat(file).isReg())throw new IOException("只能复制普通文件");
         boolean committed=false;
         try {

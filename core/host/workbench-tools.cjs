@@ -5,7 +5,33 @@ const fsp = require("node:fs/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
 
-const MAX_PREVIEW_BYTES = 16 * 1024 * 1024;
+const MAX_PREVIEW_BYTES = 50 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 100 * 1024 * 1024;
+
+function textEncoding(bytes){
+  if(bytes[0]===255 && bytes[1]===254)return "utf-16le";
+  if(bytes[0]===254 && bytes[1]===255)return "utf-16be";
+  return "utf-8";
+}
+
+function decodePreview(bytes,path){
+  const encoding=textEncoding(bytes);
+  const binary={binary:true,text:""};
+  const named=/\.(?:md|markdown|txt|log|csv|json|xml|html|py|c|cpp|java|js|ts|rs|go|sh|yaml|yml)$/i.test(path);
+  let text;
+  try{
+    text=new TextDecoder(encoding,{fatal:true}).decode(bytes);
+  }catch{
+    if(!named||encoding!=="utf-8"||bytes.includes(0))return binary;
+    try{
+      text=new TextDecoder("gb18030",{fatal:true}).decode(bytes);
+      if(!/[\u3400-\u9fff]/.test(text)||/[\x00-\x08\x0e-\x1a\x1c-\x1f]/.test(text))return binary;
+      return {text,encoding:"gb18030",binary:false};
+    }catch{return binary;}
+  }
+  if(text.includes("\0")||(!named&&/[\x01-\x08\x0e-\x1a\x1c-\x1f]/.test(text)))return binary;
+  return {text,binary:false,encoding};
+}
 const HAS_FD_PATHS = process.platform === "linux" || process.platform === "android";
 const DIR_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_DIRECTORY || 0) | (fs.constants.O_NOFOLLOW || 0);
 const FILE_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0);
@@ -193,6 +219,7 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace, readOnly = fal
       const mime = imageType(header.subarray(0,bytesRead));
       if (!mime) throw error(415, "Unsupported image.");
       const {size} = await handle.stat();
+      if (size > MAX_IMAGE_BYTES) throw error(413, "Image too large.");
       if (getWorkspace() !== expected) throw error(409, "Workspace changed.");
       res.writeHead(200, {
         "Content-Type":mime, "Content-Length":size, "Cache-Control":"no-store",
@@ -210,6 +237,12 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace, readOnly = fal
       const header=Buffer.allocUnsafe(12);
       const probe=await handle.read(header,0,header.length,0);
       const image=imageType(header.subarray(0,probe.bytesRead));
+      if(stat.size>(image?MAX_IMAGE_BYTES:MAX_PREVIEW_BYTES)){
+        const bytes=header.subarray(0,probe.bytesRead);
+        const binary=!image&&textEncoding(bytes)==="utf-8"&&bytes.includes(0);
+        return {path:displayPath,size:stat.size,workspace:getWorkspace(),revision:null,binary,
+          tooLarge:binary?undefined:image?"image":"text"};
+      }
       if (image) return {path:displayPath, image, binary:true, size:stat.size, workspace:getWorkspace()};
       const sample = Buffer.allocUnsafe(Math.min(stat.size,MAX_PREVIEW_BYTES) + 1);
       let length = 0;
@@ -218,19 +251,11 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace, readOnly = fal
         if (!bytesRead) break;
         length += bytesRead;
       }
-      const truncated = length > MAX_PREVIEW_BYTES;
-      const preview = sample.subarray(0, Math.min(length, MAX_PREVIEW_BYTES));
-      if (length !== Math.min(stat.size,sample.length)) throw error(409,"File changed.");
-      let text = "";
-      let binary = false;
-      try {
-        text = new TextDecoder("utf-8", { fatal: true }).decode(preview, { stream: truncated });
-        binary = /[\x00-\x08\x0b\x0e-\x1f]/.test(text);
-      } catch (_err) {
-        binary = true;
-      }
-      return { path: displayPath, text: binary ? "" : text, size: Math.max(stat.size, length), truncated, binary,
-        workspace: getWorkspace(), revision: readOnly || binary || truncated ? null : digest(preview) };
+      if(length!==stat.size)throw error(409,"File changed.");
+      const preview=sample.subarray(0,length);
+      const decoded=decodePreview(preview,displayPath);
+      return {path:displayPath,...decoded,size:length,truncated:false,workspace:getWorkspace(),
+        revision:readOnly||decoded.binary||decoded.encoding==="gb18030"?null:digest(preview)};
     });
   }
 
@@ -245,8 +270,10 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace, readOnly = fal
         if ((await handle.stat()).size > MAX_PREVIEW_BYTES) throw error(409, "File changed.");
         const before = await handle.readFile();
         if (digest(before) !== revision || expected !== getWorkspace()) throw error(409, "File changed.");
-        const bom = before.subarray(0, 3).equals(Buffer.from([239,187,191])) ? "\ufeff" : "";
-        const data = Buffer.from(bom + text);
+        const encoding=textEncoding(before);
+        const bom=encoding!=="utf-8"||before.subarray(0,3).equals(Buffer.from([239,187,191]));
+        const data=Buffer.from((bom?"\ufeff":"")+text,encoding==="utf-8"?"utf8":"utf16le");
+        if(encoding==="utf-16be")data.swap16();
         if (data.length > MAX_PREVIEW_BYTES) throw error(413, "File too large.");
         async function replace(buffer) {
           let offset = 0;

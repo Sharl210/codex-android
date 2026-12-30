@@ -1982,7 +1982,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, {error:"Unknown background task action"});
       }
       if (req.method === "POST" && ["pin", "open", "new", "save", "window", "refresh"].includes(route)) {
-        const body = await readJsonBody(req,route==="save"?34*1024*1024:undefined);
+        const body = await readJsonBody(req,route==="save"?102*1024*1024:undefined);
         if (!body || typeof body !== "object" || Array.isArray(body)) {
           return sendJson(res, 400, { error: "Invalid request" });
         }

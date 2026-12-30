@@ -852,3 +852,44 @@ test("side chat handles a failed page with a complete live turn or a direct thre
   assert.equal((await snapshot("p",{history:async()=>null},true)).lastTurnId,"one");
   assert.deepEqual(trace,["thread/turns/list","thread/read"]);
 });
+
+test("cold side chat waits past the first empty history reads and creates only one child",async t=>{
+  const w=page();t.after(()=>w.close());
+  const src=fragment(read("web/__ce_workbench.js"),"const sideChats = new Map()","function setTool(");
+  w.eval(read("web/__ce_recover_fork.js"));
+  let ready=false,attempts=0,created=0,mounted=0;
+  const turn={id:"first",status:"completed",items:[{type:"userMessage",content:[{type:"text",text:"hello"}]}]};
+  const bridge={
+    async history(){attempts++;return {isComplete:ready,turns:ready?[turn]:[]};},
+    async create(snapshot){
+      assert.equal(snapshot.seed[0].content[0].text,"hello");
+      created++;return {conversationId:"side",persistent:false,hostId:"local",prefixIncluded:true};
+    },
+    mount(){mounted++;}
+  };
+  w.__ceNativeSide=new Map([["parent",bridge]]);
+  w.__ceSideRequest=async m=>{
+    if(!ready)throw Error("not initialized");
+    return m==="thread/read"?{thread:{turns:[turn]}}:{data:[turn]};
+  };
+  const pending=[];
+  w.queueRetry=fn=>pending.push(fn);
+  const start=w.eval(`(()=>{
+    const locale="zh",loading="load",threadId="parent",chatBody=document.body;
+    const element=(name,cls)=>Object.assign(document.createElement(name),{className:cls});
+    const button=(text,onclick)=>Object.assign(element("button"),{textContent:text,onclick});
+    const setTimeout=(fn,delay,...args)=>args.length?null:window.queueRetry(fn);
+    ${src}
+    return startSideChat;
+  })()`);
+  start();
+  for(let i=0;i<4;i++){
+    await wait(10);
+    assert.equal(created,0);
+    assert.match(w.document.body.textContent,/正在同步主对话/);
+    if(i===3)ready=true;
+    pending.shift()();
+  }
+  await wait(10);
+  assert.deepEqual([attempts,created,mounted],[5,1,1]);
+});

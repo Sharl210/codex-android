@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.58.md">本次更新</a>
+    <a href="docs/releases/v26.51215.59.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -60,7 +60,13 @@
 
 </details>
 
-## ✨ v26.51215.58
+## ✨ v26.51215.59
+
+- **编辑器设置**　双指缩放正文，或点文件名旁的调节图标，开关自动换行、调整字号、选择语法高亮。默认按后缀识别，手动选 Markdown 后也能直接编辑排版好的正文。
+- **文件大小**　文本支持打开和编辑到 50 MB，图片支持预览到 100 MB。超过上限时会显示具体原因，二进制文件单独提示。
+- **侧边聊天**　刚启动时，主对话记录尚未就绪会自动等待同步，减少手动重试。
+
+## v26.51215.58
 
 - **侧边聊天**　只有一轮消息也能带着上下文追问，修复部分侧聊无法创建、收到回复后仍显示「正在思考」的问题。
 - **文件浏览**　关闭预览回到原来的文件和滚动位置。文件多的目录按需显示，下载的 APK 无需改名就能找到。

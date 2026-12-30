@@ -16,12 +16,12 @@
   const COPY = {
     en: {
       files: "Files", breadcrumb: "File path", loading: "Loading…", empty: "Empty folder",
-      failed: "Could not load", retry: "Retry", binary: "Text preview unavailable",
+      failed: "Could not load", retry: "Retry", binary: "Binary files cannot be previewed as text",
       truncated: "Preview truncated", more: "Some entries are not shown", close: "Back to files", edit: "Save"
     },
     zh: {
       files: "文件", breadcrumb: "文件路径", loading: "加载中…", empty: "空文件夹",
-      failed: "加载失败", retry: "重试", binary: "无法预览此文件",
+      failed: "加载失败", retry: "重试", binary: "这是二进制文件，无法直接预览",
       truncated: "预览已截断", more: "部分条目未显示", close: "返回文件列表", edit: "保存"
     },
     ar: {
@@ -31,6 +31,7 @@
     }
   };
   const ICONS = {
+    settings: "M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 0-4 0 2 2 0 0 0 4 0M17 17a2 2 0 1 0-4 0 2 2 0 0 0 4 0",
     chevron: "m9 6 6 6-6 6",
     folder: "M3 8V5h6l2 3h10v11H3z",
     open: "M3 18V5h6l2 3h9v2M3 18l3-8h15l-3 8z",
@@ -221,7 +222,7 @@
       if(body&&body.workspace!==workspace)throw Error(copy.failed);
       try{
         const result=await remoteFiles({op,host:origin.id,identity:origin.identity,path:"/"+path,
-          text:body?.text,revision:body?.revision});
+          text:body?.text,revision:body?.revision,encoding:body?.encoding});
         return {...result,workspace:here(origin)};
       }catch(e){if(e.message==="文件版本冲突")throw Error("HTTP 409");throw e;}
     }
@@ -286,7 +287,31 @@
       }
       return {...result,workspace:"/"};
     }
-    async function readStream(result){
+    function textEncoding(bytes){
+      if(bytes[0]===255 && bytes[1]===254)return "utf-16le";
+      if(bytes[0]===254 && bytes[1]===255)return "utf-16be";
+      return "utf-8";
+    }
+
+    function decodePreview(bytes,path){
+      const encoding=textEncoding(bytes);
+      const binary={binary:true,text:""};
+      const named=/\.(?:md|markdown|txt|log|csv|json|xml|html|py|c|cpp|java|js|ts|rs|go|sh|yaml|yml)$/i.test(path);
+      let text;
+      try{
+        text=new TextDecoder(encoding,{fatal:true}).decode(bytes);
+      }catch{
+        if(!named||encoding!=="utf-8"||bytes.includes(0))return binary;
+        try{
+          text=new TextDecoder("gb18030",{fatal:true}).decode(bytes);
+          if(!/[\u3400-\u9fff]/.test(text)||/[\x00-\x08\x0e-\x1a\x1c-\x1f]/.test(text))return binary;
+          return {text,encoding:"gb18030",binary:false};
+        }catch{return binary;}
+      }
+      if(text.includes("\0")||(!named&&/[\x01-\x08\x0e-\x1a\x1c-\x1f]/.test(text)))return binary;
+      return {text,binary:false,encoding};
+    }
+    async function readStream(result,path){
       if(!result.stream)return result;
       if(!/^\/__ce_preview\/[a-f0-9-]+$/.test(result.stream))throw Error(copy.failed);
       if(result.image)return {...result,imageData:result.stream};
@@ -294,11 +319,11 @@
       if(!response.ok)throw Error(copy.failed);
       const data=await response.arrayBuffer();
       if(data.byteLength!==result.bytes)throw Error(copy.failed);
-      try{
-        const text=new TextDecoder("utf-8",{fatal:true}).decode(data,{stream:!!result.truncated});
-        if(!/[\x00-\x08\x0b\x0e-\x1f]/.test(text))return {...result,text};
-      }catch{}
-      return {...result,binary:true,revision:null};
+      const bytes=new Uint8Array(data);
+      const decoded=decodePreview(bytes,path);
+      if(decoded.encoding==="utf-8"&&bytes[0]===239&&bytes[1]===187&&bytes[2]===191)
+        decoded.encoding="utf-8-bom";
+      return {...result,...decoded,revision:decoded.binary||decoded.encoding==="gb18030"?null:result.revision};
     }
     function readError(error){
       return error.message==="HTTP 403"?noAccess:error.message==="HTTP 404"?
@@ -624,13 +649,14 @@
       source.saving = true;
       input.readOnly = editFile.disabled = true;
       try {
-        const result = await request("save", {path, text, workspace: source.workspace, revision: source.revision});
+        const result = await request("save", {path, text, workspace: source.workspace, revision: source.revision, encoding:source.encoding});
         source.text = text;
         if (editorInput===input) input.saved?.();
         source.revision = result.revision;
         drafts.delete(source.workspace + "/" + path);
         return true;
       } catch (err) {
+        if(err.message==="HTTP 413"){notify(lang("文本超过 50 MB，无法保存","Text exceeds the 50 MB save limit"));return false;}
         const conflict = err.message === "HTTP 409";
         if (host) {
           if (source.workspace===workspace && conflict && source===file) conflictDialog(host,path,text);
@@ -654,14 +680,85 @@
       richEditor?.toggle();
       modeLabel();
     });
+    const settingsLabel=lang("编辑器设置","Editor settings");
+    const editorSettings=button("ce-fx-settings",null,()=>{
+      const editor=richEditor;
+      if(!editor)return;
+      const box=popup(settingsLabel);
+      box.onclick=e=>{
+        if(e.target!==box)return;
+        const r=box.getBoundingClientRect();
+        if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)box.close();
+      };
+      box.classList.add("ce-fx-display");
+      const scale=element("div","ce-fx-scale");
+      const step=(delta,label,glyph)=>{
+        const b=button("",glyph,()=>{
+          editor.setZoom(delta?editor.zoom+delta:100);
+          update();
+        });
+        b.setAttribute("aria-label",label);
+        return b;
+      };
+      const smaller=step(-10,lang("缩小","Zoom out"),"−");
+      const reset=step(0,lang("恢复 100%","Reset zoom"),"");
+      const larger=step(10,lang("放大","Zoom in"),"+");
+      scale.append(smaller,reset,larger);
+      const wrap=button("ce-fx-wrap",lang("自动换行","Word wrap"),()=>{
+        editor.setWrap(!editor.wrap);
+        update();
+      });
+      wrap.setAttribute("role","switch");
+      wrap.append(element("span","ce-fx-toggle"));
+      const row=element("label","ce-fx-grammar",lang("语法高亮","Syntax"));
+      const pick=element("select");
+      pick.setAttribute("aria-label",lang("语法高亮","Syntax"));
+      const name=item=>item.id==="text"?lang("纯文本","Plain text"):item.name;
+      const detected=editor.options.find(item=>item.id===editor.detected);
+      const add=(id,label)=>{
+        const entry=element("option",null,label);
+        entry.value=id;
+        pick.append(entry);
+      };
+      add("auto",lang("自动","Auto")+" · "+name(detected));
+      for(const item of editor.options)add(item.id,name(item));
+      pick.value=editor.choice;
+      pick.onchange=()=>{
+        editor.setLanguage(pick.value);
+        modeLabel();
+        update();
+      };
+      row.append(pick);
+      function update(){
+        reset.textContent=editor.zoom+"%";
+        smaller.disabled=editor.zoom<=50;
+        larger.disabled=editor.zoom>=400;
+        wrap.setAttribute("aria-checked",String(editor.wrap));
+      }
+      update();
+      box.append(scale,wrap,row);
+      const actions=element("div","ce-fx-file-actions");
+      for(const action of [copyAll,viewer]){
+        if(!action.hidden)actions.append(button("",action.textContent,()=>{box.close();action.click();}));
+      }
+      if(actions.childElementCount)box.append(actions);
+      const done=button("ce-fx-done",lang("完成","Done"),()=>box.close());
+      box.append(done);
+    });
+    editorSettings.append(icon("settings"));
+    editorSettings.setAttribute("aria-label",settingsLabel);
+    editorSettings.setAttribute("aria-haspopup","dialog");
+    editorSettings.title=settingsLabel;
     function modeLabel(){
+      editorSettings.hidden=!richEditor;
+      top.classList.toggle("ce-fx-text-tools",!!richEditor);
       switchMode.hidden=!richEditor?.md;
       if(switchMode.hidden)return;
       switchMode.textContent=richEditor.visual?lang("源码","Source"):lang("可视化","Visual");
       switchMode.title=switchMode.textContent;
       requestAnimationFrame(()=>{if(selected)breadcrumb.scrollLeft=(getComputedStyle(explorer).direction==="rtl"?-1:1)*breadcrumb.scrollWidth;});
     }
-    top.append(breadcrumb, viewer, switchMode, copyAll, editFile, closePreview);
+    top.append(breadcrumb, viewer, switchMode, copyAll, editorSettings, editFile, closePreview);
     const tree = element("div", "ce-fx-tree");
     tree.setAttribute("role", "tree");
     tree.setAttribute("aria-label", copy.files);
@@ -744,6 +841,7 @@
     }
     function renderPreview() {
       suspended=null;
+      if(menu?.classList.contains("ce-fx-display"))menu.close();
       richEditor?.destroy();
       richEditor=null;
       modeLabel();
@@ -771,12 +869,18 @@
         preview.append(status(file.reason||copy.failed, () => openFile(selected)));
         return;
       }
+      if(file.tooLarge){
+        preview.append(status(file.tooLarge==="image"?
+          lang("图片超过 100 MB，无法预览","Image exceeds the 100 MB preview limit"):
+          lang("文本文件超过 50 MB，无法预览或编辑","Text exceeds the 50 MB preview and edit limit")));
+        return;
+      }
       if (file.image) {
         const image = element("img","ce-fx-image");
         image.alt = nameOf(selected);
         image.decoding = "async";
         const stage = imageViewer(image,language);
-        image.onerror = () => stage.replaceWith(status(copy.binary));
+        image.onerror = () => stage.replaceWith(status(lang("图片读取或解码失败，无法预览","Could not read or decode the image")));
         image.src = file.imageData || "/api/workbench/" + route("image",selected) + "&workspace=" + encodeURIComponent(file.workspace);
         preview.append(stage);
         return;
@@ -1149,8 +1253,13 @@
       try {
         const available=loadEditor().then(()=>true,()=>false);
         result = drafts.get(workspace + "/" + path)?.file || await request(route("file", path));
-        if(result.stream)result=await readStream(result);
-        if(!result.image&&!result.binary&&!await available)throw Error(copy.failed);
+        if(!result.tooLarge&&(!result.binary||result.image)){
+          if(result.size>(result.image?100:50)*1024*1024)result={tooLarge:result.image?"image":"text"};
+        }
+        if(!result.tooLarge){
+          if(result.stream)result=await readStream(result,path);
+          if(!result.image&&!result.binary&&!await available)throw Error(copy.failed);
+        }
       } catch (_) {
         result = { failed: true,reason:readError(_) };
       }

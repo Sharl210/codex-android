@@ -14,9 +14,6 @@ import {shell} from "@codemirror/legacy-modes/mode/shell";
 import {yaml} from "@codemirror/legacy-modes/mode/yaml";
 import {css} from "@codemirror/legacy-modes/mode/css";
 
-const modes = {c,h:c,cpp,hpp:cpp,hxx:cpp,cc:cpp,cxx:cpp,java,cs:csharp,kt:kotlin,kts:kotlin,
-  py:python,pyw:python,rs:rust,go,xml,html,htm:html,sh:shell,bash:shell,yml:yaml,yaml,css,
-  js:javascript,mjs:javascript,cjs:javascript,jsx:javascript,ts:typescript,tsx:typescript,json};
 const markdown=new Language(defineLanguageFacet(),parser.configure(GFM));
 class Bullet extends WidgetType {
   toDOM(){const b=document.createElement("span");b.textContent="•";b.className="ce-bullet";return b;}
@@ -72,27 +69,96 @@ const formatted=ViewPlugin.fromClass(class {
   provide:plugin=>EditorView.atomicRanges.of(v=>v.plugin(plugin)?.hidden||Decoration.none)
 });
 const raw=[lineNumbers(),syntaxHighlighting(classHighlighter)];
-const rich=[formatted,EditorView.lineWrapping,EditorView.editorAttributes.of({class:"ce-rich"})];
+const rich=[formatted,EditorView.editorAttributes.of({class:"ce-rich"})];
+const languages={
+  text:["Plain text"],md:["Markdown"],c:["C",c],cpp:["C++",cpp],cs:["C#",csharp],css:["CSS",css],
+  go:["Go",go],html:["HTML",html],java:["Java",java],js:["JavaScript",javascript],json:["JSON",json],
+  kt:["Kotlin",kotlin],py:["Python",python],rs:["Rust",rust],sh:["Shell",shell],ts:["TypeScript",typescript],
+  xml:["XML",xml],yaml:["YAML",yaml]
+};
+const aliases={h:"c",cc:"cpp",hpp:"cpp",hxx:"cpp",cxx:"cpp",kts:"kt",pyw:"py",htm:"html",
+  bash:"sh",yml:"yaml",mjs:"js",cjs:"js",jsx:"js",tsx:"ts",markdown:"md",mdown:"md",mkd:"md"};
+const options=Object.entries(languages).map(([id,[name]])=>({id,name}));
+const grammar=id=>id==="md"?markdown:id==="text"?[]:StreamLanguage.define(languages[id][1]);
 window.__ceEditor=({parent,path,doc,initial,readonly,change,save,label})=>{
-  const ext=path.split(".").pop().toLowerCase();
-  const md=/^(md|markdown|mdown|mkd)$/.test(ext);
-  const mode=new Compartment(),lock=new Compartment();
+  const ext=path.split("/").pop().split(".").pop().toLowerCase();
+  const detected=Object.hasOwn(aliases,ext)?aliases[ext]:Object.hasOwn(languages,ext)?ext:"text";
+  const syntax=new Compartment(),mode=new Compartment(),wrap=new Compartment(),lock=new Compartment();
   const access=on=>[EditorState.readOnly.of(on),EditorView.editable.of(!on)];
-  let visual=md;
+  let choice="auto",language=detected,visual=language==="md",manualWrap=null,zoom=100;
+  const wrapped=()=>manualWrap??visual;
+  const wrapping=()=>wrapped()?EditorView.lineWrapping:[];
   const view=new EditorView({parent,doc,extensions:[
-    md?markdown:Object.hasOwn(modes,ext)?StreamLanguage.define(modes[ext]):[],
-    mode.of(md?rich:raw),lock.of(access(readonly)),
+    syntax.of(grammar(language)),mode.of(visual?rich:raw),wrap.of(wrapping()),lock.of(access(readonly)),
     EditorView.contentAttributes.of({"aria-label":label,spellcheck:"false",autocapitalize:"off"}),
     history(),keymap.of([{key:"Mod-s",run(){save();return true;}},...historyKeymap,...defaultKeymap]),
     EditorView.updateListener.of(u=>{if(u.docChanged)change();})
   ]});
   let baseline=initial===undefined?view.state.doc:view.state.toText(initial);
+  function configure(effects){
+    const anchor=view.lineBlockAtHeight(view.scrollDOM.scrollTop).from;
+    view.dispatch({effects:[...effects,wrap.reconfigure(wrapping()),EditorView.scrollIntoView(anchor,{y:"start",yMargin:0})]});
+  }
+  const scroller=view.scrollDOM;
+  function focusPoint(x,y){
+    const rect=scroller.getBoundingClientRect();
+    const pos=view.posAtCoords({x:x??rect.left+rect.width/2,y:y??rect.top+rect.height/2},false);
+    const at=view.coordsAtPos(pos);
+    return at&&{pos,x:at.left,y:at.top};
+  }
+  function scale(value,point){
+    const next=Math.max(50,Math.min(400,Math.round(value)));
+    if(!Number.isFinite(next)||next===zoom)return;
+    zoom=next;
+    view.dom.style.setProperty("--ce-text-scale",String(zoom/100));
+    view.requestMeasure({key:scroller,read(){
+      if(point&&point.pos<=view.state.doc.length)return view.coordsAtPos(point.pos);
+    },write(at){
+      if(!at)return;
+      scroller.scrollTop+=at.top-point.y;
+      if(!wrapped())scroller.scrollLeft+=at.left-point.x;
+    }});
+  }
+  let pinch,frame;
+  const distance=(a,b)=>Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);
+  function gesture(e){
+    if(e.touches.length!==2){
+      if(pinch){cancelAnimationFrame(frame);scale(pinch.next,pinch.point);pinch=null;}
+      return;
+    }
+    if(e.cancelable)e.preventDefault();
+    e.stopPropagation();
+    const [a,b]=e.touches;
+    if(!pinch){
+      pinch={start:zoom,next:zoom,span:Math.max(1,distance(a,b)),
+        point:focusPoint((a.clientX+b.clientX)/2,(a.clientY+b.clientY)/2)};
+    }else{
+      pinch.next=pinch.start*distance(a,b)/pinch.span;
+      cancelAnimationFrame(frame);
+      frame=requestAnimationFrame(()=>scale(pinch.next,pinch.point));
+    }
+  }
+  const listeners=new AbortController();
+  for(const event of ["touchstart","touchmove","touchend","touchcancel"])
+    view.dom.addEventListener(event,gesture,{capture:true,passive:false,signal:listeners.signal});
   return {
-    md, get visual(){return visual;},
+    options,detected,get choice(){return choice;},get md(){return language==="md";},
+    get visual(){return visual;},get wrap(){return wrapped();},get zoom(){return zoom;},
+    setZoom(value){scale(value,focusPoint());},
+    setWrap(on){manualWrap=on;configure([]);},
+    setLanguage(id){
+      if(id!=="auto"&&!Object.hasOwn(languages,id))return;
+      choice=id;
+      const next=id==="auto"?detected:id;
+      if(language===next)return;
+      language=next;
+      visual=language==="md";
+      configure([syntax.reconfigure(grammar(language)),mode.reconfigure(visual?rich:raw)]);
+    },
     toggle(){
-      const anchor=view.lineBlockAtHeight(view.scrollDOM.scrollTop).from;
+      if(language!=="md")return;
       visual=!visual;
-      view.dispatch({effects:[mode.reconfigure(visual?rich:raw),EditorView.scrollIntoView(anchor,{y:"start",yMargin:0})]});
+      configure([mode.reconfigure(visual?rich:raw)]);
     },
     get value(){return view.state.doc.toString();},
     get doc(){return view.state.doc;},
@@ -104,6 +170,6 @@ window.__ceEditor=({parent,path,doc,initial,readonly,change,save,label})=>{
       const line=view.state.doc.line(n);
       view.dispatch({selection:{anchor:line.from,head:line.to},effects:EditorView.scrollIntoView(line.from,{y:"center"})});
     },
-    resume(){view.requestMeasure();},destroy(){view.destroy();}
+    resume(){view.requestMeasure();},destroy(){listeners.abort();cancelAnimationFrame(frame);view.destroy();}
   };
 };

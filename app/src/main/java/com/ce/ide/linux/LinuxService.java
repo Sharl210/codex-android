@@ -203,7 +203,7 @@ public final class LinuxService extends Service {
     }
     private static JSONObject request(DataInputStream in)throws Exception{
         int n=in.readInt();
-        if(n<0||n>34*1024*1024)throw new IOException();
+        if(n<0||n>102*1024*1024)throw new IOException();
         byte[] b=new byte[n];in.readFully(b);return new JSONObject(new String(b,StandardCharsets.UTF_8));
     }
     private void serve(ParcelFileDescriptor fd){
@@ -279,7 +279,8 @@ public final class LinuxService extends Service {
             else TransferTar.send(p,out,n->{});
         }else if(op.equals("cleanup"))TransferTar.clean(TransferTar.temporary(p,req.getString("id")));
         else if(op.equals("file")){
-            if(!Files.isRegularFile(p,NOFOLLOW_LINKS)||Files.size(p)>com.ce.ide.core.DeviceReader.PREVIEW)return result.put("binary",true);
+            if(!Files.isRegularFile(p,NOFOLLOW_LINKS))return result.put("binary",true);
+            if(Files.size(p)>com.ce.ide.core.DeviceReader.PREVIEW)return result.put("tooLarge","text").put("size",Files.size(p));
             byte[] data=content(p);
             try{
                 String text=StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString();
@@ -310,7 +311,14 @@ public final class LinuxService extends Service {
                             if(n<0||n>65536)throw new IOException();
                             TransferTar.copy(in,dest,n,k->{});
                         }
-                    }else dest.write(req.optString("text").getBytes(StandardCharsets.UTF_8));
+                    }else{
+                        String encoding=req.optString("encoding","utf-8");
+                        boolean le="utf-16le".equals(encoding),be="utf-16be".equals(encoding);
+                        byte[] data=((le||be||"utf-8-bom".equals(encoding)?"\ufeff":"")+req.optString("text"))
+                            .getBytes(le?StandardCharsets.UTF_16LE:be?StandardCharsets.UTF_16BE:StandardCharsets.UTF_8);
+                        if(data.length>com.ce.ide.core.DeviceReader.PREVIEW)throw new IOException("文本超过 50 MB，无法保存");
+                        dest.write(data);
+                    }
                 }
                 if(save){
                     if(!revision(p).equals(req.getString("revision")))throw new IOException("文件版本冲突");

@@ -13,7 +13,8 @@ import org.json.*;
 
 /** One foreground file-browser request per process. Paths travel over stdin only. */
 public final class DeviceReader {
-    public static final int PREVIEW=16*1024*1024;
+    public static final int PREVIEW=50*1024*1024;
+    public static final int IMAGE_LIMIT=100*1024*1024;
     private static final Pattern PRIVATE=Pattern.compile(
         "(?i)\\.git|\\.codex|\\.ssh|\\.gnupg|\\.netrc|\\.npmrc|\\.pypirc|\\.env(?:\\..*)?|auth\\.json|credentials(?:\\.json)?|secrets\\.json|automations\\.json|adbkey(?:\\.pub)?");
     private static final Pattern INVALID=Pattern.compile("[/\\\\:\\x00-\\x1f\\x7f]");
@@ -147,6 +148,19 @@ public final class DeviceReader {
         return null;
     }
 
+    public static boolean exceedsLimit(JSONObject result,long size,String mime,ByteBuffer header)throws Exception{
+        if(size<=(mime==null?PREVIEW:IMAGE_LIMIT))return false;
+        result.put("size",size);
+        if(mime==null&&header.position()>=2&&header.getShort(0)!=(short)0xfffe&&header.getShort(0)!=(short)0xfeff){
+            for(int n=0;n<Math.min(12,header.position());n++)if(header.get(n)==0){
+                result.put("binary",true);
+                return true;
+            }
+        }
+        result.put("tooLarge",mime==null?"text":"image");
+        return true;
+    }
+
     private static void preview(Path file) throws Exception {
         JSONObject result=row(file);
         if(!"file".equals(result.getString("type")))throw new IOException("请选择文件");
@@ -156,7 +170,11 @@ public final class DeviceReader {
             ByteBuffer data=ByteBuffer.allocate(65536);
             while(data.position()<12&&input.read(data)>0){}
             String mime=image(data);
-            long remaining=mime==null?Math.min(size,PREVIEW):size;
+            if(exceedsLimit(result,size,mime,data)){
+                System.out.println(result.toString());
+                return;
+            }
+            long remaining=size;
             result.put("size",size).put("bytes",remaining).put("truncated",remaining<size);
             if(mime!=null)result.put("image",mime).put("binary",true);
             input.position(0);
