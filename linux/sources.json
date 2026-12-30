@@ -14,8 +14,8 @@
         "e7d830fac451b3af5de9b86fb1aa593d6b63cd3c31794b794342f80347e60dfc"
       ],
       [
-        "pool/main/u/util-linux/util-linux_2.42.4_x86_64.deb",
-        "7fde1137a041782cb6950ee701a25b93e6e16b5cc64b36f7d044cdd358ddfc37"
+        "pool/main/u/util-linux/util-linux_2.42.4-1_x86_64.deb",
+        "9f48d4bf3a6d200f6d3c7f7f73a44ec733af7f08258b17f57d4075469e883236"
       ]
     ],
     "debian": {
@@ -38,8 +38,8 @@
         "0ac16044ed235e085e9f18ad834ae96220ef46d60a81449b60a65aa18de7c5fa"
       ],
       [
-        "pool/main/u/util-linux/util-linux_2.42.4_aarch64.deb",
-        "c670b2ef280c2be220c720faff335da2e91de95deddaeffecd482392e4d781a1"
+        "pool/main/u/util-linux/util-linux_2.42.4-1_aarch64.deb",
+        "6940ce428c49079d2541d83d79181981fdad3f97f8059e8b2e7714cc89420955"
       ]
     ],
     "debian": {
