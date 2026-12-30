@@ -27,6 +27,7 @@ workbench_sources = {
         "terminal/index.html", "terminal/terminal.js", "terminal/terminal.css",
     )},
     "web/__ce_android_boot.js": "assets/web/__ce_android_boot.js",
+    "web/__ce_editor.js": "assets/web/__ce_editor.js",
     "web/__ce_file_explorer.js": "assets/web/__ce_file_explorer.js",
     "web/__ce_file_explorer.css": "assets/web/__ce_file_explorer.css",
     "web/__ce_paste.js": "assets/web/__ce_paste.js",

@@ -3,20 +3,17 @@ package com.ce.ide.core;
 import android.content.Context;
 import java.io.*;
 import java.nio.ByteBuffer;
-import java.nio.CharBuffer;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.*;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.util.Base64;
 import java.util.concurrent.*;
 import java.util.regex.Pattern;
 import org.json.*;
 
 /** One foreground file-browser request per process. Paths travel over stdin only. */
 public final class DeviceReader {
-    private static final int PREVIEW=128*1024;
-    private static final int IMAGE=4*1024*1024;
+    public static final int PREVIEW=16*1024*1024;
     private static final Pattern PRIVATE=Pattern.compile(
         "(?i)\\.git|\\.codex|\\.ssh|\\.gnupg|\\.netrc|\\.npmrc|\\.pypirc|\\.env(?:\\..*)?|auth\\.json|credentials(?:\\.json)?|secrets\\.json|automations\\.json|adbkey(?:\\.pub)?");
     private static final Pattern INVALID=Pattern.compile("[/\\\\:\\x00-\\x1f\\x7f]");
@@ -48,28 +45,71 @@ public final class DeviceReader {
         return exchange(builder,validate(request));
     }
 
+    public static final String PREFIX="/__ce_preview/";
+    private static final ConcurrentHashMap<String,Preview> pending=new ConcurrentHashMap<>();
+    private static final ScheduledExecutorService expiry=Executors.newSingleThreadScheduledExecutor(r->{
+        Thread thread=new Thread(r,"PreviewExpiry");
+        thread.setDaemon(true);
+        return thread;
+    });
+    public static final class Preview extends FilterInputStream {
+        public final String mime;
+        public final long length;
+        private final Process child;
+        private Preview(InputStream input,String type,long bytes,Process process) {
+            super(input);
+            mime=type;
+            length=bytes;
+            child=process;
+        }
+        @Override public void close()throws IOException{
+            if(child!=null&&child.isAlive())child.destroyForcibly();
+            super.close();
+        }
+    }
+    public static Preview take(String url){return pending.remove(url);}
+    public static String publish(InputStream input,String type,long bytes,Process child){
+        String url=PREFIX+java.util.UUID.randomUUID();
+        pending.put(url,new Preview(input,type,bytes,child));
+        expiry.schedule(()->{
+            Preview orphan=take(url);
+            if(orphan!=null)try{orphan.close();}catch(IOException ignored){}
+        },30,TimeUnit.SECONDS);
+        return url;
+    }
     static String exchange(ProcessBuilder builder, JSONObject request) throws Exception {
         Process child=builder.start();
-        FutureTask<String> result=new FutureTask<>(()->{
+        BufferedInputStream input=new BufferedInputStream(child.getInputStream(),65536);
+        FutureTask<JSONObject> result=new FutureTask<>(()->{
             try(OutputStream out=child.getOutputStream()){
                 out.write((request.toString()+"\n").getBytes(StandardCharsets.UTF_8));
             }
-            try(BufferedReader in=new BufferedReader(new InputStreamReader(child.getInputStream(),StandardCharsets.UTF_8))){
-                String line=in.readLine();
-                if(line==null||child.waitFor()!=0)throw new IOException("请检查文件访问权限和 Root 授权");
-                return new JSONObject(line).toString();
+            ByteArrayOutputStream header=new ByteArrayOutputStream();
+            for(int ch;(ch=input.read())!=-1;){
+                if(ch=='\n')return new JSONObject(header.toString("UTF-8"));
+                header.write(ch);
             }
+            throw new EOFException();
         });
-        Thread drain=new Thread(result,"DeviceFileRead");
-        drain.start();
+        boolean transferred=false;
+        new Thread(result,"DeviceFileRead").start();
         try {
-            return result.get(60,TimeUnit.SECONDS);
+            JSONObject meta=result.get(60,TimeUnit.SECONDS);
+            if(meta.has("bytes")){
+                String url=publish(input,meta.optString("image","text/plain"),meta.getLong("bytes"),child);
+                transferred=true;
+                meta.put("stream",url);
+            }
+            return meta.toString();
         } catch(TimeoutException timeout) {
             throw new IOException("读取超时，请检查 Root 授权");
         } catch(ExecutionException failed) {
             throw new IOException("请检查文件访问权限和 Root 授权");
         } finally {
-            if(child.isAlive())child.destroyForcibly();
+            if(!transferred){
+                if(child.isAlive())child.destroyForcibly();
+                input.close();
+            }
             result.cancel(true);
         }
     }
@@ -105,7 +145,7 @@ public final class DeviceReader {
         return new JSONObject().put("entries",entries).put("truncated",truncated);
     }
 
-    private static String image(ByteBuffer data) {
+    public static String image(ByteBuffer data) {
         if(data.position()<12)return null;
         if(data.getLong(0)==0x89504e470d0a1a0aL)return "image/png";
         if((data.getInt(0)>>>8)==0xffd8ff)return "image/jpeg";
@@ -115,33 +155,29 @@ public final class DeviceReader {
         return null;
     }
 
-    private static JSONObject preview(Path file) throws Exception {
+    private static void preview(Path file) throws Exception {
         JSONObject result=row(file);
         if(!"file".equals(result.getString("type")))throw new IOException("请选择文件");
         try(SeekableByteChannel input=Files.newByteChannel(file,StandardOpenOption.READ,LinkOption.NOFOLLOW_LINKS)){
             if(!file.toRealPath().equals(file))throw new IOException("不支持通过符号链接预览");
             long size=input.size();
-            result.put("size",size);
-            ByteBuffer data=ByteBuffer.allocate(PREVIEW+1);
-            while(data.hasRemaining()&&input.read(data)>0){}
+            ByteBuffer data=ByteBuffer.allocate(65536);
+            while(data.position()<12&&input.read(data)>0){}
             String mime=image(data);
-            if(mime!=null){
-                if(size>IMAGE)throw new IOException("图片过大，无法通过 Root 预览");
-                ByteBuffer full=ByteBuffer.allocate((int)size);
-                input.position(0);
-                while(full.hasRemaining()&&input.read(full)>0){}
-                if(full.hasRemaining())throw new IOException("文件已发生变化，请重试");
-                return result.put("image",mime).put("binary",true)
-                    .put("imageData","data:"+mime+";base64,"+Base64.getEncoder().encodeToString(full.array()));
+            long remaining=mime==null?Math.min(size,PREVIEW):size;
+            result.put("size",size).put("bytes",remaining).put("truncated",remaining<size);
+            if(mime!=null)result.put("image",mime).put("binary",true);
+            input.position(0);
+            System.out.println(result.toString());
+            while(remaining>0&&!System.out.checkError()){
+                data.clear();
+                data.limit((int)Math.min(data.capacity(),remaining));
+                int count=input.read(data);
+                if(count<=0)break;
+                System.out.write(data.array(),0,count);
+                remaining-=count;
             }
-            boolean truncated=data.position()>PREVIEW;
-            data.flip();
-            if(truncated)data.limit(PREVIEW);
-            CharBuffer text=CharBuffer.allocate(data.remaining());
-            CoderResult decoded=StandardCharsets.UTF_8.newDecoder().decode(data,text,!truncated);
-            text.flip();
-            boolean binary=decoded.isError()||Pattern.compile("[\\x00-\\x08\\x0b\\x0e-\\x1f]").matcher(text).find();
-            return result.put("binary",binary).put("truncated",truncated).put("text",binary?"":text.toString());
+            System.out.flush();
         }
     }
 
@@ -152,7 +188,7 @@ public final class DeviceReader {
         switch(input.getString("action")){
             case "stat":return row(file);
             case "files":return list(file,input.getString("include"));
-            case "file":return preview(file);
+            case "file":preview(file);return null;
             default:throw new IOException("不支持的文件操作");
         }
     }
@@ -168,6 +204,6 @@ public final class DeviceReader {
             response=new JSONObject().put("error",message!=null&&message.matches("^[一-龥].*")?
                 message:"当前权限无法读取此位置");
         }
-        System.out.println(response.toString());
+        if(response!=null)System.out.println(response.toString());
     }
 }

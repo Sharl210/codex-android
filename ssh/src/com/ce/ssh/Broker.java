@@ -137,7 +137,7 @@ public final class Broker extends Service {
             DataInputStream in=new DataInputStream(new ParcelFileDescriptor.AutoCloseInputStream(fd));
             DataOutputStream out=new DataOutputStream(new ParcelFileDescriptor.AutoCloseOutputStream(fd))) {
             try {
-                JSONObject req=new JSONObject(new String(read(in,1024*1024),StandardCharsets.UTF_8));
+                JSONObject req=new JSONObject(new String(read(in,34*1024*1024),StandardCharsets.UTF_8));
                 Hosts store=new Hosts(this);
                 String op=req.getString("op");
                 if(op.equals("hosts")){

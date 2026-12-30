@@ -1,0 +1,18 @@
+{
+  "name": "ce-editor",
+  "private": true,
+  "scripts": {
+    "build": "esbuild index.js --bundle --minify --target=chrome105 --outfile=../web/__ce_editor.js"
+  },
+  "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/legacy-modes": "6.5.5",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.5",
+    "@lezer/common": "1.5.7",
+    "@lezer/highlight": "1.2.5",
+    "@lezer/markdown": "1.8.3",
+    "esbuild": "0.28.2"
+  }
+}

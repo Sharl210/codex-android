@@ -7,7 +7,7 @@ const crypto = require("node:crypto");
 
 const MAX_ENTRIES = 500;
 const MAX_SCANNED = 2000;
-const MAX_PREVIEW_BYTES = 128 * 1024;
+const MAX_PREVIEW_BYTES = 16 * 1024 * 1024;
 const HAS_FD_PATHS = process.platform === "linux" || process.platform === "android";
 const DIR_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_DIRECTORY || 0) | (fs.constants.O_NOFOLLOW || 0);
 const FILE_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0);
@@ -217,17 +217,21 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace, readOnly = fal
   async function readFile(relativePath) {
     return withEntry(relativePath, "file", async (_absolute, handle, displayPath) => {
       const stat = await handle.stat();
-      const sample = Buffer.allocUnsafe(MAX_PREVIEW_BYTES + 1);
+      // Probe before allocating a text buffer. Image bytes travel on the streaming route.
+      const header=Buffer.allocUnsafe(12);
+      const probe=await handle.read(header,0,header.length,0);
+      const image=imageType(header.subarray(0,probe.bytesRead));
+      if (image) return {path:displayPath, image, binary:true, size:stat.size, workspace:getWorkspace()};
+      const sample = Buffer.allocUnsafe(Math.min(stat.size,MAX_PREVIEW_BYTES) + 1);
       let length = 0;
       while (length < sample.length) {
-        const { bytesRead } = await handle.read(sample, length, sample.length - length, length);
+        const { bytesRead } = await handle.read(sample, length, Math.min(sample.length-length,256*1024), length);
         if (!bytesRead) break;
         length += bytesRead;
       }
       const truncated = length > MAX_PREVIEW_BYTES;
       const preview = sample.subarray(0, Math.min(length, MAX_PREVIEW_BYTES));
-      const image = imageType(preview);
-      if (image) return {path:displayPath, image, binary:true, size:stat.size, workspace:getWorkspace()};
+      if (length !== Math.min(stat.size,sample.length)) throw error(409,"File changed.");
       let text = "";
       let binary = false;
       try {

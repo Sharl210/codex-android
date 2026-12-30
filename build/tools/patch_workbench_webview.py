@@ -38,7 +38,7 @@ FORK_REPLACEMENT = br"""await (async () => {
   const ceRecovery = {};
   __CE_RECOVERY__
   const send = (method, params) => i.sendRequest(method, params, v);
-  if (o.lastTurnId && !o.ceSeed && !i.getConversation?.(o.sourceConversationId)?.ephemeral) {
+  if (!o.ceDirect && o.lastTurnId && !o.ceSeed && !i.getConversation?.(o.sourceConversationId)?.ephemeral) {
     let fork;
     try { fork = await send("thread/fork",r.request); }
     catch (error) {
@@ -97,7 +97,7 @@ function CeAndroidSide() {
           stage="instructions";
           // WebView hosts do not always supply the desktop thread configuration service.
           let host;
-          if(n("GaA7").y?.threadConfiguration){
+          if(!settings?.direct && n("GaA7").y?.threadConfiguration){
             const instructionOverrides=n("zHSq").s(scope.get(n("OMIV").M),
               scope.get(s.y6,parent) ?? mode?.settings?.model ?? settings?.model ?? null);
             const result=await n("v3eX").Y({cwd,hostId:"local",threadId:parent,instructionOverrides,
@@ -107,14 +107,14 @@ function CeAndroidSide() {
           }
           if(routes.get(parent)!==bridge)throw Object.assign(Error("Route changed"),{ceStage:"context"});
           stage="fork";
-          const child=await manager().forkConversationFromLatest({
-            ceOpening:true,ceSeed:seed,cePrefix:prefix,lastTurnId,sourceConversationId:parent,threadSource:"side_chat",cwd,workspaceRoots,
+          const child=await manager().forkConversationFromLatest(JSON.parse(JSON.stringify({
+            ceOpening:true,ceDirect:!!(settings?.direct||seed?.length),ceSeed:seed,cePrefix:prefix,lastTurnId,sourceConversationId:parent,threadSource:"side_chat",cwd,workspaceRoots,
             collaborationMode:mode,model:mode?.settings?.model || settings?.model || undefined,
             reasoningEffort:mode?.settings?.reasoning_effort ?? settings?.effort,
             ephemeral:true,addForkedSyntheticItem:false,sideConversation:true,
             developerInstructions:n("ybHr").I({host,persistent:false}),
             sideConversationParentNavigationPath:scope.value.pathname+(scope.value.search??"")
-          });
+          })));
           return {conversationId:child.conversationId,hostId:"local",persistent:!child.ephemeral,prefixIncluded:true,
             creation:{firstTurn:{status:child.synchronization?.status==="failed"?"not-started":"not-requested"}}};
         } catch(error) {
@@ -196,11 +196,11 @@ ROUTER_REPLACEMENT = b"""let eG=k;
     manager().setThreadTitle(id, title, {source:"manual", requireAcknowledgement:true});
   window.__ceSourceSettings = async id => {
     const rpc = manager();
-    const [chat, state, meta] = await Promise.all([
+    const [chat, state, meta] = (await Promise.allSettled([
       rpc.getFollowUpContext(id),
       rpc.getThreadExecutionState(id),
       rpc.getCachedConversationMetadata(id)
-    ]);
+    ])).map(result=>result.value);
     const settings = chat?.latestCollaborationMode?.settings;
     return {model: settings?.model || state?.latestModel || meta?.latestModel,
             effort: settings?.reasoning_effort ?? state?.latestReasoningEffort,
@@ -354,6 +354,16 @@ def patch_asset(name, original):
             b'o.ephemeral&&!o.attachToSource&&o.threadSource==="side_chat"&&i.getHostId()==="local"&&'
             b'(o.lastTurnId||Array.isArray(o.ceSeed)&&o.ceSeed.length>0);if(!ceSideSnapshot&&u?.ephemeral===!0)throw Error(', 1)
         original = original.replace(history, b'||ceSideSnapshot' + history, 1)
+        prepare = b'let r=await m.prepareRequest(),c=o.trace'
+        if original.count(prepare) != 1:
+            raise ValueError("Missing local request preparation")
+        original = original.replace(prepare,
+            b'let r=ceSideSnapshot&&o.ceDirect?{request:{threadId:o.sourceConversationId,'
+            b'cwd:o.cwd,runtimeWorkspaceRoots:o.workspaceRoots,model:o.model,'
+            b'developerInstructions:o.developerInstructions,threadSource:"side_chat",'
+            b'ephemeral:true,excludeTurns:true,lastTurnId:o.lastTurnId,'
+            b'config:o.reasoningEffort?{model_reasoning_effort:o.reasoningEffort}:undefined}}'
+            b':await m.prepareRequest(),c=o.trace', 1)
         source = (Path(__file__).resolve().parents[2] / "web/__ce_recover_fork.js").read_bytes()
         recovery = source.replace(b"window.__ceRecoverFork =", b"ceRecovery.__ceRecoverFork =").replace(
             b"window.__ceSideHistory =", b"ceRecovery.__ceSideHistory =")

@@ -380,6 +380,41 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   }
   assert.equal(await run('touch("start",160,200);touch("move",170,350)'),false);
   await resize(320);
+  await run(read("__ce_editor.js")+"\n;true");
+  await run(`
+    const beforePreview=window.fetch;
+    let reads=0;
+    window.fetch=async(url,options)=>{
+      if(String(url).includes("file-location?"))return Response.json({type:"file",path:"plan.md",workspace:"/demo"});
+      if(String(url).includes("/file?")){
+        reads++;
+        return Response.json({text:"# Workbench\\n\\n"+"Document line\\n".repeat(120),revision:"test",workspace:"/demo"});
+      }
+      return beforePreview(url,options);
+    };
+    window.__ceOpenReadFile({path:"/demo/plan.md"});
+  `);
+  await waitFor('!!document.querySelector(".ce-wb-right.ce-wb-visible .ce-rich .ce-title")');
+  await run('const previewNode=document.querySelector(".cm-editor");document.querySelector(".ce-fx-mode").click()');
+  await pause(330);
+  await run('const scroll=previewNode.querySelector(".cm-scroller");scroll.scrollTop=850;true');
+  await pause(100);
+  for(const action of ['touch("start",40,220);touch("move",300,220);touch("end")',
+      'document.querySelector(\'[aria-label="收起右侧栏"]\').click()']){
+    const before=await run("scroll.scrollTop");
+    assert.ok(before>790);
+    await run(action);
+    await waitFor('!document.querySelector(".ce-wb-right.ce-wb-visible")');
+    await pause(300);
+    await run('document.querySelector(\'[aria-label="工具"]\').click()');
+    await waitFor('!!document.querySelector(".ce-wb-right.ce-wb-visible .cm-editor")');
+    await pause(300);
+    assert.deepEqual(await run('[reads,previewNode===document.querySelector(".cm-editor"),previewNode.classList.contains("ce-rich"),scroll.scrollTop]'),[1,true,false,before]);
+  }
+  await run('document.querySelector(".ce-fx-close").click()');
+  await waitFor('!!document.querySelector(".ce-wb-right.ce-wb-visible .ce-fx-tree:not([hidden])")');
+  await run('window.fetch=beforePreview;workbench.systemBack()');
+  await waitFor('!document.querySelector(".ce-wb-right.ce-wb-visible")');
   const longTitle=await run(`
     const holder=header.querySelector(".ce-native-title");
     holder.innerHTML='<button data-ce-outline-title>测试标题'+"超长文本".repeat(48)+"</button>";

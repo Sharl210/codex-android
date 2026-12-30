@@ -16,6 +16,7 @@ import android.webkit.WebViewClient;
 
 import com.ce.ide.bridge.AndroidBridge;
 import com.ce.ide.core.CoreRuntimeState;
+import com.ce.ide.core.DeviceReader;
 import com.ce.ide.oauth.OAuthManager;
 import com.ce.ide.util.LoopbackHost;
 
@@ -180,6 +181,19 @@ public final class AgyWebViewClient extends WebViewClient {
         Uri reqUri = request.getUrl();
         int port = bridge.getEnginePort();
         boolean isCore = LoopbackHost.isCoreOrigin(reqUri, port);
+        if(isCore && reqUri.getPath()!=null && reqUri.getPath().startsWith(DeviceReader.PREFIX)){
+            if(request.isForMainFrame() || !"GET".equals(request.getMethod()) || !mainFrameOnCoreOrigin)
+                return blockedResponse();
+            DeviceReader.Preview preview=DeviceReader.take(reqUri.getPath());
+            if(preview==null)return blockedResponse();
+            Map<String,String> headers=new java.util.HashMap<>();
+            headers.put("Cache-Control","no-store");
+            headers.put("Content-Length",Long.toString(preview.length));
+            headers.put("X-Content-Type-Options","nosniff");
+            headers.put("Cross-Origin-Resource-Policy","same-origin");
+            return new WebResourceResponse(preview.mime,null,200,"OK",headers,preview);
+        }
+
 
         if (request.isForMainFrame()) {
             if (!isCore && !"about:blank".equals(reqUri.toString())) {

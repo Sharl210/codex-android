@@ -834,3 +834,21 @@ test("activity file click resolves absolute, sibling and remote links without ch
     ["/sdcard/report.txt",9,"/local",true],["/other/file",7,"/local",true],
     ["files","ssh","srv/readme"],["/local/a.txt",1,"/local",true]]);
 });
+
+test("side chat handles a failed page with a complete live turn or a direct thread read",async t=>{
+  const w=page();t.after(()=>w.close());
+  w.eval(read("web/__ce_recover_fork.js"));
+  const code=fragment(read("web/__ce_workbench.js"),"async function snapshotParent","async function saveBase");
+  const turn={id:"one",status:"completed",items:[{type:"userMessage",content:[{type:"text",text:"hello"}]}]};
+  const trace=[];
+  w.rpc=async method=>{
+    trace.push(method);
+    if(method==="thread/read")return {thread:{turns:[turn]}};
+    throw Error("page unavailable");
+  };
+  const snapshot=w.eval('(()=>{const error="empty",rpc=window.rpc;'+code+'return snapshotParent})()');
+  const cache={history:async()=>({turns:[turn],isComplete:true})};
+  assert.equal((await snapshot("p",cache)).seed[0].content[0].text,"hello");
+  assert.equal((await snapshot("p",{history:async()=>null},true)).lastTurnId,"one");
+  assert.deepEqual(trace,["thread/turns/list","thread/read"]);
+});

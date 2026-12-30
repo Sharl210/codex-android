@@ -506,7 +506,9 @@
       heading.id = outer.id + "-heading";
       heading.tabIndex = -1;
       outer.setAttribute("aria-labelledby", heading.id);
-      header.append(heading, button(close, () => closeDrawer(edge), "close", "icon"));
+      const collapse=edge==="right";
+      const label=collapse?(locale==="zh"?"收起右侧栏":locale==="ar"?"طي الشريط الجانبي":"Collapse sidebar"):close;
+      header.append(heading, button(label, () => closeDrawer(edge), collapse?"tools":"close", "icon"));
       outer.append(header);
       return { outer, header, heading };
     }
@@ -621,19 +623,19 @@
         if (kind === "agents") refreshTasks();
       }
       updatePanels();
-      if (refresh && kind === "tools" && tool === "files") void refreshFiles();
+      if (kind === "tools" && tool === "files") {
+        if (explorer.hasPreview()) explorer.resume();
+        else if (refresh) void refreshFiles();
+      }
       // Keep the initial focus on the non-actionable heading. Focusing the
       // close button here made Android WebView paint a persistent green focus
       // ring as soon as a drawer opened.
       (edge === "left" ? left : right).heading.focus({ preventScroll: true });
     }
 
-    function closeDrawer(edge, fromBack, confirmed = false) {
+    function closeDrawer(edge, fromBack) {
       if(edge!=="left")window.__ceClearSelection?.(right.outer);
-      if (!confirmed && edge !== "left" && rightView === "tools" && tool === "files") {
-        explorer.closePanel(() => closeDrawer(edge, fromBack, true));
-        return true;
-      }
+      if(edge!=="left" && rightView==="tools" && tool==="files") explorer.suspend();
       if (edge!=="right") { locate=null; chatActions.cancel(); }
       if (edge!=="left" && tool==="terminal") {
         tool=null;
@@ -1259,11 +1261,13 @@
         end(true);
         if (wide.matches || e.touches.length!==1 || modalOpen() ||
           (window.visualViewport?.scale ?? 1)>1.01 || !window.getSelection()?.isCollapsed ||
-          e.target.closest('input,textarea,select,[role=slider],canvas,video,[contenteditable=true],.ce-grip,.ce-outline-pop,.ce-terminal-slot,.ce-browser')) return;
+          e.target.closest('[contenteditable=true]')&&!e.target.closest(".ce-fx-preview .cm-content") ||
+          e.target.closest('.ce-fx-pan[data-zoomed],input,textarea,select,[role=slider],canvas,video,.ce-grip,.ce-outline-pop,.ce-terminal-slot,.ce-browser')) return;
         const {clientX:x,clientY:y}=e.touches[0];
         if (y<8 || y>innerHeight-20) return;
         for (let el=e.target;el && el!==root && el!==document.body;el=el.parentElement) {
-          if (el.scrollWidth>el.clientWidth+2 && /auto|scroll/.test(getComputedStyle(el).overflowX)) return;
+          if (el.scrollWidth>el.clientWidth+2 && /auto|scroll/.test(getComputedStyle(el).overflowX) &&
+              !(drawer==="right"&&el.matches(".cm-scroller,.ce-fx-editor")&&el.scrollLeft<=0))return;
         }
         drag={x,y,target:e.target,time:performance.now(),opening:!drawer,edge:drawer};
       }, {capture:true,passive:true});
@@ -1299,7 +1303,7 @@
             chatBody.hidden=tool!=="chat";
             browserBody.hidden=tool!=="browser";
             toolBody.hidden=false;
-            if (!tool || tool==="files") fileBody.hidden=workspaceFailed || workspaceSwitching;
+            if (!tool || tool==="files") fileBody.hidden=workspaceFailed&&!explorer.hasPreview() || workspaceSwitching;
           }
           panel.classList.add("ce-tracking");
           scrim.classList.add("ce-tracking");
@@ -1588,10 +1592,32 @@
         cached = await bridge.history(parentId,force).catch(() => null);
         let single;
         let turns = cached?.turns?.slice(-2).reverse();
+        const recent=async()=>{
+          // thread/read returns oldest first. Complete live history can precede the rollout.
+          const read=async()=>{
+            const all=(await rpc("thread/read",{threadId:parentId,includeTurns:true}))?.thread?.turns;
+            if(!Array.isArray(all)||!all.length)throw Error("Missing conversation history");
+            return {data:all.slice(-2).reverse(),nextCursor:all.length>2?"more":null};
+          };
+          if(force){
+            try{return await read();}catch{}
+          }
+          try{
+            const page=await rpc("thread/turns/list",{
+              threadId:parentId,limit:2,sortDirection:"desc",itemsView:"full",deferImages:false
+            });
+            if(!Array.isArray(page?.data))throw Error("Missing turns");
+            if(page.data.length||cached?.isComplete)return page;
+            return await read();
+          }catch(failure){
+            if(cached?.isComplete&&turns?.length)return {data:turns};
+            if(!force)return read();
+            throw failure;
+          }
+        };
+
         if (force||!turns?.length||turns.length===1&&(!cached.isComplete||turns[0].status!=="inProgress")) {
-          const page = await rpc("thread/turns/list", {
-            threadId:parentId, limit:2, sortDirection:"desc", itemsView:"full", deferImages:false
-          });
+          const page=await recent();
           const id=turn=>turn?.turnId??turn?.id;
           if(!Array.isArray(page.data))throw Error(error);
           const disk=page.data, head=turns?.[0];
@@ -1742,14 +1768,17 @@
         status.textContent = loading;
         try {
           stage="history";
-          source ??= Promise.resolve(window.__ceSourceSettings?.(parentId)).catch(() => null);
+          source ??= Promise.race([
+            Promise.resolve().then(()=>window.__ceSourceSettings?.(parentId)).catch(()=>null),
+            new Promise(resolve=>setTimeout(resolve,2500,null))
+          ]);
           snapshot ??= await snapshotParent(parentId, bridge, refresh);
           if (!current()) return;
           stage="create";
           if(!chat.id){
             const parent=await source;
             if(!current())return;
-            const child=await bridge.create(snapshot,parent);
+            const child=await bridge.create(snapshot,{...parent,direct:refresh});
             stage="invalid";
             if(!child?.conversationId||child.conversationId===parentId||
               child.hostId!=="local"||child.persistent!==false)throw Error("Invalid child");
@@ -1879,7 +1908,7 @@
       toolButtons.files.setAttribute("aria-pressed", String(kind === "files"));
       toolButtons.chat.setAttribute("aria-pressed", String(kind === "chat"));
       updatePanels();
-      if (refresh && kind === "files") void refreshFiles();
+      if (refresh && kind === "files") { if(explorer.hasPreview()) explorer.resume(); else void refreshFiles(); }
       if (kind === "chat") startSideChat();
     }
 

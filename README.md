@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.56.md">本次更新</a>
+    <a href="docs/releases/v26.51215.57.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -60,7 +60,13 @@
 
 </details>
 
-## ✨ v26.51215.56
+## ✨ v26.51215.57
+
+- **Markdown 编辑**　默认直接编辑排版后的正文，点「源码」切换到带高亮的原文，两种视图共用草稿和撤销记录。
+- **文件预览**　按可见范围渲染长文本，支持主流编程语言高亮和大图缩放。通过 Root 列出的文件沿用授权读取。右滑或点右上角图标收起侧栏，再次展开回到原处。
+- **侧边聊天**　分页失败时可使用已加载的完整记录，重试会重新向运行核心读取对话。
+
+## v26.51215.56
 
 - **跨项目预览**　点击对话「已读取」下带下划线的真机文件名，侧栏按实际路径打开文件。链接带有行号时会定位到对应行，当前对话仍留在原项目。
 - **根目录浏览**　普通权限不足时，文件浏览器可通过系统 Root 授权列出目录和预览文件，根目录保持只读。

@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.net.Uri;
 import java.util.*;
 import com.ce.ide.theme.AppDialogs;
+import com.ce.ide.core.DeviceReader;
 import com.ce.ide.ui.MainActivity;
 import org.json.*;
 import java.io.*;
@@ -79,6 +80,65 @@ public final class FileBridge {
             }).show();
         dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setTextColor(0xffdc3838);
     }
+    private JSONObject preview(JSONObject req)throws Exception{
+        Ssh.Stream link=Ssh.Stream.open(host,new JSONObject(req.toString()).put("op","download"));
+        boolean handedOff=false;
+        try{
+            if(link.next()!=6)throw new IOException("未收到文件大小");
+            long size=Long.parseLong(link.value());
+            if(size<0)throw new IOException("文件大小无效");
+            BufferedInputStream in=new BufferedInputStream(new InputStream(){
+                int pos=link.data.length;
+                long left=size;
+                public int read()throws IOException{
+                    byte[] one=new byte[1];
+                    return read(one,0,1)<0?-1:one[0]&255;
+                }
+                public int read(byte[] b,int offset,int n)throws IOException{
+                    if(n==0)return 0;
+                    if(left==0)return -1;
+                    if(pos==link.data.length){
+                        if(link.next()!=1||link.data.length==0||link.data.length>left)throw new IOException("文件传输不完整");
+                        pos=0;
+                    }
+                    int count=Math.min(n,link.data.length-pos);
+                    System.arraycopy(link.data,pos,b,offset,count);
+                    left-=count;
+                    pos+=count;
+                    return count;
+                }
+                public void close(){link.close();}
+            },65536);
+            byte[] header=new byte[12];
+            in.mark(header.length);
+            int count=0;
+            while(count<header.length){
+                int n=in.read(header,count,header.length-count);
+                if(n<0)break;
+                count+=n;
+            }
+            in.reset();
+            java.nio.ByteBuffer probe=java.nio.ByteBuffer.wrap(header);
+            probe.position(count);
+            String mime=DeviceReader.image(probe);
+            long bytes=mime==null?Math.min(size,DeviceReader.PREVIEW):size;
+            JSONObject info=new JSONObject().put("size",size).put("bytes",bytes).put("truncated",bytes<size);
+            if(mime!=null){
+                info.put("image",mime).put("stream",DeviceReader.publish(in,mime,bytes,null));
+                handedOff=true;
+            }else{
+                byte[] data=new byte[(int)bytes];
+                new DataInputStream(in).readFully(data);
+                if(bytes==size){
+                    if(link.next()!=4)throw new IOException("文件已发生变化");
+                    info.put("revision",Base64.getEncoder().encodeToString(
+                        java.security.MessageDigest.getInstance("SHA-256").digest(data)));
+                }
+                info.put("stream",DeviceReader.publish(new ByteArrayInputStream(data),"text/plain",bytes,null));
+            }
+            return info;
+        }finally{if(!handedOff)link.close();}
+    }
     public void request(String json,Consumer<String> reply){
         io.execute(()->{
             try{
@@ -89,6 +149,8 @@ public final class FileBridge {
                     String result=com.ce.ide.core.DeviceReader.read(host,req);
                     if(host!=MainActivity.activeActivity||!host.isForeground())throw new SecurityException();
                     reply.accept(result);
+                }else if("file".equals(op)){
+                    reply.accept(preview(req).toString());
                 }else if("linuxSettings".equals(op)){
                     JSONObject data=req.getJSONObject("data");
                     if("reset".equals(data.getString("op")))host.runOnUiThread(()->{

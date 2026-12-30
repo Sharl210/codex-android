@@ -120,7 +120,7 @@ public final class CoreInstaller {
         try (InputStream stream = new FileInputStream(new File(dir, RuntimePaths.WEB_MARKER))) {
             if (!expected.equals(IoUtil.readAll(stream, "UTF-8").trim())) return false;
             for (String sentinel : new String[]{
-                    "__ce_android_boot.js", "__ce_workbench.js", "__ce_file_explorer.js",
+                    "__ce_android_boot.js", "__ce_workbench.js", "__ce_file_explorer.js", "__ce_editor.js",
                     "__ce_workbench.css", "__ce_file_explorer.css"}) {
                 File file = new File(dir, sentinel);
                 if (!file.isFile() || file.length() == 0) return false;

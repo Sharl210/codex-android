@@ -1,6 +1,18 @@
 (() => {
   "use strict";
 
+  let editorLoading;
+  function loadEditor(){
+    if(window.__ceEditor||!window.__CE_WORKBENCH_ENABLED__)return Promise.resolve();
+    return editorLoading??=new Promise((resolve,reject)=>{
+      const script=document.createElement("script");
+      script.src="/__ce_editor.js";
+      script.onload=()=>window.__ceEditor?resolve():script.onerror();
+      script.onerror=()=>{editorLoading=null;script.remove();reject(Error("Editor unavailable"));};
+      document.head.append(script);
+    });
+  }
+
   const COPY = {
     en: {
       files: "Files", breadcrumb: "File path", loading: "Loading…", empty: "Empty folder",
@@ -85,12 +97,14 @@
       x = dx;
       y = dy;
       scale = next;
+      surface.toggleAttribute("data-zoomed",scale>1.01);
       image.style.transform = "translate(" + x + "px," + y + "px) scale(" + scale + ")";
     }
     function fit() {
       x = y = 0;
       scale = 1;
       image.style.transform = "";
+      surface.removeAttribute("data-zoomed");
     }
     const minus = button("", "−", () => transform(center,center,1/1.5));
     const plus = button("", "+", () => transform(center,center,1.5));
@@ -123,6 +137,7 @@
       pointers.set(event.pointerId,p);
       if (tap && distance(tap,p) > 6) tap = lastTap = null;
       const after = gesture();
+      if(!before.span&&scale<=1.01)return;
       transform(before,after,before.span && after.span ? after.span/before.span : 1);
     };
     function end(event) {
@@ -251,18 +266,40 @@
     const roots=new Map();
     const systemRoot=()=>!host&&workspace==="/";
     const noAccess=lang("当前权限无法读取此位置","This location is not accessible with the current permissions");
+    const nativePaths=new Set();
     async function deviceRequest(url) {
-      try { return await localRequest(url); }
-      catch (e) {
-        const [action,query]=url.split("?"), params=new URLSearchParams(query);
-        const locate=action==="file-location";
-        if (!remoteFiles || e.message!=="HTTP 403" || (!locate &&
-            (params.get("workspace")!=="/" || !["files","file"].includes(action)))) throw e;
-        const path=(locate?"":"/")+(params.get("path")||"");
-        const result=await remoteFiles({op:"deviceRead",action:locate?"stat":action,path,
-          include:params.get("include")||""});
-        return {...result,workspace:"/"};
+      const [action,query]=url.split("?"), params=new URLSearchParams(query);
+      const locate=action==="file-location";
+      const root=params.get("workspace")==="/";
+      const path=(locate?"":"/")+(params.get("path")||"");
+      if(!remoteFiles||!(locate||root&&["files","file"].includes(action)))return localRequest(url);
+      if(!nativePaths.has(path)){
+        try{return await localRequest(url);}
+        catch(e){
+          if(e.message!=="HTTP 403"&&!(e.message==="HTTP 404"&&root))throw e;
+        }
       }
+      const result=await remoteFiles({op:"deviceRead",action:locate?"stat":action,path,
+        include:params.get("include")||""});
+      if(action==="files"||locate){
+        nativePaths.add(path);
+        for(const entry of result.entries||[])nativePaths.add("/"+entry.path);
+      }
+      return {...result,workspace:"/"};
+    }
+    async function readStream(result){
+      if(!result.stream)return result;
+      if(!/^\/__ce_preview\/[a-f0-9-]+$/.test(result.stream))throw Error(copy.failed);
+      if(result.image)return {...result,imageData:result.stream};
+      const response=await fetch(result.stream,{cache:"no-store"});
+      if(!response.ok)throw Error(copy.failed);
+      const data=await response.arrayBuffer();
+      if(data.byteLength!==result.bytes)throw Error(copy.failed);
+      try{
+        const text=new TextDecoder("utf-8",{fatal:true}).decode(data,{stream:!!result.truncated});
+        if(!/[\x00-\x08\x0b\x0e-\x1f]/.test(text))return {...result,text};
+      }catch{}
+      return {...result,binary:true,revision:null};
     }
     function readError(error){
       return error.message==="HTTP 403"?noAccess:error.message==="HTTP 404"?
@@ -575,9 +612,9 @@
     const drafts = new Map();
     const normalize = text => text.replace(/\r\n?/g, "\n");
     function track() {
-      const dirty = editorInput && editorInput.value !== normalize(file.text);
+      const dirty = editorInput && (editorInput.dirty ?? (editorInput.value !== normalize(file.text)));
       editFile.disabled = !dirty || file.saving;
-      if (dirty) drafts.set(file.workspace + "/" + selected, {file, text:editorInput.value});
+      if (dirty) drafts.set(file.workspace + "/" + selected, {file, text:editorInput.doc??editorInput.value});
       else if (file) drafts.delete(file.workspace + "/" + selected);
     }
     async function save() {
@@ -591,6 +628,7 @@
       try {
         const result = await request("save", {path, text, workspace: source.workspace, revision: source.revision});
         source.text = text;
+        if (editorInput===input) input.saved?.();
         source.revision = result.revision;
         drafts.delete(source.workspace + "/" + path);
         return true;
@@ -613,7 +651,19 @@
     }
     const viewer = button("ce-fx-edit", language === "zh" ? "打开方式" : language === "ar" ? "فتح باستخدام" : "Open with",
       () => chooseViewer(workspace, selected));
-    top.append(breadcrumb, viewer, copyAll, editFile, closePreview);
+    let richEditor=null;
+    const switchMode=button("ce-fx-mode","",()=>{
+      richEditor?.toggle();
+      modeLabel();
+    });
+    function modeLabel(){
+      switchMode.hidden=!richEditor?.md;
+      if(switchMode.hidden)return;
+      switchMode.textContent=richEditor.visual?lang("源码","Source"):lang("可视化","Visual");
+      switchMode.title=switchMode.textContent;
+      requestAnimationFrame(()=>{if(selected)breadcrumb.scrollLeft=(getComputedStyle(explorer).direction==="rtl"?-1:1)*breadcrumb.scrollWidth;});
+    }
+    top.append(breadcrumb, viewer, switchMode, copyAll, editFile, closePreview);
     const tree = element("div", "ce-fx-tree");
     tree.setAttribute("role", "tree");
     tree.setAttribute("aria-label", copy.files);
@@ -679,7 +729,25 @@
       }
     }
 
+    let suspended=null;
+    function suspend(){
+      const scroller=preview.querySelector(".cm-scroller,.ce-fx-editor");
+      if(scroller&&!suspended)suspended={scroller,x:scroller.scrollLeft,y:scroller.scrollTop};
+    }
+    function resume(){
+      const saved=suspended;
+      suspended=null;
+      richEditor?.resume();
+      if(saved&&preview.contains(saved.scroller)){
+        saved.scroller.scrollLeft=saved.x;
+        saved.scroller.scrollTop=saved.y;
+      }
+    }
     function renderPreview() {
+      suspended=null;
+      richEditor?.destroy();
+      richEditor=null;
+      modeLabel();
       explorer.classList.toggle("ce-fx-has-preview", selected !== null);
       tree.hidden = selected !== null;
       preview.hidden = !selected;
@@ -719,6 +787,15 @@
         return;
       }
       const text = (file.text || "").replace(/\r\n?/g, "\n");
+      if(window.__ceEditor){
+        const draft=drafts.get(file.workspace+"/"+selected);
+        richEditor=window.__ceEditor({parent:preview,path:selected,doc:draft?.text??text,
+          initial:draft?text:undefined,readonly:!file.revision||file.saving,change:track,save,label:nameOf(selected)});
+        if(file.revision){editorInput=richEditor;track();}
+        modeLabel();
+        if(file.truncated)preview.append(status(copy.truncated));
+        return;
+      }
       const length = text.split("\n").length;
       const editor = element("div", "ce-fx-editor");
       editor.dir = "ltr";
@@ -1003,7 +1080,10 @@
       const stamp = ++previewRequest;
       let result;
       try {
+        const available=loadEditor().then(()=>true,()=>false);
         result = drafts.get(workspace + "/" + path)?.file || await request(route("file", path));
+        if(result.stream)result=await readStream(result);
+        if(!result.image&&!result.binary&&!await available)throw Error(copy.failed);
       } catch (_) {
         result = { failed: true,reason:readError(_) };
       }
@@ -1022,7 +1102,7 @@
 
     function confirmExit(next) {
       if (exitPrompt || file?.saving) return;
-      if (!editorInput || editorInput.value === normalize(file.text)) return next();
+      if (!editorInput || !(editorInput.dirty ?? (editorInput.value !== normalize(file.text)))) return next();
       const source = file, path = selected;
       const dialog = exitPrompt = element("dialog","ce-fx-confirm");
       const tr = (zh,en,ar) => language === "zh" ? zh : language === "ar" ? ar : en;
@@ -1186,6 +1266,7 @@
         initialized=true;
         await openFile(path);
         if (expected!==workspace || selected!==path || !file || file.failed) return;
+        if(richEditor){if(Number.isInteger(line)&&line>=1)richEditor.goto(line);return;}
         const target=editorInput||preview.querySelector(".ce-fx-editor");
         if (!target || !Number.isInteger(line) || line<1) return;
         requestAnimationFrame(()=>{
@@ -1201,7 +1282,7 @@
         });
       });
     }
-    return { setWorkspace, refresh, reveal, revealDevice, hasDevicePreview:()=>!host&&!!selected, local, remote, busyHosts, cancelExit, closePanel(next) {
+    return { setWorkspace, refresh, reveal, revealDevice, suspend, resume, hasPreview:()=>selected!==null, hasDevicePreview:()=>!host&&!!selected, local, remote, busyHosts, cancelExit, closePanel(next) {
       ++navigation;
       if (selected === null) return next();
       confirmExit(() => {

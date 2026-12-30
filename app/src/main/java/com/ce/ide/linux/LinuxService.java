@@ -203,7 +203,7 @@ public final class LinuxService extends Service {
     }
     private static JSONObject request(DataInputStream in)throws Exception{
         int n=in.readInt();
-        if(n<0||n>8*1024*1024)throw new IOException();
+        if(n<0||n>34*1024*1024)throw new IOException();
         byte[] b=new byte[n];in.readFully(b);return new JSONObject(new String(b,StandardCharsets.UTF_8));
     }
     private void serve(ParcelFileDescriptor fd){
@@ -240,9 +240,9 @@ public final class LinuxService extends Service {
         return Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(content(p)));
     }
     private byte[] content(Path p)throws IOException{
-        if(!Files.isRegularFile(p,NOFOLLOW_LINKS)||Files.size(p)>524288)throw new IOException();
+        if(!Files.isRegularFile(p,NOFOLLOW_LINKS)||Files.size(p)>com.ce.ide.core.DeviceReader.PREVIEW)throw new IOException();
         try(InputStream in=Files.newInputStream(p,NOFOLLOW_LINKS);ByteArrayOutputStream data=new ByteArrayOutputStream()){
-            long size=Files.size(p);if(size>524288)throw new IOException();
+            long size=Files.size(p);if(size>com.ce.ide.core.DeviceReader.PREVIEW)throw new IOException();
             TransferTar.copy(in,data,size,n->{});return data.toByteArray();
         }
     }
@@ -279,7 +279,7 @@ public final class LinuxService extends Service {
             else TransferTar.send(p,out,n->{});
         }else if(op.equals("cleanup"))TransferTar.clean(TransferTar.temporary(p,req.getString("id")));
         else if(op.equals("file")){
-            if(!Files.isRegularFile(p,NOFOLLOW_LINKS)||Files.size(p)>524288)return result.put("binary",true);
+            if(!Files.isRegularFile(p,NOFOLLOW_LINKS)||Files.size(p)>com.ce.ide.core.DeviceReader.PREVIEW)return result.put("binary",true);
             byte[] data=content(p);
             try{
                 String text=StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString();

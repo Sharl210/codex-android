@@ -792,7 +792,7 @@ async function ensureFileRoot(candidate){
   // its children.
   const real=requested==="/"?requested:await fs.promises.realpath(requested);
   if(real!==requested)throw Object.assign(Error("Workspace links cannot be opened."),{statusCode:403});
-  if(!(await fs.promises.stat(real)).isDirectory())throw Object.assign(Error("Workspace is not a directory."),{statusCode:409});
+  if(real!=="/"&&!(await fs.promises.stat(real)).isDirectory())throw Object.assign(Error("Workspace is not a directory."),{statusCode:409});
   const readOnly=real==="/";
   const tools=createWorkbenchTools({
     getWorkspace:()=>fileRoots.has(real)?real:null,
@@ -867,7 +867,7 @@ async function locateDevicePath(raw, active){
     return {...result,workspace:base};
   } catch (e) {
     // Parent directory handles may require more access than a direct read.
-    if (base==="/" || !(e.statusCode===403 || e.code==="EACCES" || e.code==="EPERM")) throw e;
+    if (base==="/" || !(e.statusCode===403 || e.statusCode===404 || e.code==="ENOENT" || e.code==="EACCES" || e.code==="EPERM")) throw e;
     const entry=await (await filesFor("/")).entryInfo(path.relative("/",target));
     return {...entry,workspace:"/"};
   }
@@ -1578,7 +1578,7 @@ function sendJson(res, status, obj) {
   res.end(raw);
 }
 
-function readJsonBody(req) {
+function readJsonBody(req,limit=16*1024*1024) {
   return new Promise((resolve, reject) => {
     const ct = String(req.headers["content-type"] || "").toLowerCase();
     if (!ct.includes("application/json")) {
@@ -1591,7 +1591,7 @@ function readJsonBody(req) {
     let total = 0;
     req.on("data", (c) => {
       total += c.length;
-      if (total > 16 * 1024 * 1024) {
+      if (total > limit) {
         const err = new Error("Body too large");
         err.statusCode = 413;
         reject(err);
@@ -1803,6 +1803,7 @@ const server = http.createServer(async (req, res) => {
       pathname === "/__ce_automations.js" ||
       pathname === "/__ce_workbench.css" ||
       pathname === "/__ce_automations.css" ||
+      pathname === "/__ce_editor.js" ||
       pathname === "/__ce_file_explorer.js" ||
       pathname === "/__ce_file_explorer.css" ||
       pathname === "/__ce_paste.js" ||
@@ -1981,7 +1982,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, {error:"Unknown background task action"});
       }
       if (req.method === "POST" && ["pin", "open", "new", "save", "window", "refresh"].includes(route)) {
-        const body = await readJsonBody(req);
+        const body = await readJsonBody(req,route==="save"?34*1024*1024:undefined);
         if (!body || typeof body !== "object" || Array.isArray(body)) {
           return sendJson(res, 400, { error: "Invalid request" });
         }

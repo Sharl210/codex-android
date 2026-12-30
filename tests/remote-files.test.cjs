@@ -30,12 +30,13 @@ function view(t,extra,projects,targets=hosts) {
   };
   const api=w.__ceCreateFileExplorer({container:ui.querySelector("main"),request:async(url,body)=>{
     traces.push([url,body]);
+    if(url.includes("path=data&workspace=%2F"))throw Error("HTTP 404");
     if(url.includes("path=%2Fprotected%2Freport")||url.includes("path=protected%2Freport")||
         url.includes("path=protected&"))throw Error("HTTP 403");
     if(url.startsWith("file?")&&url.includes("workspace=%2Fother"))return {
       text:"first\nsecond\nthird",revision:"v2",workspace:"/other"
     };
-    if(/workspace=%2F(?:&|$)/.test(url)&&url.startsWith("files?"))return {entries:[{name:"system.txt",path:"system.txt",type:"file"},{name:"etc",path:"etc",type:"directory"}]};
+    if(/workspace=%2F(?:&|$)/.test(url)&&url.startsWith("files?"))return {entries:[{name:"data",path:"data",type:"directory"},{name:"system.txt",path:"system.txt",type:"file"},{name:"etc",path:"etc",type:"directory"}]};
     if(/workspace=%2F(?:&|$)/.test(url)&&url.startsWith("file?"))return {text:"root preview",revision:null,workspace:"/"};
     if(url.startsWith("file-location?")){
       const target=new URLSearchParams(url.split("?")[1]).get("path");
@@ -319,4 +320,25 @@ test("only denied device reads use the read-only native bridge, including Back",
   api.back();await tick();
   assert.deepEqual(calls.map(r=>[r.action,r.path]),[
     ["stat","/protected/report"],["file","/protected/report"],["files","/protected"]]);
+});
+
+test("root directory lookup and reopening an entry keep the native reader",async t=>{
+  const path="data/opbatt_RMX5200.conf";
+  const {ui,api,calls,traces}=view(t,r=>{
+    if(r.op!=="deviceRead")return;
+    if(r.action==="files")return {entries:[{name:"opbatt_RMX5200.conf",path,type:"file"}]};
+    if(r.action==="file")return {text:"read via root"};
+    throw Error("unexpected request");
+  },async()=>({items:[{path:"/",kind:"root",readOnly:true}]}));
+  await api.refresh();
+  ui.querySelector(".ce-fx-crumb").click();await tick();
+  ui.querySelectorAll(".ce-fx-menu button")[1].click();await tick();
+  ui.querySelector('[data-path="data"] .ce-fx-row').click();await tick();
+  for(let i=0;i<2;i++){
+    ui.querySelector('[data-path="'+path+'"] .ce-fx-row').click();await tick();
+    assert.match(ui.querySelector(".ce-fx-preview").textContent,/read via root/);
+    api.back();await tick();
+  }
+  assert.equal(calls.filter(r=>r.action==="file"&&r.path==="/"+path).length,2);
+  assert.equal(traces.some(([url])=>url.startsWith("file?")),false);
 });

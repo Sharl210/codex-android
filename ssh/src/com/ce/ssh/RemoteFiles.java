@@ -20,7 +20,7 @@ final class RemoteFiles {
     private static String hash(byte[] data)throws Exception{
         return Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(data));
     }
-    private static final int PREVIEW=512*1024;
+    private static final int PREVIEW=16*1024*1024;
     static byte[] content(ChannelSftp c,String path)throws Exception {
         try(InputStream stream=c.get(path);ByteArrayOutputStream buffer=new ByteArrayOutputStream()){
             byte[] block=new byte[16384];
