@@ -811,8 +811,8 @@
     function updateFileVisibility() {
       layoutTerminal();
       const selected = rightView === "tools" && tool === "files";
-      fileBody.hidden = !selected || workspaceSwitching || workspaceFailed;
-      fileStatus.hidden=!selected || (!workspaceSwitching && !workspaceFailed);
+      fileBody.hidden = !selected || workspaceSwitching || (workspaceFailed&&!explorer.hasDevicePreview?.());
+      fileStatus.hidden=!selected || (!workspaceSwitching && (!workspaceFailed||explorer.hasDevicePreview?.()));
       fileStatus.replaceChildren();
       if (!fileStatus.hidden) {
         note(fileStatus,workspaceFailed?error:loading);
@@ -877,11 +877,13 @@
       return full.startsWith(prefix) && full.slice(prefix.length) || null;
     }
 
+    let readSequence=0;
     window.__ceOpenReadFile = location => {
+      const sequence=++readSequence;
       const origin = threadId;
       void whenWorkspaceReady(true).then(ok => {
-        if (origin !== threadId) return;
-        if (ok && location?.hostId && location.hostId !== "local") {
+        if (origin !== threadId || sequence!==readSequence) return;
+        if (location?.hostId && location.hostId !== "local") {
           const path=resolveReadFile({...location,hostId:"local"},"/");
           if (!location.identity || !path || !location.path.startsWith("/")&&!location.cwd) {
             notify(locale==="zh"?"请选择主机和文件":"Select a host and file");
@@ -889,12 +891,14 @@
           }
           return openTarget("files",{id:location.hostId,identity:location.identity,path,line:Number(location.line??location.startLine)});
         }
-        const relative = ok && resolveReadFile(location, workspace);
-        if (!relative) return notify(locale === "zh" ? "无法定位文件，或文件不在当前工作区" : "File is outside this workspace or unavailable");
+        const path=resolveReadFile({...location,cwd:location?.cwd||(ok?workspace:null)},"/");
+        if(!path||!location.path.startsWith("/")&&!location.cwd&&!ok)
+          return notify(locale==="zh"?"无法定位文件":"Cannot locate this file");
         if (rightView !== "tools" || right.outer.inert) activate("tools", false);
         if (tool !== "files") setTool("files", false);
-        explorer.local?.(workspace);
-        explorer.reveal(relative, Number(location.line ?? location.startLine), workspace);
+        return explorer.revealDevice(
+          "/"+path,Number(location.line??location.startLine),ok?workspace:"/",
+          ()=>origin===threadId && sequence===readSequence && tool==="files" && rightView==="tools").finally(updateFileVisibility);
       }).catch(showError);
       return true;
     };

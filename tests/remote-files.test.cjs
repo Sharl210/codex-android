@@ -19,6 +19,7 @@ function view(t,extra,projects,targets=hosts) {
     if(r.op==="hosts")return {hosts:targets};
     if(r.host)assert.equal(r.identity,"key-"+r.host);
     if(extra){const v=extra(r);if(v)return v;}
+    if(r.op==="deviceRead")throw Error("当前权限无法读取此位置");
     if(r.op==="home")return {path:"/srv"};
     if(r.op==="stat")return r.path.endsWith("app.js")
       ? {path:"srv/app.js",type:"file"} : {path:r.path.replace(/^\/+|\/+$/g,""),type:"directory"};
@@ -29,6 +30,11 @@ function view(t,extra,projects,targets=hosts) {
   };
   const api=w.__ceCreateFileExplorer({container:ui.querySelector("main"),request:async(url,body)=>{
     traces.push([url,body]);
+    if(url.includes("path=%2Fprotected%2Freport")||url.includes("path=protected%2Freport")||
+        url.includes("path=protected&"))throw Error("HTTP 403");
+    if(url.startsWith("file?")&&url.includes("workspace=%2Fother"))return {
+      text:"first\nsecond\nthird",revision:"v2",workspace:"/other"
+    };
     if(/workspace=%2F(?:&|$)/.test(url)&&url.startsWith("files?"))return {entries:[{name:"system.txt",path:"system.txt",type:"file"},{name:"etc",path:"etc",type:"directory"}]};
     if(/workspace=%2F(?:&|$)/.test(url)&&url.startsWith("file?"))return {text:"root preview",revision:null,workspace:"/"};
     if(url.startsWith("file-location?")){
@@ -270,4 +276,47 @@ test("local and SSH menus use the selected directory or the file parent, without
   const dir=await start(0,true);
   assert.equal(dir.path,"/srv/notes");assert.equal(dir.identity,hosts[0].identity);
   assert.equal((await start(1,false)).path,"/srv");
+});
+
+test("read links open a different project at the requested line without enumerating parents",async t=>{
+  const {api,ui,edit,traces,calls}=view(t,null,async()=>({items:[]}));
+  await api.revealDevice("/other/README",2,"/local");
+  await frame(ui);
+  assert.equal(ui.querySelector(".ce-fx-crumb").title,"/other");
+  assert.equal(edit().value.slice(edit().selectionStart,edit().selectionEnd),"second");
+  assert.ok(traces[1][0].includes("workspace=%2Fother"));
+  assert.equal(traces.length,2);
+  assert.deepEqual(calls,[]);
+  api.back();await tick();
+  assert.ok(ui.querySelector('.ce-fx-row[title="README"]'));
+});
+test("device links wait for unsaved edits and respect a later navigation",async t=>{
+  const {api,ui,edit,type}=view(t,null,async()=>({items:[]}));
+  await api.reveal("srv/app.js",1,"/local");
+  type("pending");
+  await api.revealDevice("/other/README",1,"/local");
+  assert.equal(edit().value,"pending");
+  assert.equal(ui.querySelector(".ce-fx-crumb").title,"/local");
+  assert.ok(ui.querySelector("dialog").open);
+  ui.querySelector(".ce-fx-discard").click();await tick();
+  assert.equal(edit().value,"first\nsecond\nthird");
+  await api.revealDevice("/local/replaced",1,"/local",()=>false);
+  assert.equal(ui.querySelector(".ce-fx-crumb").title,"/other");
+});
+test("only denied device reads use the read-only native bridge, including Back",async t=>{
+  const {api,ui,calls,edit}=view(t,r=>{
+    if(r.op!=="deviceRead")return;
+    assert.equal(r.host,undefined);
+    if(r.action==="stat")return {path:"protected/report",type:"file"};
+    if(r.action==="file")return {text:"visible"};
+    if(r.action==="files")return {entries:[{path:"protected/report",name:"report",type:"file"}]};
+    throw Error(r.action);
+  },async()=>({items:[]}));
+  await api.revealDevice("/protected/report",1,"/local");
+  assert.equal(edit(),null);
+  assert.equal(ui.querySelector(".ce-fx-crumb").title,"/");
+  assert.match(ui.querySelector(".ce-fx-code").textContent,/visible/);
+  api.back();await tick();
+  assert.deepEqual(calls.map(r=>[r.action,r.path]),[
+    ["stat","/protected/report"],["file","/protected/report"],["files","/protected"]]);
 });

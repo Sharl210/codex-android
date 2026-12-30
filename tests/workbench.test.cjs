@@ -814,3 +814,23 @@ test("a delayed notification cannot override a later manual switch",async t=>{
   resolve({active:[a]});await first;
   assert.deepEqual(home.calls,["close"]);
 });
+
+test("activity file click resolves absolute, sibling and remote links without changing projects",async t=>{
+  const w=page();t.after(()=>w.close());
+  const code=fragment(read("web/__ce_workbench.js"),"function resolveReadFile","async function refreshFiles");
+  const calls=[];
+  w.Function("calls",[
+    'const workspace="/local",threadId="id",locale="zh",right={outer:{inert:false}};',
+    'let tool="files",rightView="tools";',
+    'const whenWorkspaceReady=async()=>true,updateFileVisibility=()=>{},showError=()=>calls.push("error");',
+    'const notify=s=>calls.push(s),openTarget=(kind,x)=>calls.push([kind,x.id,x.path]);',
+    'const explorer={revealDevice:async(path,line,base,valid)=>calls.push([path,line,base,valid()])};',
+    code].join("\n"))(calls);
+  for(const location of [{path:"/sdcard/report.txt",line:9},{cwd:"/local",path:"../other/file",startLine:7},
+      {hostId:"ssh",identity:"one",path:"/srv/readme"},{path:"a.txt",line:1}]){
+    assert.equal(w.__ceOpenReadFile(location),true);await wait(0);
+  }
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)),[
+    ["/sdcard/report.txt",9,"/local",true],["/other/file",7,"/local",true],
+    ["files","ssh","srv/readme"],["/local/a.txt",1,"/local",true]]);
+});

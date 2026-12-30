@@ -23,6 +23,9 @@ public final class FileBridge {
         JSONObject input=new JSONObject(json);
         String op=input.getString("op");
         switch(op){
+            case "deviceRead":
+                if(input.has("workspace")||input.has("host")||input.has("identity"))throw new SecurityException();
+                return com.ce.ide.core.DeviceReader.validate(input);
             case "linuxSettings":
                 String action=input.getString("action");
                 if(!Arrays.asList("settings","directory","environment","reset","recover").contains(action))throw new SecurityException();
@@ -81,7 +84,12 @@ public final class FileBridge {
             try{
                 JSONObject req=parse(json);
                 String op=req.getString("op");
-                if("linuxSettings".equals(op)){
+                if("deviceRead".equals(op)){
+                    if(host!=MainActivity.activeActivity||!host.isForeground())throw new SecurityException();
+                    String result=com.ce.ide.core.DeviceReader.read(host,req);
+                    if(host!=MainActivity.activeActivity||!host.isForeground())throw new SecurityException();
+                    reply.accept(result);
+                }else if("linuxSettings".equals(op)){
                     JSONObject data=req.getJSONObject("data");
                     if("reset".equals(data.getString("op")))host.runOnUiThread(()->{
                         if(host.hasWindowFocus())confirmReset(0,data,reply);

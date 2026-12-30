@@ -62,7 +62,7 @@ public final class RootProtection {
 
     private RootProtection() {}
 
-    private static String su() {
+    static String su() {
         for (String path : SU_PATHS) {
             File file = new File(path);
             if (file.isFile() && file.canExecute()) return path;

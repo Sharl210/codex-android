@@ -862,8 +862,15 @@ async function locateDevicePath(raw, active){
   const known=[shim.getWorkspaceDirectory(),...wsRegistry.workspaces,documentsDir,
     ...deviceDirs.map(([,dir])=>dir),...fileRoots.keys()].filter(Boolean).map(canonicalizeAndroidPath);
   const base=matches(root)?root:known.filter(matches).sort((a,b)=>b.length-a.length)[0]||"/";
-  const result=await (await filesFor(base)).entryInfo(path.relative(base,target));
-  return {...result,workspace:base};
+  try {
+    const result=await (await filesFor(base)).entryInfo(path.relative(base,target));
+    return {...result,workspace:base};
+  } catch (e) {
+    // Parent directory handles may require more access than a direct read.
+    if (base==="/" || !(e.statusCode===403 || e.code==="EACCES" || e.code==="EPERM")) throw e;
+    const entry=await (await filesFor("/")).entryInfo(path.relative("/",target));
+    return {...entry,workspace:"/"};
+  }
 }
 function announcePanel(payload) {
   broadcastHostEvent("open_preview", payload);

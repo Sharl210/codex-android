@@ -198,7 +198,7 @@
       if(!host){
         if(body&&body.workspace!==workspace)throw Error(copy.failed);
         if(projects&&!body)endpoint+=(endpoint.includes("?")?"&":"?")+"workspace="+encodeURIComponent(workspace);
-        return localRequest(endpoint,body);
+        return body?localRequest(endpoint,body):deviceRequest(endpoint);
       }
       const [op,query]=endpoint.split("?");
       const origin=host;
@@ -251,8 +251,23 @@
     const roots=new Map();
     const systemRoot=()=>!host&&workspace==="/";
     const noAccess=lang("当前权限无法读取此位置","This location is not accessible with the current permissions");
+    async function deviceRequest(url) {
+      try { return await localRequest(url); }
+      catch (e) {
+        const [action,query]=url.split("?"), params=new URLSearchParams(query);
+        const locate=action==="file-location";
+        if (!remoteFiles || e.message!=="HTTP 403" || (!locate &&
+            (params.get("workspace")!=="/" || !["files","file"].includes(action)))) throw e;
+        const path=(locate?"":"/")+(params.get("path")||"");
+        const result=await remoteFiles({op:"deviceRead",action:locate?"stat":action,path,
+          include:params.get("include")||""});
+        return {...result,workspace:"/"};
+      }
+    }
     function readError(error){
-      return error.message==="HTTP 403"?noAccess:copy.failed;
+      return error.message==="HTTP 403"?noAccess:error.message==="HTTP 404"?
+        lang("找不到文件或文件夹","File or folder not found"):
+        /^([一-龥]|Root )/.test(error.message)?error.message:copy.failed;
     }
     function localLabel(){return roots.get(workspace)||(systemRoot()?lang("根目录","Root directory"):nameOf(workspace||"")||copy.files);}
     async function selectProject(){
@@ -400,7 +415,7 @@
       const remoteOp=(op,path)=>remoteFiles({op,host:origin.id,identity:origin.identity,path});
       try {
         const info=origin ? await remoteOp("stat",target)
-          : await localRequest(route("file-location",target)+"&workspace="+encodeURIComponent(base));
+          : await deviceRequest(route("file-location",target)+"&workspace="+encodeURIComponent(base));
         if(!current())return;
         const root=origin?base:info.workspace;
         const path=info.path;
@@ -417,7 +432,7 @@
           const child=parents[index+1] || (isFile?path:"");
           const include=child?"&include="+encodeURIComponent(nameOf(child)):"";
           const result=origin ? await remoteOp("files","/"+dir)
-            : await localRequest(route("files",dir)+"&workspace="+encodeURIComponent(root)+include);
+            : await deviceRequest(route("files",dir)+"&workspace="+encodeURIComponent(root)+include);
           if(!current())return;
           const entries=result.entries.filter(e=>e.path && parentOf(e.path)===dir);
           if(child && !entries.some(e=>e.path===child && e.type===(child===path&&isFile?"file":"directory") && !e.special))
@@ -695,7 +710,7 @@
         image.decoding = "async";
         const stage = imageViewer(image,language);
         image.onerror = () => stage.replaceWith(status(copy.binary));
-        image.src = "/api/workbench/" + route("image",selected) + "&workspace=" + encodeURIComponent(file.workspace);
+        image.src = file.imageData || "/api/workbench/" + route("image",selected) + "&workspace=" + encodeURIComponent(file.workspace);
         preview.append(stage);
         return;
       }
@@ -1053,8 +1068,9 @@
       previewRequest++;
       breadcrumbPath = path;
       if (host)void loadDirectory(path);
-      else if (path) {
-        const segments = path.split("/");
+      else {
+        void loadDirectory("");
+        const segments = path?path.split("/"):[];
         for (let index = 1; index <= segments.length; index++) {
           const ancestor = segments.slice(0, index).join("/");
           expanded.add(ancestor);
@@ -1139,16 +1155,41 @@
 
     renderBreadcrumb();
     renderPreview();
+    async function revealDevice(target,line,base,valid=()=>true){
+      const token=++navigation, at=switching;
+      const current=()=>valid() && token===navigation && at===switching;
+      try{
+        const info=await deviceRequest(route("file-location",target)+"&workspace="+encodeURIComponent(base));
+        if(!current())return;
+        if(!info.workspace?.startsWith("/")||info.type!=="file"||!info.path)
+          throw Error(lang("请选择文件","Select a file"));
+        return confirmExit(()=>{
+          if(!current())return;
+          const root=info.workspace;
+          if(host||workspace!==root){
+            remember();
+            ++switching;
+            host=null;
+            localRoot=root;
+            endConnecting();
+            reset(root,true);
+            initialized=false;
+          }
+          return reveal(info.path,line,root);
+        });
+      }catch(e){if(current())notify(readError(e));}
+    }
     function reveal(path,line,expected){
-      confirmExit(async()=>{
+      return confirmExit(async()=>{
         if (expected!==workspace) {notify(copy.failed);return;}
-        leavePreview(parentOf(path));
-        if (!initialized) {initialized=true;void loadDirectory("");}
+        // A readable file need not have listable parents. Load those on Back.
+        initialized=true;
         await openFile(path);
         if (expected!==workspace || selected!==path || !file || file.failed) return;
         const target=editorInput||preview.querySelector(".ce-fx-editor");
         if (!target || !Number.isInteger(line) || line<1) return;
         requestAnimationFrame(()=>{
+          if(!preview.contains(target)||selected!==path||expected!==workspace)return;
           const lineHeight=parseFloat(getComputedStyle(editorInput||target.querySelector("pre")||target).lineHeight)||20;
           target.scrollTop=Math.max(0,(line-3)*lineHeight);
           if (editorInput) {
@@ -1160,7 +1201,7 @@
         });
       });
     }
-    return { setWorkspace, refresh, reveal, local, remote, busyHosts, cancelExit, closePanel(next) {
+    return { setWorkspace, refresh, reveal, revealDevice, hasDevicePreview:()=>!host&&!!selected, local, remote, busyHosts, cancelExit, closePanel(next) {
       ++navigation;
       if (selected === null) return next();
       confirmExit(() => {
