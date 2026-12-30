@@ -918,3 +918,96 @@ test("sparse rows reconcile real user IDs and re-seek only the requested turn",a
   assert.equal(data.result.response.data[0].id,"a");
   assert.deepEqual(calls,["notLoaded","full","notLoaded","notLoaded","full"]);
 });
+
+const {ceSeekTurn,ceTurnInputs,ceChoosePrompt}=Function(read("web/__ce_outline.js")+
+  ";return {ceSeekTurn,ceTurnInputs,ceChoosePrompt}")();
+
+test("outline re-reads only the requested inputs if both preview calls fail",async()=>{
+  const first={type:"userMessage",id:"one",content:[{type:"text",text:"first"}]};
+  const second={...first,id:"two",content:[{type:"text",text:"second"}]};
+  const lookups=[];
+  const found=await ceSeekTurn({turnId:"t",descendingOffset:2},async()=>{
+    throw Error("preview offline");
+  },async({turnId,cursor,sortDirection,deferOutput})=>{
+    assert.equal(turnId,"t");
+    assert.equal(sortDirection,"asc");
+    assert.deepEqual(deferOutput,{commandExecution:true,mcpToolCall:true});
+    return cursor==null?{data:[{turnId,item:first},{type:"developerMessage"}],nextCursor:"p2"}:
+      {data:[first,{type:"commandExecution"},{type:"agentMessage"},{turnId,item:second}],nextCursor:null};
+  },async({cursor,limit,itemsView})=>{
+    lookups.push([cursor,limit,itemsView]);
+    return cursor==null?{data:[{id:"new"},{id:"next"}],nextCursor:"pos"}:
+      {data:[{id:"t",items:[]}],backwardsCursor:"anchor"};
+  });
+  assert.deepEqual(lookups,[[undefined,2,"notLoaded"],["pos",1,"notLoaded"]]);
+  assert.equal(found.result.response.backwardsCursor,"anchor");
+  assert.deepEqual(found.result.response.data[0].items,[first,second]);
+  await assert.rejects(ceTurnInputs("t",async()=>({data:[{turnId:"other",item:first}]})),/Unexpected turn/);
+  await assert.rejects(ceTurnInputs("t",async()=>({data:[],nextCursor:"p"})),/Repeated item cursor/);
+});
+
+test("outline replaces expired positions and retains the opening input on partial pages",async()=>{
+  const opening={openingUserMessageId:"one",oldestUserInput:[{type:"text",text:"one"}],hasLoadedOldest:false};
+  const pages=[];
+  const fetchPage=async({cursor,limit})=>{
+    pages.push(cursor);
+    if(cursor==="expired")throw Error("stale cursor");
+    if(limit===64)return {response:{data:[{id:"added"},{id:"t"}]}};
+    if(!cursor)return {response:{nextCursor:"now"}};
+    return {response:{data:[{id:"t",items:[]}]},itemsPaginationByTurnId:{t:opening}};
+  };
+  const target={turnId:"t",pageBackwardsCursor:"expired"};
+  const partial=await ceSeekTurn(target,fetchPage,async()=>{throw Error("offline")});
+  assert.deepEqual(pages,["expired","expired",undefined,undefined,"now"]);
+  assert.equal(partial.result.itemsPaginationByTurnId.t,opening);
+  const msg={type:"userMessage",id:"one",content:opening.oldestUserInput};
+  const filled=await ceSeekTurn(target,fetchPage,async()=>({data:[msg]}));
+  assert.deepEqual(filled.result.response.data[0].items,[msg]);
+  const page={response:{data:[{id:"t",items:[msg]}]}};
+  assert.equal((await ceSeekTurn(target,async()=>page,()=>assert.fail("redundant fetch"))).result,page);
+});
+
+test("outline selects a specific prompt, never a missing bookmark's neighbour",()=>{
+  const rows=[{itemId:"a"},{itemId:"b"}];
+  assert.equal(ceChoosePrompt(rows,"t","t:0:user"),rows[0]);
+  assert.equal(ceChoosePrompt(rows,"t","t:0:user","t:b"),rows[1]);
+  assert.equal(ceChoosePrompt(rows,"t","t:b","legacy"),rows[1]);
+  assert.equal(ceChoosePrompt(rows,"t","t:0:user","t:missing"),undefined);
+  assert.equal(ceChoosePrompt(rows,"t","t:removed"),undefined);
+});
+
+test("a saved prompt survives a cold outline and one failed navigation",async t=>{
+  const w=page('<div id="root" data-ce-active-thread="chat"></div><main></main>');
+  global.window=w;
+  global.document=w.document;
+  const dom=require("react-dom"),root=require("react-dom/client").createRoot(document.getElementById("root"));
+  t.after(async()=>{root.unmount();await new Promise(resolve=>setImmediate(resolve));w.close();});
+  w.c=require("react");w.n=()=>dom;w.rf={ceReady:false};w.T={y:v=>v};
+  w.localStorage.setItem("ce.marks.me.chat",JSON.stringify({"t:second":true}));
+  w.fetch=async()=>({json:async()=>({scope:"me"})});
+  const main=document.querySelector("main"),calls=[];
+  w.rC=(el,id)=>el.querySelector('[data-content-search-unit-key="'+id+'"]');
+  const Outline=w.eval(read("web/__ce_outline.js")+"\nCeOutline");
+  const render=items=>dom.flushSync(()=>root.render(w.c.createElement(Outline,{
+    thread:"chat",items,scroll:()=>main,hold:()=>{},
+    onRevealItem:async(item,signal,refresh)=>{
+      calls.push([item.bookmarkId,refresh]);
+      if(!refresh)throw Error("expired");
+      main.innerHTML='<b data-content-search-unit-key="t:first">one</b><b data-content-search-unit-key="t:second">two</b>';
+      return item.bookmarkId;
+    }
+  })));
+  const row={id:"t:0:user",turnKey:"t",isLoaded:false,bookmarkId:null,previewState:"unavailable"};
+  render([row]);await wait(40);
+  dom.flushSync(()=>w.__ceOpenOutline());
+  dom.flushSync(()=>document.querySelector(".ce-outline-pop header button:nth-child(2)").click());
+  assert.match(document.querySelector(".ce-jump").textContent,/点按重试/);
+  render([{...row,bookmarkId:"t:first",getLabel:()=>"one"},
+    {...row,id:"t:second",bookmarkId:"t:second",getLabel:()=>"two"}]);
+  assert.deepEqual([...document.querySelectorAll(".ce-jump")].map(x=>x.textContent),["two"]);
+  document.querySelector(".ce-jump").click();
+  await wait(35);
+  assert.deepEqual(calls,[["t:second",false],["t:second",true]]);
+  assert.equal(document.querySelector(".ce-revealed").textContent,"two");
+  assert.equal(document.querySelector(".ce-outline-pop"),null);
+});

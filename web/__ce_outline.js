@@ -1,18 +1,67 @@
 // Injected in QE2t next to rA. rC resolves a search unit inside a virtual turn.
-// Page offsets are relative to a history snapshot. Re-seek the turn after new messages.
-async function ceSeekTurn(item,fetchPage){
-  const page=async(cursor,limit,itemsView)=>fetchPage({cursor,limit,itemsView,sortDirection:"desc"});
+// A preview and its navigation cursor must refer to the same turn. Read only
+// user inputs when the ordinary preview cannot materialize a long turn.
+async function ceTurnInputs(turnId,readItems){
+  const users=new Map(),seen=new Set();
+  let cursor=null;
+  do{
+    if(seen.has(cursor))throw Error("Repeated item cursor");
+    seen.add(cursor);
+    const page=await readItems({turnId,cursor,limit:32,sortDirection:"asc",
+      deferOutput:{commandExecution:true,mcpToolCall:true}});
+    if(!Array.isArray(page?.data))throw Error("Missing turn items");
+    for(const entry of page.data){
+      if(entry.turnId!=null&&entry.turnId!==turnId)throw Error("Unexpected turn");
+      const item=entry.item??entry;
+      if(item.type==="userMessage"&&item.id)users.set(item.id,item);
+    }
+    cursor=page.nextCursor;
+  }while(cursor!=null);
+  return [...users.values()];
+}
+async function ceSeekTurn(item,fetchPage,readItems,readTurns){
+  const page=async(cursor,limit,itemsView)=>{
+    const args={cursor,limit,itemsView,sortDirection:"desc"};
+    try{return await fetchPage(args);}
+    catch(error){
+      if(!readTurns||itemsView!=="notLoaded")throw error;
+      return {response:await readTurns(args)};
+    }
+  };
   const read=async(cursor,offset)=>{
     if(offset>0){
       const {response}=await page(cursor,offset,"notLoaded");
       cursor=response.nextCursor;
       if(cursor==null)return null;
     }
-    const result=await page(cursor,1,"full");
-    return result.response.data[0]?.id===item.turnId?{result,cursor}:null;
+    let result;
+    try{result=await page(cursor,1,"full");}
+    catch(error){
+      if(!readItems)throw error;
+      result=await page(cursor,1,"notLoaded");
+    }
+    const turn=result.response.data[0];
+    if(turn?.id!==item.turnId)return null;
+    const opening=result.itemsPaginationByTurnId?.[turn.id];
+    const usable=turn.items?.some(v=>v.type==="userMessage"&&v.content?.length);
+    if(readItems&&(opening?.hasLoadedOldest===false||!usable)){
+      let items;
+      try{items=await ceTurnInputs(turn.id,readItems);}
+      catch(error){
+        // A partial page may still carry the original input separately.
+        if(!usable&&!(opening?.openingUserMessageId&&opening.oldestUserInput?.length))throw error;
+      }
+      if(items?.length)
+        result={response:{...result.response,data:[{...turn,items,itemsView:"full"}]}};
+    }
+    return {result,cursor};
   };
-  const current=await read(item.pageBackwardsCursor,item.descendingOffset);
-  if(current)return current;
+  try{
+    const current=await read(item.pageBackwardsCursor,item.descendingOffset);
+    if(current)return current;
+  }catch(error){
+    if(item.pageBackwardsCursor==null&&!item.descendingOffset)throw error;
+  }
   const seen=new Set();
   let cursor;
   while(!seen.has(cursor)){
@@ -20,10 +69,16 @@ async function ceSeekTurn(item,fetchPage){
     const {response}=await page(cursor,64,"notLoaded");
     const i=response.data.findIndex(t=>t.id===item.turnId);
     if(i>=0)return read(cursor,i);
-    if(!response.nextCursor)break;
+    if(response.nextCursor==null)break;
     cursor=response.nextCursor;
   }
   return null;
+}
+function ceChoosePrompt(previews,turnKey,id,bookmarkId){
+  const exact=key=>previews?.find(v=>turnKey+":"+v.itemId===key);
+  const placeholder=id===turnKey+":0:user";
+  if(!placeholder)return exact(id)??exact(bookmarkId);
+  return bookmarkId?exact(bookmarkId):previews?.[0];
 }
 function ceOutlineRows(source){
   const actual=new Map();
@@ -207,7 +262,7 @@ function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealIte
       counts.set(item.turnKey,i+1);
       if (item.isLoaded!==false) continue;
       const messages=history?.turns?.get(item.turnKey);
-      const match=messages?.find(v=>v.id && item.bookmarkId?.endsWith(":"+v.id)) || messages?.[i];
+      const match=item.bookmarkId?messages?.find(v=>v.id && item.bookmarkId===item.turnKey+":"+v.id):messages?.[i];
       if (match) map.set(item.id,{text:match.text,key:item.turnKey+":"+match.id});
     }
     return map;
@@ -223,7 +278,9 @@ function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealIte
     const value=text(item);
     if(!value){
       const number=index.get(item.id)+1;
-      return item.isLoaded===false && !full.has(item.id) && item.previewState!=="unavailable"
+      if(item.isLoaded===false&&!full.has(item.id)&&item.previewState==="unavailable")
+        return tr("提问暂未载入，点按重试","Message unavailable. Tap to retry");
+      return item.isLoaded===false && !full.has(item.id)
         ? tr("正在加载第 "+number+" 条提问…","Loading question "+number+"…")
         : tr("第 "+number+" 条提问","Question "+number);
     }
@@ -234,6 +291,10 @@ function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealIte
   const ready=item=>item.bookmarkId!=null || (!("bookmarkId" in item) && item.isLoaded!==false && !!item.id);
   const idFor=item=>item.bookmarkId??item.id;
   const marked=item=>queued?.id===item.id?queued.value:saving?.id===idFor(item)?saving.value:localMarks[idFor(item)]??!!item.isBookmarked;
+  // Local bookmarks use item IDs, which sparse rows don't have until observed.
+  const savedTurns=c.useMemo(()=>new Set(Object.keys(localMarks)
+    .filter(id=>localMarks[id]).map(id=>id.split(":",1)[0])),[localMarks]);
+  const inSaved=item=>marked(item)||(!ready(item)&&item.isLoaded===false&&savedTurns.has(item.turnKey));
   function storeMark(id,value){
     const next={...localMarks};
     if(value==null)delete next[id];else next[id]=value;
@@ -373,18 +434,27 @@ function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealIte
   c.useLayoutEffect(()=>{
     if (list) panel.current?.querySelector('[aria-current="true"]')?.scrollIntoView({block:"center"});
   },[view]);
+  const attempted=c.useRef(new Set());
+  c.useEffect(()=>{attempted.current.clear();},[view,thread,retry]);
   c.useEffect(()=>{
-    if (!view || !onPreviewItem) return;
+    if(!view||!onPreviewItem||typeof IntersectionObserver==="undefined")return;
     const observer=new IntersectionObserver(entries=>{
-      for (const {target,isIntersecting} of entries) if (isIntersecting) {
+      for(const {target,isIntersecting} of entries)if(isIntersecting){
         const item=items[index.get(target.dataset.preview)];
         observer.unobserve(target);
-        if (item && !ready(item) && item.previewState!=="unavailable") Promise.resolve().then(()=>onPreviewItem(item)).catch(()=>setNotice(tr("无法加载提问","Cannot load message")));
+        if(!item||ready(item)||item.isLoaded!==false)continue;
+        if(item.previewState==="unavailable"){
+          if(attempted.current.has(item.turnKey))continue;
+          attempted.current.add(item.turnKey);
+        }
+        Promise.resolve().then(()=>onPreviewItem(item)).catch(()=>{
+          // The controller publishes the failed state on this row.
+        });
       }
     });
-    for (const el of panel.current?.querySelectorAll("[data-preview]") || []) observer.observe(el);
+    for(const el of panel.current?.querySelectorAll("[data-preview]")||[])observer.observe(el);
     return ()=>observer.disconnect();
-  },[view,onPreviewItem,index]);
+  },[view,onPreviewItem,index,retry,term,localMarks]);
   // The overlay never takes the touch target. Yield the whole gesture to
   // selectable glyphs, even if it starts directly below a painted tick.
   const gesture=c.useRef(null);
@@ -448,15 +518,22 @@ function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealIte
       hold();
       if (item) {
         let node=locate(root,item);
-        if (!node) {
-          const id=await onRevealItem(item,job.signal);
-          if (!valid()) return;
-          node=locate(root,item)||(id&&rC(root,id));
-          if(!id&&!node)throw Error();
-          const end=performance.now()+1800;
-          while (!node && valid() && performance.now()<end) {
-            await new Promise(requestAnimationFrame);
-            node=locate(root,item)||rC(root,id);
+        if(!node&&onRevealItem){
+          const known=full.get(item.id)?.key;
+          const target=known&&!item.bookmarkId?{...item,bookmarkId:known}:item;
+          for(let attempt=0;attempt<2&&!node&&valid();attempt++){
+            let id;
+            try{id=await onRevealItem(target,job.signal,attempt===1);}
+            catch(error){if(attempt||!valid())throw error;}
+            if(!valid())return;
+            const find=()=>locate(root,target)||(id&&rC(root,id));
+            node=find();
+            if(!node&&!id)continue;
+            const end=performance.now()+1800;
+            while(!node&&valid()&&performance.now()<end){
+              await new Promise(requestAnimationFrame);
+              node=find();
+            }
           }
         }
         if (!valid()) return;
@@ -556,7 +633,7 @@ function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealIte
     d.edge=e.clientY<rect.top+band?1:e.clientY>rect.bottom-band?-1:0;
     repeat(d);
   }
-  const rows=list?items.filter(e=>(view!=="saved" || marked(e)) && (!term || text(e).toLocaleLowerCase().includes(term))):[];
+  const rows=list?items.filter(e=>(view!=="saved" || inSaved(e)) && (!term || text(e).toLocaleLowerCase().includes(term))):[];
   return portal(h("div",{className:"ce-outline"},
     items.length>0 && h("button",{ref:rail,type:"button",className:"ce-rail","aria-label":tr("对话目录","Conversation outline"),
       style:{height:height+"px",pointerEvents:"none"},

@@ -437,7 +437,13 @@ def patch_asset(name, original):
                 (b'aJ({...t,isConversationHistoryComplete:eF})})(e8)',
                  b'aJ({...t,isConversationHistoryComplete:eF||window.__CE_WORKBENCH_ENABLED__})})(e8)'),
                 (b'let r=e.pageBackwardsCursor;if(e.descendingOffset>0){let{response:n}=await t({cursor:r,limit:e.descendingOffset,itemsView:"notLoaded",sortDirection:"desc"});if(null==(r=n.nextCursor))return null}let{response:{data:s,backwardsCursor:a},itemsPaginationByTurnId:i}=await t({cursor:r,limit:1,itemsView:"full",sortDirection:"desc"}),l=s[0],o=a??r;if(l?.id!==e.turnId||null==o)return null;',
-                 b'let ce=await ceSeekTurn(e,t);if(!ce)return null;let{result:{response:{data:s,backwardsCursor:a},itemsPaginationByTurnId:i},cursor:r}=ce,l=s[0],o=a??r;if(null==o)return null;'),
+                 b'let ce=await ceSeekTurn(e,t,ceArgs=>m.V(ec,I).sendRequest("thread/items/list",{threadId:p,...ceArgs}),'
+                 b'ceArgs=>m.V(ec,I).sendRequest("thread/turns/list",{threadId:p,...ceArgs}));if(!ce)return null;let{result:{response:{data:s,backwardsCursor:a},itemsPaginationByTurnId:i},cursor:r}=ce,l=s[0],o=a??r;if(null==o)return null;'),
+                # A cached cursor can expire while the model is still streaming.
+                (b'st=eV.K(async({id:e,isLoaded:t,turnKey:n},r)=>{let s=e;if(!1===t||null==rk.current.get(n)){let t=await r6(n),a=t?.previews.find(({itemId:t})=>nw.j(n,t)===e)??t?.previews[0];',
+                 b'st=eV.K(async({id:e,isLoaded:t,turnKey:n,bookmarkId:ceMark},r,ceRefresh)=>{let s=e;'
+                 b'if(ceRefresh&&rI&&!rI.previewsByTurnId.get(n)?.pending)rI.previewsByTurnId.delete(n);'
+                 b'if(!1===t||null==rk.current.get(n)||ceRefresh&&rI){let t=await r6(n),a=ceChoosePrompt(t?.previews,n,e,ceMark);'),
                 (b'function rS(e){let t,n,a,i,l,o,u,d,h=(0,s.c)(20)',
                  (Path(__file__).resolve().parents[2] / "web/__ce_outline.js").read_bytes() +
                  b'function rS(e){let t,n,a,i,l,o,u,d,h=(0,s.c)(20)'),
