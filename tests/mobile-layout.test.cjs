@@ -205,7 +205,7 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   await run('document.querySelector(".tab-menu button").click()');
   await waitFor('packets.filter(p=>p.type==="wake").length===2');
   const html = '<!doctype html><html lang="zh"><meta name="viewport" content="width=device-width,initial-scale=1">'+
-    '<style>body{margin:0} [data-ce-header]{display:flex;height:44px} :root{--ce-bg-primary:white;--ce-bg-hover:#ddd;--ce-border:#dedede}'+
+    '<style>body{margin:0} [data-ce-header]{display:flex;height:44px} :root{--ce-bg-primary:white;--ce-bg-secondary:#fafafa;--ce-bg-active:#ededed;--ce-bg-hover:#ddd;--ce-border:#dedede}'+
     ["automations","workbench","file_explorer"].map(name=>read("__ce_"+name+".css")).join("\n")+
     '</style><body><main id="root"><div data-ce-header><div>Codex</div></div></main></body></html>';
   await call("Page.navigate",{url:"about:blank"});
@@ -394,8 +394,30 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     };
     window.__ceOpenReadFile({path:"/demo/plan.md"});
   `);
+  await waitFor('!!document.querySelector(".ce-file-dialog[open] .ce-rich .ce-title")');
+  const captureFile=async name=>{
+    if(process.env.CE_LAYOUT_SHOTS)fs.writeFileSync(path.join(process.env.CE_LAYOUT_SHOTS,name+".png"),
+      Buffer.from((await call("Page.captureScreenshot",{format:"png"})).data,"base64"));
+  };
+  await captureFile("preview");
+  assert.deepEqual(await run('(()=>{const b=document.querySelector(".ce-file-dialog").getBoundingClientRect();return [Math.round(b.x+b.width/2),!!document.querySelector(".ce-wb-right.ce-wb-visible"),document.querySelectorAll(".ce-fx-pane").length]})()'),[160,false,1]);
+  await run("workbench.systemBack()");
+  await waitFor('!document.querySelector(".ce-file-dialog")');
+  await run(`
+    const link=document.createElement("button");
+    link.dataset.agentActivityFileLink="true";
+    document.body.append(link);
+    link.onpointerdown=e=>window.__ceReadPress(e,{path:"/demo/plan.md"});
+    link.onclick=()=>window.__ceOpenReadFile({path:"/demo/plan.md"});
+    link.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,isPrimary:true}));
+  `);
+  await pause(540);
+  await run("link.click();link.remove();");
   await waitFor('!!document.querySelector(".ce-wb-right.ce-wb-visible .ce-rich .ce-title")');
-  await run('const previewNode=document.querySelector(".cm-editor");document.querySelector(".ce-fx-mode").click()');
+  assert.deepEqual(await run('[reads,!!document.querySelector(".ce-file-dialog"),document.querySelectorAll(".ce-fx-pane").length]'),[2,false,2]);
+  await pause(360);
+  await captureFile("tabs");
+  await run('const previewNode=document.querySelector(".cm-editor");document.querySelector(".ce-fx-pane:not([hidden]) .ce-fx-mode").click()');
   await pause(330);
   await run('const scroll=previewNode.querySelector(".cm-scroller");scroll.scrollTop=850;true');
   await pause(100);
@@ -409,9 +431,14 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     await run('document.querySelector(\'[aria-label="工具"]\').click()');
     await waitFor('!!document.querySelector(".ce-wb-right.ce-wb-visible .cm-editor")');
     await pause(300);
-    assert.deepEqual(await run('[reads,previewNode===document.querySelector(".cm-editor"),previewNode.classList.contains("ce-rich"),scroll.scrollTop]'),[1,true,false,before]);
+    assert.deepEqual(await run('[reads,previewNode===document.querySelector(".cm-editor"),previewNode.classList.contains("ce-rich"),scroll.scrollTop]'),[2,true,false,before]);
   }
-  await run('document.querySelector(".ce-fx-close").click()');
+  await run('document.querySelector(".ce-fx-add").click()');
+  assert.equal(await run('document.querySelectorAll(".ce-fx-pane").length'),3);
+  await run('document.querySelectorAll(".ce-fx-pick")[1].click()');
+  await pause(120);
+  assert.equal(await run('document.querySelector(".ce-fx-pane:not([hidden]) .cm-editor")===previewNode'),true);
+  await run('document.querySelector(".ce-fx-pane:not([hidden]) .ce-fx-close").click()');
   await waitFor('!!document.querySelector(".ce-wb-right.ce-wb-visible .ce-fx-tree:not([hidden])")');
   await run('window.fetch=beforePreview;workbench.systemBack()');
   await waitFor('!document.querySelector(".ce-wb-right.ce-wb-visible")');

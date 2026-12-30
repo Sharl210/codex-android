@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.60.md">本次更新</a>
+    <a href="docs/releases/v26.51215.61.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -60,7 +60,13 @@
 
 </details>
 
-## ✨ v26.51215.60
+## ✨ v26.51215.61
+
+- **文件多标签**　单击对话里的虚线文件名，临时查看或编辑。长按在新标签打开，真机、沙盒和 SSH 文件可来回切换。
+- **阅读与缩放**　修复历史提问只显示序号、无法定位的问题。工作台保持原始比例，图片、文本和浏览器仍可独立缩放。
+- **终端分工**　交互对话移除重复的通用命令入口。AI 默认在 Linux 沙盒中开发和测试，按需要访问手机文件、交付成品或连接指定的 SSH 主机。
+
+## v26.51215.60
 
 - **文件格式**　预览右上角常驻后缀按钮。即使文件被识别为二进制，也能选纯文本、C 或 Markdown 查看。语言列表跟随应用主题。
 - **对话目录**　点顶部标题即可浏览和搜索早期提问，管理书签并跳回原文。修复空白提问导致页面报错的问题。
@@ -86,7 +92,7 @@
 
 ## v26.51215.56
 
-- **跨项目预览**　点击对话「已读取」下带下划线的真机文件名，侧栏按实际路径打开文件。链接带有行号时会定位到对应行，当前对话仍留在原项目。
+- **跨项目预览**　点击对话「已读取」下带下划线的真机文件名，在临时弹窗中按实际路径打开文件，长按可在侧栏新标签中打开。链接带有行号时会定位到对应行，当前对话仍留在原项目。
 - **根目录浏览**　普通权限不足时，文件浏览器可通过系统 Root 授权列出目录和预览文件，根目录保持只读。
 
 ## v26.51215.55

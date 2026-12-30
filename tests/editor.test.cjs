@@ -38,7 +38,7 @@ test("Markdown edits share source, phone layout, syntax and 50 MiB viewport", {
     await call("Emulation.setDeviceMetricsOverride", {width, height:684, deviceScaleFactor:1, mobile:true});
     await run("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))");
   }
-  const html = '<!DOCTYPE html><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+
+  const html = '<!DOCTYPE html><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><style>'+
     'body{margin:0}main{height:100dvh}input{appearance:none}button{box-sizing:border-box}'+
     ':root{--ce-bg-primary:#fff;--ce-bg-secondary:#f5f6f7;--ce-fg-primary:#202124;--ce-fg-secondary:#555;--ce-bg-active:#ddd}'+
     ':root.dark{color-scheme:dark;--ce-bg-primary:#222;--ce-bg-secondary:#191919;--ce-fg-primary:#eee;--ce-fg-secondary:#ccc;--ce-bg-active:#444}'+
@@ -107,11 +107,14 @@ test("Markdown edits share source, phone layout, syntax and 50 MiB viewport", {
   await run('q(".ce-fx-wrap").click();q(".ce-fx-scale button:nth-child(2)").click();done()');
   await waitFor('!q(".cm-lineWrapping")&&font()===13&&q(".cm-scroller").scrollWidth>304');
   await call("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:5});
-  for(const [type,radius] of [["touchStart",40],["touchMove",60],["touchMove",80],["touchEnd",0]]){
-    const touchPoints=radius?[{id:1,x:152-radius,y:215},{id:2,x:152+radius,y:215}]:[];
-    await call("Input.dispatchTouchEvent",{type,touchPoints});
-    await pause(40);
+  async function pinch(){
+    for(const [type,radius] of [["touchStart",40],["touchMove",60],["touchMove",80],["touchEnd",0]]){
+      const touchPoints=radius?[{id:1,x:152-radius,y:215},{id:2,x:152+radius,y:215}]:[];
+      await call("Input.dispatchTouchEvent",{type,touchPoints});
+      await pause(40);
+    }
   }
+  await pinch();
   assert.deepEqual(await run('[font(),visualViewport.scale]'),[26,1]);
   await run('settings();choose("auto");done()');
   await waitFor('!q(".tok-keyword,.tok-typeName")');
@@ -191,5 +194,8 @@ test("Markdown edits share source, phone layout, syntax and 50 MiB viewport", {
   })()`);
   assert.deepEqual(image.slice(0,2),[6000,5825]);
   assert.match(image[2],/scale\(1.5\)/);
+  await pinch();
+  assert.equal(await run('visualViewport.scale'),1);
+  assert.ok(await run('new DOMMatrix(getComputedStyle(q("img.ce-fx-image")).transform).a>2.5'));
   t.diagnostic("BMP decode "+image[4]+" bytes in "+image[3]+" ms");
 });

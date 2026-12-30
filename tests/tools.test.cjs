@@ -343,7 +343,7 @@ test("sandbox discovery preserves project context and only augments local turns"
   const extra=turn.request.params.additionalContext;
   assert.equal(extra.project.value,"project");
   assert.equal(extra.ce_android_terminals.kind,"application");
-  assert.match(extra.ce_android_terminals.value,/terminal_list.*terminal_linux_sandbox_exec/);
+  assert.match(extra.ce_android_terminals.value,/未指定时默认 Linux 沙盒.*terminal_linux_sandbox_exec.*terminal_list/);
   assert.match(extra.ce_android_terminals.value,/terminal_device_open.*terminal_ssh_open.*terminal_ssh_exec/);
   assert.match(extra.ce_android_terminals.value,/切勿用终端拼接 sshpass/);
   assert.deepEqual(agent.forTurn(turn),turn);
@@ -388,7 +388,7 @@ test("sandbox CLI and terminal tool preserve both transfer directions and conver
   const call=(verb,args)=>agent.call({name:"terminal_"+verb,arguments:args},ctx);
   const guidance=agent.tools.find(tool=>tool.name==="terminal_list").description;
   assert.match(guidance,/user paths.*device terminal/);
-  assert.match(guidance,/terminal_device_open.*terminal_linux_sandbox_open.*terminal_ssh_open/);
+  assert.match(guidance,/terminal_linux_sandbox_open.*terminal_device_open.*terminal_ssh_open/);
   assert.match(guidance,/Never construct sshpass/);
   assert.match(agent.tools.find(tool=>tool.name==="terminal_ssh_open").inputSchema.properties.host.description,/Exact SSH host id/);
   assert.deepEqual(agent.tools.find(tool=>tool.name==="terminal_device_open").inputSchema.required,[]);

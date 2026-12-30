@@ -483,3 +483,44 @@ dialog.ce-fx-display { padding:12px 16px 16px; outline:none; }
   text-align:center; font-weight:550; border-radius:24px;
 }
 .ce-fx-preview .cm-editor { touch-action:pan-x pan-y; }
+
+.ce-wb-file-body.ce-fx-deck { flex-direction:column }
+.ce-fx-pane { flex:1; min-width:0; min-height:0; overflow:hidden }
+.ce-fx-strip,.ce-fx-tabs,.ce-fx-chip,.ce-fx-caption { display:flex; align-items:center }
+.ce-fx-strip {
+  flex:none; padding:3px 6px 3px 9px; gap:4px;
+  border-bottom:1px solid var(--ce-border,#8883);
+}
+.ce-fx-tabs {
+  flex:1; overflow-x:auto; overscroll-behavior-x:contain; gap:5px;
+  scrollbar-width:none; padding-block:1px; touch-action:pan-x;
+}
+.ce-fx-chip { flex:none; color:var(--ce-fg-secondary); border-radius:10px }
+.ce-fx-chip:has([aria-selected=true]) { color:var(--ce-fg-primary); background:var(--ce-bg-active,#8882); box-shadow:inset 0 -2px currentColor }
+.ce-wb .ce-fx-strip button,.ce-wb .ce-fx-dismiss {
+  display:inline-flex; align-items:center; justify-content:center; flex:none;
+  height:34px; padding:0; border-radius:9px; color:inherit;
+}
+.ce-wb .ce-fx-pick { padding-inline:9px 1px!important; gap:6px; font-size:12px; font-weight:500 }
+.ce-fx-pick bdi,.ce-fx-caption bdi { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.ce-fx-pick bdi { max-width:min(31vw,146px) }
+.ce-fx-chip[data-dirty] .ce-fx-pick svg { color:var(--ce-accent,#258265) }
+.ce-fx-drop { width:31px }
+.ce-fx-add,.ce-fx-dismiss { width:36px }
+.ce-wb .ce-fx-strip svg,.ce-wb .ce-fx-caption svg {
+  width:16px; height:16px; flex:none; fill:none; stroke:currentColor;
+  stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round;
+}
+.ce-wb .ce-fx-add svg,.ce-wb .ce-fx-caption svg { width:19px; height:19px }
+.ce-wb .ce-fx-drop svg { width:14px; height:14px }
+dialog.ce-file-dialog[open] {
+  display:flex; flex-direction:column; width:min(94vw,780px); height:min(82dvh,880px);
+  overflow:hidden;
+}
+.ce-fx-caption { flex:none; min-height:44px; padding:0 6px 0 14px; gap:8px; font-size:14px; font-weight:550 }
+.ce-fx-caption bdi { flex:1 }
+.ce-fx-caption:focus { outline:none }
+.ce-file-dialog .ce-fx-top { justify-content:flex-end; flex-wrap:wrap; padding-inline:5px }
+.ce-file-dialog .ce-fx { height:auto; flex:1 }
+.ce-fx-hint { position:absolute; inset:auto 14px 20px; text-align:center; border-radius:14px; background:var(--ce-bg-active); padding:8px }
+[data-agent-activity-file-link] { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none }

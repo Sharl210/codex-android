@@ -370,6 +370,10 @@ def patch_asset(name, original):
         if original.count(anchor) != 1:
             raise ValueError("Missing activity file link")
         original = original.replace(anchor, b't.stopPropagation(),window.__ceOpenReadFile?.(e)||c.$(f,e,r.L(t))')
+        link = b'"data-agent-activity-file-link":!0,role:"link",tabIndex:0,onClick:n'
+        if original.count(link) != 1:
+            raise ValueError("Missing activity file press handler")
+        original = original.replace(link, link + b',onPointerDown:t=>window.__ceReadPress?.(t,e)')
         tool = b'c=(0,a.jsx)(ee.S,{...i,item:n,activityApp$:f,onExpand:h})'
         if original.count(tool) != 1:
             raise ValueError("Missing activity result row")
@@ -432,6 +436,8 @@ def patch_asset(name, original):
                  b'showDefaultRail:nk||window.__CE_WORKBENCH_ENABLED__,supportsSparseThreadNavigation:tp||window.__CE_WORKBENCH_ENABLED__&&!eK&&"paginated"===tc,threadHistoryMode:tc'),
                 (b'aJ({...t,isConversationHistoryComplete:eF})})(e8)',
                  b'aJ({...t,isConversationHistoryComplete:eF||window.__CE_WORKBENCH_ENABLED__})})(e8)'),
+                (b'let r=e.pageBackwardsCursor;if(e.descendingOffset>0){let{response:n}=await t({cursor:r,limit:e.descendingOffset,itemsView:"notLoaded",sortDirection:"desc"});if(null==(r=n.nextCursor))return null}let{response:{data:s,backwardsCursor:a},itemsPaginationByTurnId:i}=await t({cursor:r,limit:1,itemsView:"full",sortDirection:"desc"}),l=s[0],o=a??r;if(l?.id!==e.turnId||null==o)return null;',
+                 b'let ce=await ceSeekTurn(e,t);if(!ce)return null;let{result:{response:{data:s,backwardsCursor:a},itemsPaginationByTurnId:i},cursor:r}=ce,l=s[0],o=a??r;if(null==o)return null;'),
                 (b'function rS(e){let t,n,a,i,l,o,u,d,h=(0,s.c)(20)',
                  (Path(__file__).resolve().parents[2] / "web/__ce_outline.js").read_bytes() +
                  b'function rS(e){let t,n,a,i,l,o,u,d,h=(0,s.c)(20)'),

@@ -169,13 +169,13 @@ html[data-ce-theme="dark"] .ce-wb-background-actions .ce-wb-task-stop::before { 
 .ce-wb .ce-wb-background-actions .ce-wb-icon { width:44px; height:44px; padding:0; border-radius:10px }
 .ce-task-error { color:var(--vscode-errorForeground,#c53932) }
 html[data-ce-theme="light"] .ce-task-error { color:#ba2d23 }
-dialog.ce-wb-background-detail,dialog.ce-wb-stop-confirm {
+dialog.ce-file-dialog,dialog.ce-wb-background-detail,dialog.ce-wb-stop-confirm {
   position:fixed; inset:0; margin:auto; box-sizing:border-box; max-width:calc(100vw - 24px);
   max-height:calc(100dvh - 24px); padding:0; border:1px solid var(--ce-border,#8884);
   border-radius:20px; background:var(--ce-bg-primary); color:var(--ce-fg-primary); box-shadow:0 18px 60px #0004;
 }
 dialog.ce-wb-background-detail[open] { display:flex; flex-direction:column; width:min(92vw,600px); height:min(76vh,680px); height:min(76dvh,680px); overflow:hidden }
-.ce-wb-background-detail::backdrop,.ce-wb-stop-confirm::backdrop { background:#10131b66 }
+.ce-file-dialog::backdrop,.ce-wb-background-detail::backdrop,.ce-wb-stop-confirm::backdrop { background:#10131b66 }
 dialog.ce-wb-stop-confirm { width:min(350px,calc(100vw - 36px)); height:fit-content; padding:18px; overflow:auto; overscroll-behavior:contain }
 .ce-wb-stop-confirm h2 { margin:0 0 4px; font-size:17px; font-weight:600 }
 .ce-wb-stop-confirm .ce-wb-background-command { margin:12px 0 16px; max-height:28dvh; font-size:13px }
@@ -256,7 +256,7 @@ dialog.ce-wb-stop-confirm { width:min(350px,calc(100vw - 36px)); height:fit-cont
   body.ce-wb-mounted, .ce-wb-panel, .ce-wb-scrim, .ce-wb-actions button { transition: none; }
 }
 
-.ce-wb-right.ce-wb-visible:has(.ce-wb-file-body:not([hidden]) .ce-fx-has-preview) {
+.ce-wb-right.ce-wb-visible:has(.ce-wb-file-body:not([hidden]) .ce-fx-pane:not([hidden]) .ce-fx-has-preview) {
   position: fixed;
   inset: 0;
   width: 100%;

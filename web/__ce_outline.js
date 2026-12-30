@@ -1,5 +1,47 @@
 // Injected in QE2t next to rA. rC resolves a search unit inside a virtual turn.
-function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPreviewItem}) {
+// Page offsets are relative to a history snapshot. Re-seek the turn after new messages.
+async function ceSeekTurn(item,fetchPage){
+  const page=async(cursor,limit,itemsView)=>fetchPage({cursor,limit,itemsView,sortDirection:"desc"});
+  const read=async(cursor,offset)=>{
+    if(offset>0){
+      const {response}=await page(cursor,offset,"notLoaded");
+      cursor=response.nextCursor;
+      if(cursor==null)return null;
+    }
+    const result=await page(cursor,1,"full");
+    return result.response.data[0]?.id===item.turnId?{result,cursor}:null;
+  };
+  const current=await read(item.pageBackwardsCursor,item.descendingOffset);
+  if(current)return current;
+  const seen=new Set();
+  let cursor;
+  while(!seen.has(cursor)){
+    seen.add(cursor);
+    const {response}=await page(cursor,64,"notLoaded");
+    const i=response.data.findIndex(t=>t.id===item.turnId);
+    if(i>=0)return read(cursor,i);
+    if(!response.nextCursor)break;
+    cursor=response.nextCursor;
+  }
+  return null;
+}
+function ceOutlineRows(source){
+  const actual=new Map();
+  for(const row of source)if(row.isLoaded!==false){
+    if(!actual.has(row.turnKey))actual.set(row.turnKey,[]);
+    actual.get(row.turnKey).push(row);
+  }
+  const used=new Set();
+  return source.flatMap(row=>{
+    const rows=actual.get(row.turnKey);
+    if(!rows)return [row];
+    if(used.has(row.turnKey))return [];
+    used.add(row.turnKey);
+    return rows;
+  });
+}
+function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealItem,onPreviewItem}) {
+  const items=c.useMemo(()=>ceOutlineRows(source),[source]);
   const h=c.createElement, portal=n("vuOj").createPortal;
   const zh=(window.__CE_HOST_LOCALE__ || document.documentElement.lang || navigator.language).startsWith("zh");
   const tr=(a,b)=>zh?a:b;
@@ -90,6 +132,38 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
     return ()=>clearTimeout(timer);
   },[items,saving]);
   const index=c.useMemo(()=>new Map(items.map((item,i)=>[item.id,i])),[items]);
+  // The first sparse row keeps its :0:user key even after its bookmark ID resolves.
+  const aliases=c.useMemo(()=>{
+    const byKey=new Map(),missing=new Map();
+    for(const item of items){
+      byKey.set(item.id,item.id);
+      if(item.bookmarkId)byKey.set(item.bookmarkId,item.id);
+      if(item.isLoaded===false&&!item.bookmarkId&&item.id===item.turnKey+":0:user")
+        missing.set(item.turnKey,item.id);
+    }
+    return {byKey,missing};
+  },[items]);
+  const [visible,bindVisible]=c.useState(()=>new Map());
+  function mounted(root){
+    const found=new Map(),ambiguous=new Set();
+    for(const bubble of root.querySelectorAll("[data-user-message-bubble]")){
+      const key=bubble.closest("[data-content-search-unit-key]")?.dataset.contentSearchUnitKey;
+      if(!key)continue;
+      const exact=aliases.byKey.get(key);
+      const id=exact||aliases.missing.get(key.split(":")[0]);
+      if(!id)continue;
+      if(!exact&&found.has(id)&&found.get(id).key!==key)ambiguous.add(id);
+      found.set(id,{key,text:bubble.textContent.trim()});
+    }
+    for(const id of ambiguous)found.delete(id);
+    return found;
+  }
+  function locate(root,item){
+    const id=item?.id;
+    if(!id)return null;
+    const key=item.bookmarkId||visible.get(id)?.key||full.get(id)?.key;
+    return rC(root,id)||(key&&key!==id?rC(root,key):null);
+  }
   const close=()=>{search("");operation.current?.abort();setPending(false);setView(null);setNotice("");};
   const local=()=>document.getElementById("root")?.dataset.ceActiveThread===thread;
   const list=view==="all" || view==="saved";
@@ -134,7 +208,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
       if (item.isLoaded!==false) continue;
       const messages=history?.turns?.get(item.turnKey);
       const match=messages?.find(v=>v.id && item.bookmarkId?.endsWith(":"+v.id)) || messages?.[i];
-      if (match) map.set(item.id,match.text);
+      if (match) map.set(item.id,{text:match.text,key:item.turnKey+":"+match.id});
     }
     return map;
   },[items,history]);
@@ -142,7 +216,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
   const incomplete=scan && history && (history.failed || items.some(i=>i.isLoaded===false && !full.has(i.id)));
   const text=item=>{
     // Virtual turns and attachment-only messages can both have an empty label.
-    const value=full.get(item.id) ?? item.getLabel?.();
+    const value=full.get(item.id)?.text || visible.get(item.id)?.text || item.getLabel?.();
     return typeof value==="string"?value.trim():"";
   };
   const excerpt=item=>{
@@ -229,7 +303,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
   },[active,view,pending]);
   c.useEffect(()=>{
     if (!active) return;
-    let frame, root, disposed=false;
+    let frame, root, disposed=false, changed=true, keyed=new Map();
     const scrolled=()=>{
       if(!finger.current){
         if(!root)return;
@@ -239,10 +313,18 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
     };
     const update=()=>{
       frame=0;
+      if(changed){
+        changed=false;
+        const found=mounted(root);
+        keyed=new Map(aliases.byKey);
+        for(const [id,v] of found)keyed.set(v.key,id);
+        bindVisible(prev=>prev.size===found.size&&[...found].every(([id,v])=>
+          prev.get(id)?.key===v.key&&prev.get(id)?.text===v.text)?prev:found);
+      }
       const top=root.getBoundingClientRect().top+64;
       let last,first;
       for (const el of root.querySelectorAll("[data-content-search-unit-key]")) {
-        const id=el.dataset.contentSearchUnitKey;
+        const id=keyed.get(el.dataset.contentSearchUnitKey);
         if (!index.has(id)) continue;
         first??=id;
         if (el.getBoundingClientRect().top<=top) last=id;
@@ -260,13 +342,13 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
       }
     };
     const schedule=()=>{if (!frame) frame=requestAnimationFrame(update);};
-    const observer=new MutationObserver(schedule);
+    const observer=new MutationObserver(()=>{changed=true;schedule();});
     const attach=()=>{
       if (disposed) return;
       root=scroll();
       if (!root) {frame=requestAnimationFrame(attach);return;}
       root.addEventListener("scroll",scrolled,{passive:true});
-      observer.observe(root,{subtree:true,childList:true});
+      observer.observe(root,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["data-content-search-unit-key"]});
       update();
     };
     attach();
@@ -355,7 +437,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
     const root=scroll();
     if (!root || !local() || pending) return;
     const before={item:items[index.get(current)],top:root.scrollTop,
-      delta:current?rC(root,current)?.getBoundingClientRect().top:null};
+      delta:locate(root,items[index.get(current)])?.getBoundingClientRect().top};
     operation.current?.abort();
     const job=new AbortController();
     operation.current=job;
@@ -365,16 +447,16 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
     try {
       hold();
       if (item) {
-        let node=rC(root,item.id);
+        let node=locate(root,item);
         if (!node) {
           const id=await onRevealItem(item,job.signal);
           if (!valid()) return;
-          if (!id) throw Error();
-          node=rC(root,id);
+          node=locate(root,item)||(id&&rC(root,id));
+          if(!id&&!node)throw Error();
           const end=performance.now()+1800;
           while (!node && valid() && performance.now()<end) {
             await new Promise(requestAnimationFrame);
-            node=rC(root,id);
+            node=locate(root,item)||rC(root,id);
           }
         }
         if (!valid()) return;

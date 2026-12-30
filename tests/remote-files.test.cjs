@@ -6,7 +6,7 @@ const path = require("node:path");
 const {JSDOM} = require("jsdom");
 const tick=()=>new Promise(r=>setImmediate(r));
 const hosts=["one","two"].map(id=>({id,name:"Builder",user:id,address:"test",identity:"key-"+id}));
-function view(t,extra,projects,targets=hosts) {
+function view(t,extra,projects,targets=hosts,tabs=false) {
   const {window:w}=new JSDOM('<main class="ce-wb"></main>', {runScripts:"outside-only", pretendToBeVisual:true,url:"http://localhost/"});
   t.after(()=>w.close());
   w.HTMLElement.prototype.scrollIntoView=function(options){this.dataset.scrollBlock=options?.block||"";};
@@ -28,7 +28,7 @@ function view(t,extra,projects,targets=hosts) {
     if(r.op==="save")return {revision:"v2"};
     throw Error("unexpected file operation");
   };
-  const api=w.__ceCreateFileExplorer({container:ui.querySelector("main"),request:async(url,body)=>{
+  const api=(tabs?w.__ceFileTabs:w.__ceCreateFileExplorer)({container:ui.querySelector("main"),request:async(url,body)=>{
     traces.push([url,body]);
     if(url.includes("path=data&workspace=%2F"))throw Error("HTTP 404");
     if(url.includes("path=%2Fprotected%2Freport")||url.includes("path=protected%2Freport")||
@@ -341,4 +341,43 @@ test("root directory lookup and reopening an entry keep the native reader",async
   }
   assert.equal(calls.filter(r=>r.action==="file"&&r.path==="/"+path).length,2);
   assert.equal(traces.some(([url])=>url.startsWith("file?")),false);
+});
+
+test("independent device, Debian and SSH tabs, draft-aware close and disposable preview",async t=>{
+  const linux={id:"linux",name:"Linux 沙盒",identity:"key-linux",sandbox:true};
+  const {ui,api,calls}=view(t,null,async()=>({items:[]}),[linux,...hosts],true);
+  const w=ui.defaultView;
+  await api.refresh();
+  const host=api.open();
+  await host.remote({...linux,path:"srv/app.js"});await tick();
+  const active=()=>ui.querySelector(".ce-fx-pane:not([hidden])");
+  const code=active().querySelector("textarea");
+  code.value="unfinished";
+  code.dispatchEvent(new w.Event("input"));
+  await api.open().remote({...hosts[0],path:"srv/app.js"});await tick();
+  assert.equal(active().querySelector("textarea").value,"one\nremote");
+  assert.equal(api.busyHosts(),"linux");
+  const popup=api.popup("README");
+  await popup.revealDevice("/other/README",2,"/local");
+  const temp=ui.querySelector(".ce-file-dialog textarea");
+  assert.equal(temp.value,"first\nsecond\nthird");
+  temp.value="temporary";
+  temp.dispatchEvent(new w.Event("input"));
+  api.dismiss();
+  assert.ok(ui.querySelector(".ce-fx-confirm[open]"));
+  ui.querySelector(".ce-fx-discard").click();
+  assert.equal(ui.querySelector(".ce-file-dialog"),null);
+  assert.equal(ui.querySelectorAll(".ce-fx-pane").length,3);
+  const chips=ui.querySelectorAll(".ce-fx-chip");
+  chips[1].querySelector(".ce-fx-pick").click();
+  assert.equal(active().querySelector("textarea"),code);
+  assert.equal(code.value,"unfinished");
+  chips[1].querySelector(".ce-fx-drop").click();
+  ui.querySelector(".ce-fx-commit").click();
+  await tick();
+  assert.equal(calls.find(x=>x.op==="save").host,"linux");
+  assert.equal(ui.querySelectorAll(".ce-fx-pane").length,2);
+  assert.equal(active().querySelector("textarea").value,"one\nremote");
+  chips[0].querySelector(".ce-fx-pick").click();
+  assert.ok(active().querySelector(".ce-fx-row"));
 });

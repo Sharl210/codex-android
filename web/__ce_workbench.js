@@ -288,7 +288,7 @@
     let agentPanelTab="agents", backgroundRequest=null, backgroundTimer=null;
     const fileBody = element("div", "ce-wb-file-body");
     window.__ceCloseFilePanel=()=>closeDrawer("right");
-    const explorer = window.__ceCreateFileExplorer({
+    const explorer = window.__ceFileTabs({
       container: fileBody, request: api, workspace, locale, projects:()=>api("file-roots"),
       remoteFiles:options.remoteFiles, manage:()=>options.manageSsh(threadId||"",explorer.busyHosts?.()||""),
       notify,
@@ -858,7 +858,7 @@
       if (kind === "terminal") terminalRequest = JSON.stringify(target);
       if (rightView !== "tools" || right.outer.inert) activate("tools", false);
       setTool(kind, false);
-      if (kind === "files") await explorer.remote(target);
+      if (kind === "files") await explorer.open().remote(target);
     }
     window.__ceRemote = (kind,id,identity,cwd="",name="SSH") => {
       if (["files","terminal"].includes(kind) && id && identity) {
@@ -900,30 +900,59 @@
     }
 
     let readSequence=0;
-    window.__ceOpenReadFile = location => {
+    window.__ceOpenReadFile = (location,newTab=false) => {
       const sequence=++readSequence;
-      const origin = threadId;
-      void whenWorkspaceReady(true).then(ok => {
-        if (origin !== threadId || sequence!==readSequence) return;
-        if (location?.hostId && location.hostId !== "local") {
-          const path=resolveReadFile({...location,hostId:"local"},"/");
-          if (!location.identity || !path || !location.path.startsWith("/")&&!location.cwd) {
-            notify(locale==="zh"?"请选择主机和文件":"Select a host and file");
-            return openTarget("files",{choose:true});
-          }
-          return openTarget("files",{id:location.hostId,identity:location.identity,path,line:Number(location.line??location.startLine)});
-        }
-        const path=resolveReadFile({...location,cwd:location?.cwd||(ok?workspace:null)},"/");
-        if(!path||!location.path.startsWith("/")&&!location.cwd&&!ok)
+      const origin=threadId;
+      void whenWorkspaceReady(true).then(async ok=>{
+        if(origin!==threadId||sequence!==readSequence)return;
+        const remote=location?.hostId && location.hostId!=="local";
+        const path=resolveReadFile({...location,hostId:"local",cwd:location?.cwd||(!remote&&ok?workspace:null)},"/");
+        if(!path||(!location.path.startsWith("/")&&!location.cwd&&(remote||!ok))||(remote&&!location.identity))
           return notify(locale==="zh"?"无法定位文件":"Cannot locate this file");
-        if (rightView !== "tools" || right.outer.inert) activate("tools", false);
-        if (tool !== "files") setTool("files", false);
-        return explorer.revealDevice(
-          "/"+path,Number(location.line??location.startLine),ok?workspace:"/",
-          ()=>origin===threadId && sequence===readSequence && tool==="files" && rightView==="tools").finally(updateFileVisibility);
+        if(newTab){
+          if(rightView!=="tools"||right.outer.inert)activate("tools",false);
+          if(tool!=="files")setTool("files",false);
+        }
+        const target=newTab?explorer.open():explorer.popup(path.split("/").pop());
+        if(!target)return;
+        const line=Number(location.line??location.startLine);
+        try {
+          if(remote)await target.remote({id:location.hostId,identity:location.identity,path,line});
+          else await target.revealDevice("/"+path,line,ok?workspace:"/",()=>true);
+        }finally{if(newTab)updateFileVisibility();}
       }).catch(showError);
       return true;
     };
+    let press,swallow;
+    function clearPress(){
+      clearTimeout(press?.timer);
+      press=null;
+    }
+    window.__ceReadPress=(event,location)=>{
+      clearPress();
+      if(!event.isPrimary||event.button!==0)return;
+      const {currentTarget:link,clientX:x,clientY:y}=event;
+      const pending=press={x,y};
+      pending.timer=setTimeout(()=>{
+        if(press!==pending||!link.isConnected)return;
+        swallow=link;
+        clearPress();
+        window.__ceOpenReadFile(location,true);
+      },440);
+    };
+    document.addEventListener("pointermove",e=>{
+      if(press&&Math.hypot(e.clientX-press.x,e.clientY-press.y)>10)clearPress();
+    },true);
+    document.addEventListener("pointerdown",()=>{swallow=null;clearPress();},true);
+    for(const type of ["pointerup","pointercancel"])document.addEventListener(type,clearPress,true);
+    document.addEventListener("contextmenu",e=>{
+      if(e.target.closest?.("[data-agent-activity-file-link]"))e.preventDefault();
+    },true);
+    document.addEventListener("click",e=>{
+      if(swallow&&swallow.contains(e.target)){
+        swallow=null;e.stopImmediatePropagation();e.preventDefault();
+      }
+    },true);
 
     async function refreshFiles() {
       if (await whenWorkspaceReady(true) && rightView === "tools" && tool === "files" && !right.outer.inert) {
@@ -1282,7 +1311,7 @@
         if (wide.matches || e.touches.length!==1 || modalOpen() ||
           (window.visualViewport?.scale ?? 1)>1.01 || !window.getSelection()?.isCollapsed ||
           e.target.closest('[contenteditable=true]')&&!e.target.closest(".ce-fx-preview .cm-content") ||
-          e.target.closest('.ce-fx-pan[data-zoomed],input,textarea,select,[role=slider],canvas,video,.ce-grip,.ce-outline-pop,.ce-terminal-slot,.ce-browser')) return;
+          e.target.closest('.ce-fx-tabs,.ce-fx-pan[data-zoomed],input,textarea,select,[role=slider],canvas,video,.ce-grip,.ce-outline-pop,.ce-terminal-slot,.ce-browser')) return;
         const {clientX:x,clientY:y}=e.touches[0];
         if (y<8 || y>innerHeight-20) return;
         // Diff rows can live inside an open shadow root. The event target outside is only the host.
@@ -2026,6 +2055,7 @@
         return true;
       },
       closeIfOpen() {
+        if(explorer.dismiss())return true;
         if(taskDialog?.open){taskDialog.close();return true;}
         if (!drawer) return false;
         return closeDrawer();
@@ -2034,6 +2064,7 @@
       onRoute,
       cancelExit:explorer.cancelExit,
       systemBack() {
+        if(explorer.dismiss())return true;
         if(taskDialog?.open){taskDialog.close();return true;}
         if (chatActions.cancel()) return;
         if (drawer || rightView) {
@@ -2059,6 +2090,7 @@
         return "home";
       },
       onBack() {
+        if(explorer.dismiss()){if(backEntry)options.pushBack();return true;}
         if(taskDialog?.open){
           taskDialog.close();
           if(backEntry)options.pushBack();

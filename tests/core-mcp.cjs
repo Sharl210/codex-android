@@ -7,7 +7,7 @@ const {spawn}=require("node:child_process");
 const assert=require("node:assert/strict");
 const {createInterface}=require("node:readline");
 const {once}=require("node:events");
-const {createToolHost,configure}=require("../core/host/tool-host.cjs");
+const {createToolHost,configure,interactiveArgs}=require("../core/host/tool-host.cjs");
 
 async function main(deferStart,readOnly=false) {
   let pendingStart,waitingForStart=false;
@@ -95,7 +95,7 @@ async function main(deferStart,readOnly=false) {
   const config=configure('model="gpt-5.4"\nmodel_provider="fixture"\n[model_providers.fixture]\nname="fixture"\nbase_url="http://127.0.0.1:'+port+'/v1"\nwire_api="responses"\n[features]\ncode_mode=false\ncode_mode_only=false\n[projects.'+JSON.stringify(home)+']\ntrust_level="trusted"\n',
     {port,extensionDir:home,node:process.execPath});
   fs.writeFileSync(path.join(home,"config.toml"),config);
-  const child=spawn(process.argv[2],["app-server","--listen","stdio://"],{env:{PATH:process.env.PATH,HOME:home,
+  const child=spawn(process.argv[2],interactiveArgs(["app-server","--listen","stdio://"]),{env:{PATH:process.env.PATH,HOME:home,
     CODEX_HOME:home,...tools.environment(),RUST_LOG:"error"},cwd:home,stdio:["pipe","pipe","pipe"]});
   const pending=new Map();
   let sequence=0,finished;
@@ -135,7 +135,11 @@ async function main(deferStart,readOnly=false) {
     const initial=await rpc("turn/start",{threadId:thread.id,input:[{type:"text",text:"List attached terminals.",text_elements:[]}]});
     await done;
     assert.match(contexts[0],/terminal_linux_sandbox_exec/);
-    assert.match(contexts[0],/Linux 沙盒/);
+    assert.match(contexts[0],/未指定时默认 Linux 沙盒.*terminal_transfer_status/);
+    for(const names of sent) {
+      assert(!names.some(n=>["exec_command","write_stdin","shell","shell_command","local_shell"].includes(n)));
+      assert(names.includes("mcp__android_terminal"));
+    }
     if(!readOnly){
       allowCompletion=true;
       for(let i=0;i<100&&delivered.length<2;i++)await new Promise(resolve=>setTimeout(resolve,50));
@@ -221,7 +225,7 @@ async function main(deferStart,readOnly=false) {
     await rpc("turn/start",{threadId:side.id,input:[{type:"text",text:"Check side chat.",text_elements:[]}]});
     await answer;
     assert.equal(notifications.at(-1)[1],"agentMessage");
-    assert.match(contexts.at(-1),/terminal_linux_sandbox_open/);
+    assert.match(contexts.at(-1),/未指定时默认 Linux 沙盒.*terminal_linux_sandbox_open/);
     const saved=(await rpc("thread/fork",{...opts,threadSource:"user",ephemeral:false})).thread;
     assert.equal(saved.ephemeral,false);
     assert.notEqual(saved.id,side.id);

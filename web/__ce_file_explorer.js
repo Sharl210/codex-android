@@ -36,6 +36,7 @@
     folder: "M3 8V5h6l2 3h10v11H3z",
     open: "M3 18V5h6l2 3h9v2M3 18l3-8h15l-3 8z",
     file: "M6 3h7l5 5v13H6zM13 3v5h5M9 12h6M9 16h6",
+    plus: "M5 12h14M12 5v14",
     close: "m6 6 12 12M18 6 6 18"
   };
   const SVG = "http://www.w3.org/2000/svg";
@@ -161,7 +162,7 @@
     return stage;
   }
 
-  function createFileExplorer({ container, request:localRequest, workspace, locale, chooseViewer, attachFile, notify, remoteFiles, manage, projects }) {
+  function createFileExplorer({ container, request:localRequest, workspace, locale, chooseViewer, attachFile, notify, remoteFiles, manage, projects, describe, temporary }) {
     const language = String(locale || "").split(/[-_]/)[0].toLowerCase();
     const copy = COPY[language] || COPY.en;
     const explorer = element("div", "ce-fx");
@@ -199,7 +200,7 @@
     disclosure(location);
     bar.append(location,actions);
     actions.hidden=false;
-    if(remoteFiles) explorer.append(bar);
+    if(remoteFiles&&!temporary) explorer.append(bar);
     function report(e){notify(e.message||copy.failed);}
     function busyHosts(){
       return [...new Set([...drafts.values()].map(x=>x.file.workspace).filter(s=>s.startsWith("ssh://")).map(s=>s.split("/")[2]))].join(" ");
@@ -248,14 +249,14 @@
     async function selectLocation(){
       const box=popup(lang("文件位置","Location"));
       disclosure(location,box);
-      option(box,deviceLabel,()=>local());
+      option(box,deviceLabel,()=>describe?confirmExit(()=>local()):local());
       const note=element("bdi",null,copy.loading);
       box.append(note);
       try{
         const {hosts}=await remoteFiles({op:"hosts"});
         if(!box.open)return;
         for(const h of hosts){
-          const btn=option(box,hostName(h),()=>remote(h));
+          const btn=option(box,hostName(h),()=>describe?confirmExit(()=>remote(h).catch(report)):remote(h));
           btn.append(element("small",null,h.sandbox?"Debian 13":h.user+"@"+h.address+" · "+h.port));
         }
       }finally{
@@ -385,7 +386,7 @@
         if(item.path)roots.set(item.path,title);
         const btn=option(box,(item.path===workspace?"✓  ":"")+title,()=>{
           if(item.path===workspace)return jump("");
-          setWorkspace(item.path);
+          confirmExit(()=>setWorkspace(item.path));
         });
         btn.disabled=!!item.unavailable;
         btn.append(element("small",null,[item.path,btn.disabled?(item.kind==="shared"?lang("请检查所有文件访问权限","Check all-files access") : lang("目录不可用","Unavailable")):
@@ -433,11 +434,13 @@
         breadcrumbPath=dir.replace(/^\/|\/$/g,"");
         renderBreadcrumb();
         const filename=target.path||back?.selected;
-        if(filename)reveal(filename,target.line,workspace);
+        if(filename)void reveal(filename,target.line,workspace);
         else await loadDirectory(breadcrumbPath);
         if(current(h))renderTree();
       }catch(e){
-        if(serial===switching)throw e;
+        if(serial!==switching)return;
+        if(temporary)preview.replaceChildren(status(e.message||copy.failed,()=>remote(target)));
+        else {if(describe&&!initialized)void refresh();throw e;}
       }finally{
         if(serial===switching)endConnecting();
       }
@@ -568,7 +571,8 @@
         row.classList.add("ce-fx-target");
       });
     }
-    window.addEventListener("ce:transfer-complete",()=>{if(initialized)refresh().catch(report);});
+    const transferred=()=>{if(initialized&&container.isConnected)refresh().catch(report);};
+    if(!temporary)window.addEventListener("ce:transfer-complete",transferred);
     function fileOps(box,h,path,folder,context=true){
       const at=switching,base=workspace, absolute="/"+path;
       const container=folder?path:parentOf(path);
@@ -667,6 +671,7 @@
       editFile.disabled = !dirty || file.saving;
       if (dirty) drafts.set(file.workspace + "/" + selected, {file, text:editorInput.doc??editorInput.value});
       else if (file) drafts.delete(file.workspace + "/" + selected);
+      describeTab();
     }
     async function save() {
       if (!editorInput || editFile.disabled) return;
@@ -855,7 +860,13 @@
       return row;
     }
 
+    function describeTab(){
+      const dir=host?hostName(host):localLabel();
+      describe?.(nameOf(breadcrumbPath)||dir,locationLabel()+" · "+(host?"":workspace)+"/"+breadcrumbPath,
+        drafts.size>0,!!selected);
+    }
     function renderBreadcrumb() {
+      describeTab();
       const root = button("ce-fx-crumb", null, () => host||!projects?jump(""):selectProject().catch(report));
       root.title = host ? "/" : workspace || copy.files;
       const rootLabel = element("bdi", null, host?"/":localLabel());
@@ -913,7 +924,8 @@
       explorer.classList.toggle("ce-fx-has-preview", selected !== null);
       tree.hidden = selected !== null;
       preview.hidden = !selected;
-      closePreview.hidden = !selected;
+      closePreview.hidden = temporary || !selected;
+      breadcrumb.hidden=!!temporary;
       viewer.hidden = !!host || systemRoot() || !selected || !file || file.failed || !chooseViewer;
       editorInput = null;
       editFile.disabled = true;
@@ -1525,7 +1537,11 @@
           }
           return reveal(info.path,line,root);
         });
-      }catch(e){if(current())notify(readError(e));}
+      }catch(e){
+        if(!current())return;
+        if(temporary)preview.replaceChildren(status(readError(e),()=>revealDevice(target,line,base,valid)));
+        else {notify(readError(e));if(describe&&!initialized)void refresh();}
+      }
     }
     function reveal(path,line,expected){
       return confirmExit(async()=>{
@@ -1550,7 +1566,28 @@
         });
       });
     }
-    return { setWorkspace, refresh, reveal, revealDevice, suspend, resume, hasPreview:()=>selected!==null, hasDevicePreview:()=>!host&&!!selected, local, remote, busyHosts, cancelExit, closePanel(next) {
+    if(temporary){
+      top.hidden=false;
+      explorer.classList.add("ce-fx-has-preview");
+      tree.hidden=true;
+      preview.hidden=false;
+      preview.append(status(copy.loading));
+    }
+    function destroy(){
+      ++navigation;
+      ++switching;
+      ++previewRequest;
+      selected=null;
+      loadingDirectories.clear();
+      pages?.disconnect();
+      window.removeEventListener("ce:transfer-complete",transferred);
+      richEditor?.destroy();
+      menu?.close();
+      explorer.remove();
+      drafts.clear();
+      file=richEditor=editorInput=null;
+    }
+    return {destroy,confirmExit,pristine:()=>!initialized&&!host&&!selected&&!drafts.size, setWorkspace, refresh, reveal, revealDevice, suspend, resume, hasPreview:()=>selected!==null, hasDevicePreview:()=>!host&&!!selected, local, remote, busyHosts, cancelExit, closePanel(next) {
       ++navigation;
       if (selected === null) return next();
       confirmExit(() => {
@@ -1566,5 +1603,133 @@
     }};
   }
 
+  function fileTabs(options){
+    const {container,locale,notify}=options, zh=locale==="zh";
+    const strip=element("div","ce-fx-strip"),list=element("div","ce-fx-tabs");
+    const add=button("ce-fx-add",null,()=>open().refresh().catch(e=>notify(e.message)));
+    list.setAttribute("role","tablist");
+    list.setAttribute("aria-label",zh?"文件标签页":"File tabs");
+    add.setAttribute("aria-label",zh?"新建文件标签页":"New file tab");
+    add.append(icon("plus"));
+    strip.append(list,add);
+    container.classList.add("ce-fx-deck");
+    container.append(strip);
+    let active,workspace=options.workspace,serial=0,temporary;
+    const tabs=[];
+    function select(tab){
+      if(active===tab)return;
+      if(active){
+        active.api.suspend();
+        active.body.hidden=true;
+        active.pick.setAttribute("aria-selected","false");
+      }
+      active=tab;
+      tab.body.hidden=false;
+      tab.pick.setAttribute("aria-selected","true");
+      tab.api.resume();
+      tab.chip.scrollIntoView({block:"nearest",inline:"nearest"});
+    }
+    function remove(tab){
+      tab.api.confirmExit(()=>{
+        const i=tabs.indexOf(tab);
+        if(i<0)return;
+        tabs.splice(i,1);
+        tab.api.destroy();
+        tab.body.remove();
+        tab.chip.remove();
+        if(active!==tab)return;
+        active=null;
+        if(tabs.length)select(tabs[Math.min(i,tabs.length-1)]);
+        else open().refresh().catch(e=>notify(e.message));
+      });
+    }
+    function open(){
+      const chip=element("div","ce-fx-chip"),body=element("div","ce-fx-pane");
+      const pick=button("ce-fx-pick",null,()=>select(tab));
+      const close=button("ce-fx-drop",null,()=>remove(tab));
+      const tab={chip,pick,body};
+      const label=element("bdi");
+      body.id="ce-file-pane-"+(++serial);
+      body.setAttribute("role","tabpanel");
+      pick.setAttribute("role","tab");
+      pick.setAttribute("aria-controls",body.id);
+      close.append(icon("close"));
+      pick.append(icon("folder"),label);
+      chip.append(pick,close);
+      list.append(chip);
+      container.append(body);
+      tab.api=createFileExplorer({...options,container:body,workspace,
+        describe(name,path,dirty,preview){
+          if(chip.dataset.kind!==(preview?"file":"folder")){
+            chip.dataset.kind=preview?"file":"folder";
+            pick.firstChild.replaceWith(icon(chip.dataset.kind));
+          }
+          const renamed=label.textContent!==name;
+          if(renamed)label.textContent=name;
+          chip.toggleAttribute("data-dirty",dirty);
+          pick.title=path;
+          pick.setAttribute("aria-label",path+(dirty?(zh?"，未保存":", unsaved"):""));
+          close.setAttribute("aria-label",(zh?"关闭 ":"Close ")+name);
+          if(renamed&&active===tab)chip.scrollIntoView({block:"nearest",inline:"nearest"});
+        }});
+      tabs.push(tab);
+      select(tab);
+      return tab.api;
+    }
+    function dismiss(){
+      if(!temporary)return false;
+      const {api,box}=temporary;
+      if(!api.cancelExit())api.confirmExit(()=>box.close());
+      return true;
+    }
+    function popup(name){
+      if(temporary)return;
+      const box=element("dialog","ce-wb ce-file-dialog");
+      box.setAttribute("aria-label",name);
+      const head=element("header","ce-fx-caption");
+      const close=button("ce-fx-dismiss",null,dismiss);
+      close.setAttribute("aria-label",zh?"关闭预览":"Close preview");
+      close.append(icon("close"));
+      head.append(icon("file"),element("bdi",null,name),close);
+      box.append(head);
+      const api=createFileExplorer({...options,container:box,workspace,temporary:true,
+        notify(message){
+          if(!box.open)return;
+          const hint=element("div","ce-fx-hint",message);
+          box.append(hint);
+          setTimeout(()=>hint.remove(),3000);
+        }});
+      temporary={api,box};
+      box.oncancel=e=>{e.preventDefault();dismiss();};
+      box.onclick=e=>{
+        if(e.target!==box)return;
+        const b=box.getBoundingClientRect();
+        if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)dismiss();
+      };
+      box.onclose=()=>{
+        temporary=null;
+        api.destroy();
+        box.remove();
+      };
+      document.body.append(box);
+      box.showModal();
+      head.tabIndex=-1;
+      head.focus({preventScroll:true});
+      return api;
+    }
+    open();
+    return {open,popup,dismiss,
+      busyHosts:()=>[...tabs,temporary].filter(Boolean).map(t=>t.api.busyHosts()).filter(Boolean).join(" "),
+      setWorkspace(path){
+        workspace=path;
+        if(tabs.length===1&&active.api.pristine())active.api.setWorkspace(path);
+      },
+      cancelExit:()=>dismiss()||active.api.cancelExit(),
+      ...Object.fromEntries(["remote","refresh","suspend","resume","back","hasPreview","hasDevicePreview"]
+        .map(key=>[key,(...args)=>active.api[key](...args)]))
+    };
+  }
+
+  window.__ceFileTabs=fileTabs;
   window.__ceCreateFileExplorer = createFileExplorer;
 })();

@@ -964,7 +964,7 @@ Module._load = function patchedLoad(request, parent) {
       if (file !== codexBinaryPath || !Array.isArray(argv) || !argv.includes("app-server")) {
         return cp.spawn(file,argv,options);
       }
-      const child = cp.spawn(file,argv,{...options,env:{...options.env,...toolHost.environment()}});
+      const child = cp.spawn(file,require("./tool-host.cjs").interactiveArgs(argv),{...options,env:{...options.env,...toolHost.environment()}});
       processMonitor.own(child, "codex.elf");
       return child;
     }};
@@ -1155,7 +1155,7 @@ function renderPanelHtml(panel, themeHint, isSubPanelView, localeHint) {
 
   html = html.replace(
     /<meta\s+name="viewport"[^>]*>/i,
-    `<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">`
+    `<meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">`
   );
 
   const resolvedTheme = themeHint === "light" ? "light" : "dark";

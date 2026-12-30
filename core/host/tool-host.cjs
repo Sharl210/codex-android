@@ -227,4 +227,8 @@ function reloader({send,contents,delay=300}) {
     return scheduled;
   };
 }
-module.exports={createToolHost,configure,section,reloader,account};
+// Applies to the interactive app-server and its child agents, not scheduled read-only CLI jobs.
+function interactiveArgs(argv) {
+  return [...argv,"-c","features.shell_tool=false"];
+}
+module.exports={interactiveArgs,createToolHost,configure,section,reloader,account};

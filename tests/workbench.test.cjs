@@ -834,7 +834,7 @@ test("activity file click resolves absolute, sibling and remote links without ch
     'let tool="files",rightView="tools";',
     'const whenWorkspaceReady=async()=>true,updateFileVisibility=()=>{},showError=()=>calls.push("error");',
     'const notify=s=>calls.push(s),openTarget=(kind,x)=>calls.push([kind,x.id,x.path]);',
-    'const explorer={revealDevice:async(path,line,base,valid)=>calls.push([path,line,base,valid()])};',
+    'const explorer={popup:()=>({remote:x=>openTarget("files",x),revealDevice:async(path,line,base,valid)=>calls.push([path,line,base,valid()])})};',
     code].join("\n"))(calls);
   for(const location of [{path:"/sdcard/report.txt",line:9},{cwd:"/local",path:"../other/file",startLine:7},
       {hostId:"ssh",identity:"one",path:"/srv/readme"},{path:"a.txt",line:1}]){
@@ -902,4 +902,19 @@ test("cold side chat waits past the first empty history reads and creates only o
   }
   await wait(10);
   assert.deepEqual([attempts,created,mounted],[5,1,1]);
+});
+
+test("sparse rows reconcile real user IDs and re-seek only the requested turn",async()=>{
+  const {ceSeekTurn,ceOutlineRows}=Function(read("web/__ce_outline.js")+";return {ceSeekTurn,ceOutlineRows}")();
+  const a={turnKey:"a",id:"a:0:user",isLoaded:false};
+  const b={turnKey:"b",id:"b:1"},c={turnKey:"a",id:"a:one"},d={turnKey:"a",id:"a:two"};
+  assert.deepEqual(ceOutlineRows([a,b,c,d]),[c,d,b]);
+  const turns=["new","b","a"].map(id=>({id}));
+  const calls=[];
+  const data=await ceSeekTurn({turnId:"a",descendingOffset:1},async({cursor=0,limit,itemsView})=>{
+    calls.push(itemsView);
+    return {response:{data:turns.slice(cursor,cursor+limit),nextCursor:cursor+limit}};
+  });
+  assert.equal(data.result.response.data[0].id,"a");
+  assert.deepEqual(calls,["notLoaded","full","notLoaded","notLoaded","full"]);
 });
