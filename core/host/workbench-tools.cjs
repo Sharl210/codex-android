@@ -5,8 +5,6 @@ const fsp = require("node:fs/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
 
-const MAX_ENTRIES = 500;
-const MAX_SCANNED = 2000;
 const MAX_PREVIEW_BYTES = 16 * 1024 * 1024;
 const HAS_FD_PATHS = process.platform === "linux" || process.platform === "android";
 const DIR_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_DIRECTORY || 0) | (fs.constants.O_NOFOLLOW || 0);
@@ -138,48 +136,39 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace, readOnly = fal
     });
   }
 
-  async function listFiles(relativePath = "", include = "") {
+  async function listFiles(relativePath = "") {
     return withEntry(relativePath, "directory", async (absolute, _handle, displayPath) => {
       const directory = await fsp.opendir(absolute);
       const entries = [];
-      let scanned = 0;
-      let truncated = false;
+      const batch = [];
+      async function inspect(entry) {
+        const name=entry.name;
+        const relative=displayPath ? `${displayPath}/${name}` : name;
+        try {
+          const stat=await fsp.lstat(path.join(absolute,name));
+          const type=stat.isDirectory()?"directory":stat.isFile()?"file":null;
+          if(type) return {name,path:relative,type,mtimeMs:stat.mtimeMs};
+        } catch (e) {
+          if(e.code==="ENOENT")return;
+          if(!["EACCES","EPERM"].includes(e.code))throw e;
+          const type=entry.isDirectory()?"directory":entry.isFile()?"file":null;
+          if(type)return {name,path:relative,type,mtimeMs:null};
+        }
+      }
+      async function flush() {
+        const rows=await Promise.all(batch.map(inspect));
+        for(const row of rows)if(row)entries.push(row);
+        batch.length=0;
+      }
+      // Directory enumeration order has no relation to the selected sort order.
       for await (const entry of directory) {
-        if (++scanned > MAX_SCANNED) { truncated = true; break; }
-        if (!safeName(entry.name) || (!entry.isDirectory() && !entry.isFile())) continue;
-        if (isAllowedEntry && !isAllowedEntry(path.resolve(getWorkspace(), displayPath, entry.name))) continue;
-        if (entries.length === MAX_ENTRIES) { truncated = true; break; }
-        entries.push({
-          name: entry.name,
-          path: displayPath ? `${displayPath}/${entry.name}` : entry.name,
-          type: entry.isDirectory() ? "directory" : "file",
-        });
+        if (!safeName(entry.name) || entry.isSymbolicLink()) continue;
+        if (isAllowedEntry && !isAllowedEntry(path.resolve(getWorkspace(),displayPath,entry.name))) continue;
+        batch.push(entry);
+        if(batch.length===32)await flush();
       }
-      const withExtra = truncated && safeName(include) && !entries.some(entry => entry.name === include) &&
-          (!isAllowedEntry || isAllowedEntry(path.resolve(getWorkspace(), displayPath, include)));
-      if (withExtra) {
-        entries.push({name:include, path:displayPath ? `${displayPath}/${include}` : include});
-      }
-      const result = [];
-      for (let i=0; i<entries.length; i+=32) {
-        const batch = await Promise.all(entries.slice(i,i+32).map(async entry => {
-          try {
-            const stat = await fsp.lstat(path.join(absolute, entry.name));
-            const type = stat.isDirectory() ? "directory" : stat.isFile() ? "file" : null;
-            if (!type || (entry.type && entry.type !== type)) return null;
-            return {...entry, type, mtimeMs:stat.mtimeMs};
-          } catch (e) {
-            if (e.code === "ENOENT") return null;
-            if (["EACCES","EPERM"].includes(e.code)) {
-              return withExtra && entry.name === include ? null : {...entry, mtimeMs:null};
-            }
-            throw e;
-          }
-        }));
-        result.push(...batch.filter(Boolean));
-      }
-      result.sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name));
-      return { path: displayPath, entries: result, truncated };
+      if(batch.length)await flush();
+      return {path:displayPath,entries,truncated:false};
     });
   }
 

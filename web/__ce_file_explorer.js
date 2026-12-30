@@ -279,8 +279,7 @@
           if(e.message!=="HTTP 403"&&!(e.message==="HTTP 404"&&root))throw e;
         }
       }
-      const result=await remoteFiles({op:"deviceRead",action:locate?"stat":action,path,
-        include:params.get("include")||""});
+      const result=await remoteFiles({op:"deviceRead",action:locate?"stat":action,path});
       if(action==="files"||locate){
         nativePaths.add(path);
         for(const entry of result.entries||[])nativePaths.add("/"+entry.path);
@@ -467,9 +466,8 @@
         if(!origin)for(let dir=parent;dir;dir=parentOf(dir))parents.unshift(parentOf(dir));
         for(const [index,dir] of parents.entries()){
           const child=parents[index+1] || (isFile?path:"");
-          const include=child?"&include="+encodeURIComponent(nameOf(child)):"";
           const result=origin ? await remoteOp("files","/"+dir)
-            : await deviceRequest(route("files",dir)+"&workspace="+encodeURIComponent(root)+include);
+            : await deviceRequest(route("files",dir)+"&workspace="+encodeURIComponent(root));
           if(!current())return;
           const entries=result.entries.filter(e=>e.path && parentOf(e.path)===dir);
           if(child && !entries.some(e=>e.path===child && e.type===(child===path&&isFile?"file":"directory") && !e.special))
@@ -491,7 +489,7 @@
           renderTree();
           tree.scrollTop=0;
           if(isFile)centerFileRow(path);
-          else if(!origin && path)visibleItems.get(path)?.row.scrollIntoView({block:"start"});
+          else if(!origin && path)mountItem(path)?.row.scrollIntoView({block:"start"});
         });
       }catch(e){
         if(!current())return;
@@ -500,7 +498,7 @@
       }
     }
     function centerFileRow(path){
-      const row=visibleItems.get(path)?.row;
+      const row=mountItem(path)?.row;
       if(!row)return;
       requestAnimationFrame(()=>{
         if(!tree.contains(row)||tree.hidden)return;
@@ -679,6 +677,7 @@
     let previewRequest = 0;
     let focused = null;
     let selected = null;
+    let listReturn=null;
     let breadcrumbPath = "";
     let file = null;
     let enteringBranch = null;
@@ -908,7 +907,47 @@
       },true);
     }
 
+    // Pages of collapsed rows have a fixed height. Expanded branches retain their own layout.
+    const pages=window.IntersectionObserver ? new IntersectionObserver(changes=>{
+      for(const {target,isIntersecting} of changes){
+        if(!tree.contains(target)||tree.hidden)continue;
+        if(isIntersecting)target.mountRows();
+        else if(!target.contains(document.activeElement))target.releaseRows();
+      }
+    },{root:tree,rootMargin:"900px 0px"}):null;
+
+    function mountItem(path){
+      const record=visibleItems.get(path);
+      record?.page?.mountRows();
+      return record;
+    }
+
+    function appendPage(group,entries){
+      const page=element("div","ce-fx-page");
+      page.setAttribute("role","presentation");
+      page.style.setProperty("--rows",entries.length);
+      const records=entries.map(entry=>{
+        const record={entry,page};
+        visibleItems.set(entry.path,record);
+        return record;
+      });
+      page.mountRows=()=>{
+        if(page.firstChild)return;
+        const fragment=document.createDocumentFragment();
+        for(const record of records)appendRow(fragment,record);
+        page.append(fragment);
+      };
+      page.releaseRows=()=>{
+        if(!page.firstChild||records.some(r=>r.entry.path===focused))return;
+        page.replaceChildren();
+        for(const record of records)record.item=record.row=null;
+      };
+      group.append(page);
+      pages.observe(page);
+    }
+
     function renderTree() {
+      pages?.disconnect();
       const offset=tree.scrollTop;
       const hadFocus = tree.contains(document.activeElement);
       visibleItems.clear();
@@ -916,7 +955,7 @@
       tree.replaceChildren(content);
       tree.scrollTop=offset;
       if (!visibleItems.has(focused)) focused = visibleItems.keys().next().value ?? null;
-      const active = visibleItems.get(focused);
+      const active = mountItem(focused);
       if (active) {
         active.item.tabIndex = 0;
         if (hadFocus) active.item.focus({ preventScroll: true });
@@ -951,48 +990,68 @@
         const cmp=collator.compare(a.name,b.name)||a.name.localeCompare(b.name);
         return order==="name-desc"?-cmp:cmp;
       });
-      for (const entry of entries) {
-        const isDirectory = entry.type === "directory";
-        const isOpen = isDirectory && expanded.has(entry.path);
-        const item = element("div", "ce-fx-item");
-        item.setAttribute("role", "treeitem");
-        item.setAttribute("aria-label", entry.name);
-        if (isDirectory) item.setAttribute("aria-expanded", String(isOpen));
-        else item.setAttribute("aria-selected", String(selected === entry.path));
-        item.tabIndex = -1;
-        item.dataset.path = entry.path;
-        const row = element("div", "ce-fx-row");
-        row.addEventListener("click", () => {
-          focusItem(entry.path);
-          if (isDirectory) toggleDirectory(entry.path);
-          else openFile(entry.path);
-        });
-        row.title = entry.name;
-        if (remoteFiles || !isDirectory) bindFileActions(row,entry);
-        const arrow = isDirectory ? icon("chevron") : element("span", "ce-fx-placeholder");
-        arrow.classList.add("ce-fx-chevron");
-        const glyph = icon(isDirectory ? (isOpen ? "open" : "folder") : "file");
-        glyph.classList.add(isDirectory ? "ce-fx-folder-icon" : "ce-fx-file-icon");
-        row.append(arrow, glyph, element("bdi", "ce-fx-name", entry.name));
-        visibleItems.set(entry.path, { item, row, entry });
-        item.append(row);
-        if (isOpen) item.append(renderDirectory(entry.path));
-        group.append(item);
+      for(let i=0;i<entries.length;){
+        const entry=entries[i];
+        if(!pages||entries.length<=160||expanded.has(entry.path)){
+          const record={entry};
+          visibleItems.set(entry.path,record);
+          appendRow(group,record);
+          i++;
+        }else{
+          let end=i+1;
+          while(end<entries.length&&end<i+32&&!expanded.has(entries[end].path))end++;
+          appendPage(group,entries.slice(i,end));
+          i=end;
+        }
       }
       if (!directory.entries.length) group.append(status(copy.empty));
       if (directory.truncated) group.append(status(copy.more));
       return group;
     }
 
-    function focusItem(path) {
-      const next = visibleItems.get(path);
+    function appendRow(group,record){
+      const {entry}=record;
+      const isDirectory = entry.type === "directory";
+      const isOpen = isDirectory && expanded.has(entry.path);
+      const item = element("div", "ce-fx-item");
+      item.setAttribute("role", "treeitem");
+      item.setAttribute("aria-label", entry.name);
+      if (isDirectory) item.setAttribute("aria-expanded", String(isOpen));
+      else item.setAttribute("aria-selected","false");
+      item.tabIndex = -1;
+      item.dataset.path = entry.path;
+      const row = element("div", "ce-fx-row");
+      row.addEventListener("click", () => {
+        if (isDirectory) {
+          focusItem(entry.path);
+          toggleDirectory(entry.path);
+        }else{
+          focusItem(entry.path,false);
+          openFile(entry.path,row);
+        }
+      });
+      row.title = entry.name;
+      if (remoteFiles || !isDirectory) bindFileActions(row,entry);
+      const arrow = isDirectory ? icon("chevron") : element("span", "ce-fx-placeholder");
+      arrow.classList.add("ce-fx-chevron");
+      const glyph = icon(isDirectory ? (isOpen ? "open" : "folder") : "file");
+      glyph.classList.add(isDirectory ? "ce-fx-folder-icon" : "ce-fx-file-icon");
+      row.append(arrow, glyph, element("bdi", "ce-fx-name", entry.name));
+      Object.assign(record,{item,row});
+      item.append(row);
+      if (isOpen) item.append(renderDirectory(entry.path));
+      group.append(item);
+    }
+
+    function focusItem(path,scroll=true) {
+      const next = mountItem(path);
       if (!next) return;
       const previous = visibleItems.get(focused);
-      if (previous) previous.item.tabIndex = -1;
+      if (previous?.item) previous.item.tabIndex = -1;
       focused = path;
       next.item.tabIndex = 0;
       next.item.focus({ preventScroll: true });
-      next.row.scrollIntoView({ block: "nearest" });
+      if(scroll)next.row.scrollIntoView({ block: "nearest" });
     }
 
     function reconcileDirectory(path, directory) {
@@ -1013,6 +1072,7 @@
       const focusedType = visibleItems.get(focused)?.entry.type;
       if (focusedType && invalid(focused, focusedType)) focused = path || null;
       if (selected && invalid(selected, "file") && !editorInput) {
+        listReturn=null;
         selected = null;
         file = null;
         previewRequest++;
@@ -1069,13 +1129,20 @@
       renderTree();
     }
 
-    async function openFile(path) {
+    async function openFile(path, sourceRow) {
       ++navigation;
+      if(sourceRow){
+        tree.querySelectorAll(".ce-fx-enter").forEach(group=>group.classList.remove("ce-fx-enter"));
+        listReturn={path,breadcrumbPath,top:tree.scrollTop,
+          offset:sourceRow.getBoundingClientRect().top-tree.getBoundingClientRect().top,
+          paddingTop:tree.firstElementChild.style.paddingTop,
+          paddingBottom:tree.firstElementChild.style.paddingBottom,
+          keyboard:sourceRow.parentElement.matches(":focus-visible")};
+      }else if(selected!==path)listReturn=null;
       selected = path;
       file = null;
       breadcrumbPath = path;
       renderBreadcrumb();
-      renderTree();
       renderPreview();
       const stamp = ++previewRequest;
       let result;
@@ -1144,8 +1211,27 @@
 
     function leavePreview(path) {
       ++navigation;
+      const origin=listReturn;
+      listReturn=null;
+      const restore=origin && origin.path===selected && path===parentOf(selected);
       selected = null;
       previewRequest++;
+      if(restore){
+        breadcrumbPath=origin.breadcrumbPath;
+        renderBreadcrumb();
+        renderPreview();
+        const content=tree.firstElementChild;
+        content.style.paddingTop=origin.paddingTop;
+        content.style.paddingBottom=origin.paddingBottom;
+        const next=mountItem(origin.path);
+        tree.scrollTop=origin.top;
+        if(next){
+          const rowOffset=next.row.getBoundingClientRect().top-tree.getBoundingClientRect().top;
+          tree.scrollTop+=rowOffset-origin.offset;
+          if(origin.keyboard)next.item.focus({preventScroll:true});
+        }
+        return;
+      }
       breadcrumbPath = path;
       if (host)void loadDirectory(path);
       else {
@@ -1217,6 +1303,8 @@
       ++navigation;
       location.textContent=locationLabel();
       location.title=location.textContent;
+      listReturn=null;
+      pages?.disconnect();
       tree.replaceChildren(status(copy.loading));visibleItems.clear();
       loadingDirectories.clear();
       menu?.close();

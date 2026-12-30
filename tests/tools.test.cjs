@@ -31,22 +31,32 @@ test("file path lookup distinguishes directories and files and listings expose m
   assert.deepEqual(await tools.entryInfo("sub"),{path:"sub",type:"directory"});
   assert.deepEqual(await tools.entryInfo("item.txt"),{path:"item.txt",type:"file"});
   const listing=await tools.listFiles("");
-  assert.deepEqual(listing.entries.map(entry=>entry.name),["sub","item.txt"]);
+  assert.deepEqual(listing.entries.map(entry=>entry.name).sort(),["item.txt","sub"]);
   assert.ok(listing.entries.every(entry=>Number.isFinite(entry.mtimeMs)));
 });
-test("file listing includes a path-jump target even after the ordinary entry cap",async t=>{
-  const dir=await fs.promises.mkdtemp(path.join(require("node:os").tmpdir(),"ce-entry-target-"));
+test("large listings retain every regular entry across APK renames, including the tail",async t=>{
+  const dir=await fs.promises.mkdtemp(path.join(require("node:os").tmpdir(),"ce-download-"));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
-  await Promise.all(Array.from({length:520},(_,i)=>fs.promises.writeFile(path.join(dir,"entry-"+i),"x")));
+  for(let i=0;i<2150;i++)fs.writeFileSync(path.join(dir,"entry-"+i),"x");
   const tools=createWorkbenchTools({getWorkspace:()=>dir,isAllowedWorkspace:real=>real===dir});
-  const first=await tools.listFiles("");
-  const seen=new Set(first.entries.map(e=>e.name));
-  const target=(await fs.promises.readdir(dir)).find(name=>!seen.has(name));
-  assert.ok(target);
-  const listing=await tools.listFiles("",target);
-  assert.ok(listing.truncated);
-  assert.ok(listing.entries.some(entry=>entry.name===target));
-  assert.ok(listing.entries.every(entry=>Number.isFinite(entry.mtimeMs)));
+  const original="示例应用_4.2.1.apk";
+  let previous=original;
+  fs.writeFileSync(path.join(dir,original),"apk");
+  fs.writeFileSync(path.join(dir,".env"),"");
+  fs.symlinkSync(original,path.join(dir,"not-an-apk"));
+  for(const name of [original,"000-"+original,"示例应用_4.2.1cjdjdjd.apk",original]){
+    if(name!==previous)fs.renameSync(path.join(dir,previous),path.join(dir,name));
+    const {entries,truncated}=await tools.listFiles("");
+    const names=new Set(entries.map(e=>e.name));
+    assert.equal(truncated,false);
+    assert.equal(entries.length,2151);
+    assert.equal(names.size,entries.length);
+    assert.ok(names.has(name)&&names.has("entry-2149"));
+    assert.ok(!names.has(".env")&&!names.has("not-an-apk"));
+    if(name!==previous)assert.ok(!names.has(previous));
+    assert.ok(entries.every(entry=>Number.isFinite(entry.mtimeMs)));
+    previous=name;
+  }
 });
 test("the Android filesystem root stays browsable through direct paths",{skip:!(["linux","android"].includes(process.platform))},async()=>{
   const tools=createWorkbenchTools({getWorkspace:()=>"/",isAllowedWorkspace:real=>real==="/",

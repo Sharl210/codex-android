@@ -313,6 +313,48 @@ def patch_home(data):
     return data.replace(HOME_FACTORY, HOME_LOCAL, 1)
 
 
+def side_fork_request():
+    source = (Path(__file__).resolve().parents[2] / "web/__ce_recover_fork.js").read_bytes()
+    recovery = source.replace(b"window.__ceRecoverFork =", b"ceRecovery.__ceRecoverFork =").replace(
+        b"window.__ceSideHistory =", b"ceRecovery.__ceSideHistory =")
+    return FORK_REPLACEMENT.replace(b"__CE_RECOVERY__", recovery)
+
+
+# Dgwo.V may dispatch to the Node extension instead of the WebView manager.
+# Both copies must recover inside the native thread-start notification transaction.
+def patch_extension_host(original):
+    parent = b'let c=i.getConversation(a.sourceConversationId);if(c?.ephemeral===!0)throw new Error('
+    history = b'&&hC(c?.historyMode,"Forking");'
+    prepare = b'let v=await h.prepareRequest(),S=a.trace'
+    request = b'await i.sendRequest("thread/fork",v.request,b)'
+    # Both the request result and thread/started can suppress later turn events.
+    started = b'n==="thread/started"&&i!=null&&UU(i)'
+    created = b'if(n&&"ephemeral"in r&&r.ephemeral===!0){let i=Cy(o);'
+    for anchor in (parent, history, prepare, request, started, created):
+        if original.count(anchor) != 1:
+            raise ValueError(f"Missing or ambiguous extension side chat anchor: {anchor!r}")
+    original = original.replace(started, started + b'&&i.threadSource!=="side_chat"', 1)
+    original = original.replace(created,
+        b'if(n&&"ephemeral"in r&&r.ephemeral===!0&&r.threadSource!=="side_chat"){let i=Cy(o);', 1)
+    original = original.replace(parent,
+        b'let c=i.getConversation(a.sourceConversationId),ceSideSnapshot=a.ceOpening&&a.sideConversation&&'
+        b'a.ephemeral&&!a.attachToSource&&a.threadSource==="side_chat"&&i.getHostId()==="local"&&'
+        b'(a.lastTurnId||Array.isArray(a.ceSeed)&&a.ceSeed.length>0);if(!ceSideSnapshot&&c?.ephemeral===!0)throw new Error(', 1)
+    original = original.replace(history, b'&&!ceSideSnapshot' + history, 1)
+    original = original.replace(prepare,
+        b'let v=ceSideSnapshot&&a.ceDirect?(' + SIDE_REQUEST + b')(a):await h.prepareRequest(),S=a.trace', 1)
+    return original.replace(request,
+        b'await (async (o,r,i,v) => ' + side_fork_request() + b')(a,v,i,b)', 1)
+
+
+SIDE_REQUEST = (
+    b'o=>({request:{threadId:o.sourceConversationId,cwd:o.cwd,runtimeWorkspaceRoots:o.workspaceRoots,'
+    b'model:o.model,developerInstructions:o.developerInstructions,threadSource:"side_chat",'
+    b'ephemeral:true,excludeTurns:true,lastTurnId:o.lastTurnId,'
+    b'config:o.reasoningEffort?{model_reasoning_effort:o.reasoningEffort}:undefined}})'
+)
+
+
 def patch_asset(name, original):
     if name not in WORKBENCH_ASSETS:
         return original
@@ -358,16 +400,8 @@ def patch_asset(name, original):
         if original.count(prepare) != 1:
             raise ValueError("Missing local request preparation")
         original = original.replace(prepare,
-            b'let r=ceSideSnapshot&&o.ceDirect?{request:{threadId:o.sourceConversationId,'
-            b'cwd:o.cwd,runtimeWorkspaceRoots:o.workspaceRoots,model:o.model,'
-            b'developerInstructions:o.developerInstructions,threadSource:"side_chat",'
-            b'ephemeral:true,excludeTurns:true,lastTurnId:o.lastTurnId,'
-            b'config:o.reasoningEffort?{model_reasoning_effort:o.reasoningEffort}:undefined}}'
-            b':await m.prepareRequest(),c=o.trace', 1)
-        source = (Path(__file__).resolve().parents[2] / "web/__ce_recover_fork.js").read_bytes()
-        recovery = source.replace(b"window.__ceRecoverFork =", b"ceRecovery.__ceRecoverFork =").replace(
-            b"window.__ceSideHistory =", b"ceRecovery.__ceSideHistory =")
-        return original.replace(FORK_ANCHOR, FORK_REPLACEMENT.replace(b"__CE_RECOVERY__", recovery), 1)
+            b'let r=ceSideSnapshot&&o.ceDirect?(' + SIDE_REQUEST + b')(o):await m.prepareRequest(),c=o.trace', 1)
+        return original.replace(FORK_ANCHOR, side_fork_request(), 1)
     if name in HISTORY_BUTTONS:
         anchor = b'color:"ghost",size:"icon",className:"relative",' + HISTORY_BUTTONS[name]
         if original.count(anchor) != 1:

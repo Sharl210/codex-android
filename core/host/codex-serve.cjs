@@ -1967,7 +1967,7 @@ const server = http.createServer(async (req, res) => {
         const relative = parsed.searchParams.get("path") || "";
         if(route==="file-location")return sendJson(res,200,await locateDevicePath(relative,parsed.searchParams.get("workspace")));
         const browserFiles=await filesFor(parsed.searchParams.get("workspace"));
-        if (route === "files") return sendJson(res, 200, await browserFiles.listFiles(relative,parsed.searchParams.get("include")||""));
+        if (route === "files") return sendJson(res, 200, await browserFiles.listFiles(relative));
         if (route === "image") {
           await browserFiles.streamImage(relative, parsed.searchParams.get("workspace"), res);
           return;

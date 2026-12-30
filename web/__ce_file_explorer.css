@@ -69,7 +69,6 @@
   color: var(--ce-fg-primary);
   font-size: 12px;
 }
-.ce-wb .ce-fx-edit:hover { background: var(--ce-bg-hover); }
 .ce-wb .ce-fx .ce-fx-save { background: #000; color: #fff; border: 0; border-radius: 16px; padding-inline: 14px; }
 .ce-wb .ce-fx .ce-fx-save:disabled { background: transparent; color: var(--ce-fg-secondary); opacity: .45; }
 .ce-wb .ce-fx .ce-fx-editing { overflow: hidden; }
@@ -113,6 +112,8 @@
 }
 
 .ce-wb .ce-fx-tree {
+  --file-height:34px;
+  overflow-anchor:none;
   flex: 1 1 0%;
   min-block-size: 0;
   overflow: auto;
@@ -121,6 +122,8 @@
   padding: 5px 7px 8px;
 }
 
+.ce-wb .ce-fx-page { block-size:calc(var(--file-height) * var(--rows)); }
+.ce-wb .ce-fx-page .ce-fx-row { block-size:var(--file-height); }
 .ce-wb .ce-fx-has-preview > .ce-fx-tree {
   display: none;
 }
@@ -130,7 +133,7 @@
   align-items: center;
   gap: 7px;
   inline-size: 100%;
-  min-block-size: 34px;
+  min-block-size: var(--file-height);
   padding: 4px 6px;
   text-align: start;
   font-size: 13px;
@@ -148,8 +151,8 @@
   outline-offset: -1px;
 }
 
-.ce-wb .ce-fx-row:hover {
-  background: var(--ce-bg-hover);
+@media (hover:hover) and (pointer:fine) {
+  body:not(.ce-wb-touch) .ce-wb .ce-fx-row:hover, body:not(.ce-wb-touch) .ce-wb .ce-fx-edit:hover { background:var(--ce-bg-hover); }
 }
 
 .ce-wb .ce-fx-row .ce-fx-chevron {
@@ -276,7 +279,7 @@
 }
 
 @media (hover: none) {
-  .ce-wb .ce-fx-row { min-block-size: 42px; }
+  .ce-wb .ce-fx-tree { --file-height:42px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -355,7 +358,7 @@ dialog.ce-fx-menu { padding:8px; border-radius:18px; width:min(300px,calc(100vw 
   min-width:0; flex:1; text-overflow:ellipsis; overflow:hidden;
   white-space:nowrap; text-align:start;
 }
-.ce-wb .ce-fx-location button:active { background:var(--ce-bg-active); }
+.ce-wb .ce-fx-location button:active:not(.ce-wb-ink) { background:var(--ce-bg-active); }
 .ce-fx-menu small { display:block; color:var(--ce-fg-secondary); overflow-wrap:anywhere; }
 .ce-fx-menu .ce-fx-destination, .ce-fx-menu .ce-fx-comparison {
   box-sizing:border-box; width:100%; padding:12px; color:inherit; background:var(--ce-bg-secondary);

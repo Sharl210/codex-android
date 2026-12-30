@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.57.md">本次更新</a>
+    <a href="docs/releases/v26.51215.58.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -60,7 +60,13 @@
 
 </details>
 
-## ✨ v26.51215.57
+## ✨ v26.51215.58
+
+- **侧边聊天**　只有一轮消息也能带着上下文追问，修复部分侧聊无法创建、收到回复后仍显示「正在思考」的问题。
+- **文件浏览**　关闭预览回到原来的文件和滚动位置。文件多的目录按需显示，下载的 APK 无需改名就能找到。
+- **触摸操作**　横滑代码块和文件差异时优先滚动内容。顶栏按钮从触点向外扩散，松手后恢复原色。
+
+## v26.51215.57
 
 - **Markdown 编辑**　默认直接编辑排版后的正文，点「源码」切换到带高亮的原文，两种视图共用草稿和撤销记录。
 - **文件预览**　按可见范围渲染长文本，支持主流编程语言高亮和大图缩放。通过 Root 列出的文件沿用授权读取。右滑或点右上角图标收起侧栏，再次展开回到原处。

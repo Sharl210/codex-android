@@ -1,3 +1,4 @@
+html:has(body.ce-wb-mounted),body.ce-wb-mounted { overscroll-behavior-x:none; }
 /* Add compact controls to the extension's existing titlebar slots. */
 .ce-wb-actions {
   display: inline-flex;
@@ -19,11 +20,41 @@
   color: var(--color-text-secondary, var(--ce-fg-primary));
   transition: background-color 130ms ease, color 130ms ease;
 }
-.ce-wb-actions button:is(:hover, [aria-expanded="true"]) {
-  background: var(--ce-bg-hover);
-  color: var(--ce-fg-primary);
+.ce-wb-actions button[aria-expanded="true"] { color:var(--ce-fg-primary); }
+@media (hover:hover) and (pointer:fine) {
+  body:not(.ce-wb-touch) .ce-wb-actions button:hover { background:var(--ce-bg-hover); }
 }
 .ce-wb-actions button:focus-visible { outline: 2px solid var(--vscode-focusBorder, #3678da); }
+:is(.ce-wb-actions button,.ce-wb-head .ce-wb-icon,.ce-wb-tool,.ce-fx-top>button,.ce-fx-location button) {
+  position:relative;
+  overflow:hidden;
+  -webkit-tap-highlight-color:transparent;
+}
+body.ce-wb-touch :is(.ce-wb-actions button,.ce-wb-head .ce-wb-icon,.ce-wb-tool,.ce-fx-top>button,.ce-fx-location button):focus {
+  outline:none;
+}
+.ce-wb-ink::before {
+  content:"";
+  position:absolute;
+  pointer-events:none;
+  left:var(--ink-x);
+  top:var(--ink-y);
+  width:var(--ink-size);
+  height:var(--ink-size);
+  border-radius:50%;
+  background:currentColor;
+  opacity:0;
+  animation:ce-wb-tap 380ms cubic-bezier(.2,.65,.25,1);
+}
+@keyframes ce-wb-tap {
+  0% { transform:translate(-50%,-50%) scale(.06); opacity:.17; }
+  62% { opacity:.095; }
+  100% { transform:translate(-50%,-50%) scale(1); opacity:0; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .ce-wb-ink::before { transform:translate(-50%,-50%); animation:ce-wb-fade 125ms ease-out; }
+  @keyframes ce-wb-fade { from {opacity:.12} to {opacity:0} }
+}
 .ce-wb-actions svg { inline-size: 17px; block-size: 17px; }
 .ce-wb[hidden], .ce-wb [hidden] { display: none !important; }
 .ce-wb {
@@ -42,10 +73,10 @@
   cursor: pointer;
 }
 @media (hover:hover) {
-  .ce-wb button:where(:not(.ce-side-native *)):hover { background: var(--ce-bg-hover); }
+  body:not(.ce-wb-touch) .ce-wb button:where(:not(.ce-side-native *)):hover { background: var(--ce-bg-hover); }
 }
 .ce-wb button:where(:not(.ce-side-native *)) { -webkit-tap-highlight-color: transparent; }
-.ce-wb button:where(:not(.ce-side-native *)):active { background: var(--ce-bg-hover); }
+.ce-wb button:where(:not(.ce-side-native *)):active:not(.ce-wb-ink) { background: var(--ce-bg-hover); }
 .ce-wb button:where(:not(.ce-side-native *)):focus-visible, .ce-wb iframe:focus-visible {
   outline: 2px solid var(--vscode-focusBorder, #3678da);
   outline-offset: -2px;

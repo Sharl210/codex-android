@@ -97,6 +97,7 @@ jobs:
                       (root.parent / 'composer.mjs').write_bytes(gzip.decompress(data) if compressed else data)
           PY
           node tests/composer-actions.cjs "$staging/composer.mjs"
+          node tests/side-chat-host.cjs "$staging/staged/host/extension.js"
           printf 'CE_RUNTIME_CANDIDATE=%s\n' "$staging/staged" >> "$GITHUB_ENV"
         env:
           GH_TOKEN: ${{ github.token }}

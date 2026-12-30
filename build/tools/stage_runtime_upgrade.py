@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath
 from zipfile import ZipFile
 
 from patch_musl_resolv import patch_elf
-from patch_workbench_webview import WORKBENCH_ASSETS, patch_asset
+from patch_workbench_webview import WORKBENCH_ASSETS, patch_asset, patch_extension_host
 
 
 CLI_VERSION = "0.180.0"
@@ -163,7 +163,8 @@ def stage_extension(vsix, target):
             ("extension/out/app-data-worker.js", "app-data-worker.js"),
             ("extension/webview/index.html", "webview/index.html"),
         ):
-            put_bytes(host / staged, archive.read(original))
+            data = archive.read(original)
+            put_bytes(host / staged, patch_extension_host(data) if staged == "extension.js" else data)
         modules = {}
         for entry in archive.infolist():
             if entry.is_dir():

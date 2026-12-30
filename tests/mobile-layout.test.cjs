@@ -205,7 +205,7 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   await run('document.querySelector(".tab-menu button").click()');
   await waitFor('packets.filter(p=>p.type==="wake").length===2');
   const html = '<!doctype html><html lang="zh"><meta name="viewport" content="width=device-width,initial-scale=1">'+
-    '<style>body{margin:0} [data-ce-header]{display:flex;height:44px} :root{--ce-bg-primary:white;--ce-border:#dedede}'+
+    '<style>body{margin:0} [data-ce-header]{display:flex;height:44px} :root{--ce-bg-primary:white;--ce-bg-hover:#ddd;--ce-border:#dedede}'+
     ["automations","workbench","file_explorer"].map(name=>read("__ce_"+name+".css")).join("\n")+
     '</style><body><main id="root"><div data-ce-header><div>Codex</div></div></main></body></html>';
   await call("Page.navigate",{url:"about:blank"});
@@ -415,6 +415,70 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   await waitFor('!!document.querySelector(".ce-wb-right.ce-wb-visible .ce-fx-tree:not([hidden])")');
   await run('window.fetch=beforePreview;workbench.systemBack()');
   await waitFor('!document.querySelector(".ce-wb-right.ce-wb-visible")');
+  await call("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:2});
+  await pause(310);
+  const finger=(type,x,y)=>call("Input.dispatchTouchEvent",{type:"touch"+type,touchPoints:type==="End"?[]:[{x,y}]});
+  await run(`
+    const toolKey=header.querySelector('[aria-label="工具"]');
+    const toolBox=toolKey.getBoundingClientRect();
+    const mkScroll=parent=>{
+      const view=document.createElement("pre");
+      view.style.cssText="overflow-x:auto;width:260px;height:80px;margin:0";
+      view.innerHTML="<code>"+"abcdefghijklmnopqrstuvwxyz".repeat(12)+"</code>";
+      parent.append(view);
+      return view;
+    };
+    const codeBox=mkScroll(document.querySelector("#root"));
+    const diff=document.createElement("diffs-container");
+    document.querySelector("#root").append(diff);
+    const nested=mkScroll(diff.attachShadow({mode:"open"}));
+    const custom=document.createElement("test-viewport");
+    document.querySelector("#root").append(custom);
+    const embedded=mkScroll(custom.attachShadow({mode:"open"}));
+    const drawerChanged=()=>!!document.querySelector(".ce-tracking,.ce-wb-panel.ce-wb-visible");
+    true
+  `);
+  async function swipeRow(name,forward){
+    const y=await run(name+".getBoundingClientRect().top+25");
+    const x=forward?222:54,sign=forward?-1:1;
+    await finger("Start",x,y);
+    for(const dx of [26,62,103,154])await finger("Move",x+sign*dx,y);
+    assert.equal(await run("drawerChanged()"),false,name);
+    await finger("End");
+    await pause(110);
+    assert.equal(await run("typeof drawerChanged==='function'?drawerChanged():location.href"),false,name);
+  }
+  for(const name of ["codeBox","nested","embedded"]){
+    await swipeRow(name,false);
+    await swipeRow(name,true);
+    assert.ok(await run(name+".scrollLeft")>30,name);
+    await run(name+".scrollLeft=1e6");
+    await swipeRow(name,true);
+    await swipeRow(name,false);
+    assert.ok(await run(name+".scrollLeft<"+name+".scrollWidth-"+name+".clientWidth-30"),name);
+  }
+  // Let the final native fling settle before testing an independent tap.
+  await run("codeBox.remove();diff.remove();custom.remove()");
+  await pause(700);
+  await run('const tapTrace=[];for(const kind of ["pointerdown","pointercancel","touchend","click"])document.addEventListener(kind,e=>tapTrace.push([kind,e.target.closest("button")?.title]),true)');
+  const [tx,ty]=await run("[toolBox.left+12,toolBox.top+16]");
+  await finger("Start",tx,ty);
+  const ink=await run('const inkStyle=()=>getComputedStyle(toolKey,"::before");[inkStyle().animationName,inkStyle().left,inkStyle().top]');
+  assert.deepEqual(ink,["ce-wb-tap","12px","16px"]);
+  if(process.env.CE_LAYOUT_SHOTS){
+    const shot=await call("Page.captureScreenshot",{format:"png"});
+    fs.writeFileSync(path.join(process.env.CE_LAYOUT_SHOTS,"ink.png"),Buffer.from(shot.data,"base64"));
+  }
+  await finger("End");
+  await pause(380);
+  assert.equal(await run('toolKey.getAttribute("aria-expanded")'),"true",JSON.stringify(await run('tapTrace')));
+  await pause(330);
+  await run("touch('start',130,340);touch('move',305,340);touch('end')");
+  await waitFor('!drawerChanged()&&!toolKey.classList.contains("ce-wb-ink")');
+  await pause(300);
+  assert.deepEqual(await run('[document.activeElement===toolKey,getComputedStyle(toolKey).backgroundColor,getComputedStyle(toolKey).outlineStyle]'),
+    [false,"rgba(0, 0, 0, 0)","none"]);
+  await call("Emulation.setTouchEmulationEnabled",{enabled:false});
   const longTitle=await run(`
     const holder=header.querySelector(".ce-native-title");
     holder.innerHTML='<button data-ce-outline-title>测试标题'+"超长文本".repeat(48)+"</button>";

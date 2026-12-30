@@ -95,4 +95,38 @@ test("path dialog, sort menu and centered target work at phone and desktop width
       await run('q("dialog[open]").close()');
     }
   }
+  await resize(375);
+  await run(`
+    document.documentElement.className="light";
+    const downloads=Array.from({length:2151},(_,i)=>({type:"file",name:"sample-"+i+".apk",path:"Download/sample-"+i+".apk",mtimeMs:i}));
+    const big=window.__ceCreateFileExplorer({container:q("main"),workspace:"/device",locale:"zh",
+      projects:async()=>({items:[]}),remoteFiles:async()=>({hosts:[]}),
+      request:async url=>url.startsWith("file?")?{binary:true}:url.includes("path=Download")?{entries:downloads}:
+        {entries:[{name:"Download",path:"Download",type:"directory"}]}});
+    q("main").firstElementChild.remove();
+    big.refresh();
+  `);
+  await waitFor('!!q(".ce-fx-row")');
+  await run('q(".ce-fx-row").click()');
+  await waitFor('!!q(".ce-fx-page")');
+  await pause(240);
+  await run(`
+    const tree=q(".ce-fx-tree"),rowAt=i=>q('[data-path="Download/sample-'+i+'.apk"] .ce-fx-row');
+    const height=rowAt(0).offsetHeight;
+    tree.scrollTop=height*1710+13;
+    true
+  `);
+  await waitFor('!!rowAt(1714)');
+  const before=await run('[tree.scrollTop,rowAt(1714).getBoundingClientRect().top,document.querySelectorAll(".ce-fx-row").length]');
+  assert.ok(before[0]>50000&&before[2]<250,JSON.stringify(before));
+  for(const close of ['q(".ce-fx-close").click()','big.back()']){
+    await run('rowAt(1714).click()');
+    await waitFor('tree.hidden&&q(".ce-fx-preview").innerText.includes("预览")');
+    await run(close);
+    await pause(150);
+    assert.deepEqual(await run('[tree.scrollTop,rowAt(1714).getBoundingClientRect().top]'),before.slice(0,2));
+    assert.equal(await run('q(".ce-fx-current").textContent'),"Download");
+  }
+  t.diagnostic("rows, scroll and visible item offset "+JSON.stringify(before));
+  await snapshot("download-return");
 });

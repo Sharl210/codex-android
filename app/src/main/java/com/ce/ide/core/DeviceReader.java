@@ -23,13 +23,12 @@ public final class DeviceReader {
         return !s.isEmpty()&&!s.equals(".")&&!s.equals("..")&&!INVALID.matcher(s).find()&&!PRIVATE.matcher(s).matches();
     }
     public static JSONObject validate(JSONObject input) throws Exception {
-        String op=input.getString("action"), path=input.getString("path"), include=input.optString("include","");
+        String op=input.getString("action"), path=input.getString("path");
         if(!("files".equals(op)||"file".equals(op)||"stat".equals(op)) ||
-                !path.startsWith("/") || path.length()>4096 || VIRTUAL.matcher(path).matches() ||
-                (!include.isEmpty() && !name(include)))throw new IOException("此位置不支持预览");
+                !path.startsWith("/") || path.length()>4096 || VIRTUAL.matcher(path).matches())throw new IOException("此位置不支持预览");
         if(!path.equals("/"))for(String part:path.substring(1).split("/",-1))
             if(!name(part))throw new IOException("此位置不支持预览");
-        return new JSONObject().put("op","deviceRead").put("action",op).put("path",path).put("include",include);
+        return new JSONObject().put("op","deviceRead").put("action",op).put("path",path);
     }
 
     public static String read(Context context,JSONObject request) throws Exception {
@@ -124,25 +123,18 @@ public final class DeviceReader {
             .put("type",info.isDirectory()?"directory":"file").put("path",path.toString().substring(1))
             .put("mtimeMs",info.lastModifiedTime().toMillis());
     }
-    private static JSONObject list(Path dir,String include) throws Exception {
+    private static JSONObject list(Path dir) throws Exception {
         JSONArray entries=new JSONArray();
-        boolean truncated=false,found=false;
-        int scanned=0;
         try(DirectoryStream<Path> stream=Files.newDirectoryStream(dir)){
             for(Path entry:stream){
-                if(++scanned>2000||entries.length()>=500){truncated=true;break;}
                 String base=entry.getFileName().toString();
                 if(!name(base)||VIRTUAL.matcher(entry.toString()).matches())continue;
                 try{
                     entries.put(row(entry));
-                    if(base.equals(include))found=true;
                 }catch(IOException ignored){}
             }
         }
-        if(truncated&&!found&&!include.isEmpty()&&!VIRTUAL.matcher(dir.resolve(include).toString()).matches()){
-            try{entries.put(row(dir.resolve(include)));}catch(IOException ignored){}
-        }
-        return new JSONObject().put("entries",entries).put("truncated",truncated);
+        return new JSONObject().put("entries",entries).put("truncated",false);
     }
 
     public static String image(ByteBuffer data) {
@@ -187,7 +179,7 @@ public final class DeviceReader {
         if(!file.toRealPath().equals(file))throw new IOException("不支持通过符号链接预览");
         switch(input.getString("action")){
             case "stat":return row(file);
-            case "files":return list(file,input.getString("include"));
+            case "files":return list(file);
             case "file":preview(file);return null;
             default:throw new IOException("不支持的文件操作");
         }

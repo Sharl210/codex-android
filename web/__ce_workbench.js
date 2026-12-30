@@ -223,6 +223,26 @@
     let locate=null;
     const openProjects = new Set([workspace]);
 
+    const touchClass="ce-wb-touch";
+    document.addEventListener("keydown",()=>document.body.classList.remove(touchClass),true);
+    document.addEventListener("pointerdown",event=>{
+      if(!event.isPrimary||event.button!==0)return;
+      document.body.classList.toggle(touchClass,event.pointerType!=="mouse");
+      const button=event.target.closest?.(".ce-wb-actions button,.ce-wb-head .ce-wb-icon,.ce-wb-tool,.ce-fx-top>button,.ce-fx-location button");
+      if(!button||button.disabled)return;
+      button.classList.remove("ce-wb-ink");
+      const box=button.getBoundingClientRect();
+      const x=event.clientX-box.left,y=event.clientY-box.top;
+      const radius=Math.hypot(Math.max(x,box.width-x),Math.max(y,box.height-y));
+      button.style.setProperty("--ink-x",x+"px");
+      button.style.setProperty("--ink-y",y+"px");
+      button.style.setProperty("--ink-size",2*radius+"px");
+      button.classList.add("ce-wb-ink");
+    },{capture:true,passive:true});
+    document.addEventListener("animationend",event=>{
+      if(event.animationName==="ce-wb-tap"||event.animationName==="ce-wb-fade")
+        event.target.classList.remove("ce-wb-ink");
+    });
     const leading = element("span", "ce-wb-actions");
     const trailing = element("span", "ce-wb-actions");
     const chatToggle = button(chats, () => activate("left"), "chats", "icon");
@@ -641,7 +661,7 @@
         tool=null;
         toolButtons.terminal.setAttribute("aria-pressed","false");
       }
-      const returnFocus = edge === "left" ? chatToggle : toolsToggle;
+      const returnFocus = edge === "left" ? chatToggle : rightView==="agents"?agentsToggle:toolsToggle;
       if (!wide.matches || !edge) {
         drawer = null;
         rightView = null;
@@ -656,7 +676,7 @@
         if (!fromBack) options.popBack();
       }
       updatePanels();
-      if (!fromBack && edge) returnFocus.focus({ preventScroll: true });
+      if (!fromBack && edge && !document.body.classList.contains(touchClass)) returnFocus.focus({ preventScroll: true });
       return true;
     }
 
@@ -1265,9 +1285,13 @@
           e.target.closest('.ce-fx-pan[data-zoomed],input,textarea,select,[role=slider],canvas,video,.ce-grip,.ce-outline-pop,.ce-terminal-slot,.ce-browser')) return;
         const {clientX:x,clientY:y}=e.touches[0];
         if (y<8 || y>innerHeight-20) return;
-        for (let el=e.target;el && el!==root && el!==document.body;el=el.parentElement) {
-          if (el.scrollWidth>el.clientWidth+2 && /auto|scroll/.test(getComputedStyle(el).overflowX) &&
-              !(drawer==="right"&&el.matches(".cm-scroller,.ce-fx-editor")&&el.scrollLeft<=0))return;
+        // Diff rows can live inside an open shadow root. The event target outside is only the host.
+        for(const el of e.composedPath()){
+          if(el===root||el===document.body)break;
+          if(!(el instanceof Element))continue;
+          if(el.localName==="diffs-container")return;
+          if(el.clientWidth>0 && el.scrollWidth>el.clientWidth &&
+              /^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowX))return;
         }
         drag={x,y,target:e.target,time:performance.now(),opening:!drawer,edge:drawer};
       }, {capture:true,passive:true});

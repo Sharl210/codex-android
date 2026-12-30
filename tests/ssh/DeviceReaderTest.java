@@ -38,6 +38,12 @@ public final class DeviceReaderTest {
             JSONObject list=read("files",dir);
             check(list.getJSONArray("entries").length()==1);
             check(list.getJSONArray("entries").getJSONObject(0).getString("name").equals(report.getFileName().toString()));
+            Path downloads=Files.createDirectory(dir.resolve("Download"));
+            for(int i=0;i<2100;i++)Files.createFile(downloads.resolve("item"+i));
+            Files.createFile(downloads.resolve("示例_4.2.1.apk"));
+            JSONObject complete=read("files",downloads);
+            check(!complete.getBoolean("truncated")&&complete.getJSONArray("entries").length()==2101);
+            check(complete.toString().contains("示例_4.2.1.apk"));
             byte[] large=new byte[10*1024*1024];
             Arrays.fill(large,(byte)'X');
             large[large.length-1]='Z';
