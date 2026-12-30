@@ -128,3 +128,8 @@
 - [x] 适配 Marketplace 扩展将 `app-data-worker.js` 放入 `extension/out/`，修复正式构建的运行时暂存失败。
 - [x] 保留本 fork 的终端、SSH、Linux 沙盒、浏览器和文件管理实现，仅参考上游运行时结构变化。
 - [ ] 在 Android 设备上复核共享存储授权差异及根目录可见条目数量。
+## 26.51215.50
+
+- [x] 更新 Termux PRoot ARM64 与 x86_64 固定包到 5.1.107.106，修复旧版包从主仓库下架造成的正式构建 404。
+- [x] 适配 Marketplace 扩展将 `app-data-worker.js` 放入 `extension/out/`，确保运行时暂存成功。
+- [ ] 在 Android 设备上复核共享存储授权差异及根目录可见条目数量。
