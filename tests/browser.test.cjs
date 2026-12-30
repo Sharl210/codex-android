@@ -623,7 +623,7 @@ test("AI creates a visible tab from an empty browser without changing private or
     {threadId,owner:"owner",workspace:directory,validate:()=>true});
   const packet={type:"mcp-request",request:{method:"turn/start",params:{threadId:"A"}}};
   const context=browser.forTurn(bridge.forTurn(packet)).request.params.additionalContext;
-  assert.ok(context.ce_android_terminals);
+  assert.ok(context.ce_terminals);
   assert.match(context.ce_android_browser.value,/browser_tab_open/);
   const remote={...packet,hostId:"remote"};
   assert.equal(browser.forTurn(remote),remote);

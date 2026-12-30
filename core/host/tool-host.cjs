@@ -7,10 +7,10 @@ const version="2026-07-28";
 const supported=["2025-11-25","2025-06-18","2025-03-26"];
 const ID=/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const envName="CE_TOOL_HOST_TOKEN";
-const services={android_terminal:"terminal.cjs",android_automations:"automation-mcp.cjs",android_browser:"chromium.cjs"};
+const services={terminal:"terminal.cjs",android_automations:"automation-mcp.cjs",android_browser:"chromium.cjs"};
 function section(name,port,legacy=false) {
   return "[mcp_servers."+name+"]\nurl = "+JSON.stringify("http://127.0.0.1:"+port+"/ce-tools/"+name)+
-    '\nbearer_token_env_var = "'+envName+'"\n'+(name==="android_terminal"&&!legacy?"tool_timeout_sec = 2147483\n":"");
+    '\nbearer_token_env_var = "'+envName+'"\n'+((name==="terminal"||name==="android_terminal")&&!legacy?"tool_timeout_sec = 2147483\n":"");
 }
 
 // EngineBridge writes a command/args pair followed by optional env and header tables.
@@ -39,12 +39,12 @@ function retireBrowserPlugin(text,codexDir) {
 
 function configure(text,{port,extensionDir,node,codexDir}) {
   text=retireBrowserPlugin(text,codexDir);
-  for(const [name,file] of Object.entries(services)) {
+  for(const [name,file] of [["android_terminal","terminal.cjs"],...Object.entries(services)]) {
     const header="[mcp_servers."+name+"]";
     const block=new RegExp("^\\[mcp_servers\\."+name+"\\][^\\n]*\\n(?:[^\\[\\n][^\\n]*\\n|\\n|[^\\[\\n][^\\n]*$)*","m");
     const found=block.exec(text);
     if(!found) {
-      if(!file)continue;
+      if(name==="android_terminal")continue;
       if(!new RegExp("^\\s*\\[\\s*mcp_servers\\.[\"']?"+name+"\\b","m").test(text))
         text=text.trimEnd()+"\n\n"+section(name,port);
       continue;
@@ -54,6 +54,7 @@ function configure(text,{port,extensionDir,node,codexDir}) {
     const exact=found[0].replace(/\r/g,"").trim();
     const oldPort=Number(exact.match(/http:\/\/127\.0\.0\.1:(\d+)/)?.[1]);
     if(exact===previous||oldPort&&[section(name,oldPort),section(name,oldPort,true)].some(x=>exact===x.trim())) {
+      if(name==="android_terminal"){text=text.replace(block,"");continue;}
       const next=section(name,port).trimEnd();
       if(next!==exact)text=text.replace(block,next+found[0].slice(found[0].trimEnd().length));
     }
@@ -78,7 +79,6 @@ function createToolHost({registry,session,accountId,monitor,startTimeoutMs=1500}
   const completed=new Map();
   const calls=new Map();
   const live=new Map();
-  const budgets=new Map();
   // MCP HTTP and the app-server notification stream have no shared ordering.
   const waiting=new Map();
   function waitForStart(key,signal) {
@@ -103,13 +103,6 @@ function createToolHost({registry,session,accountId,monitor,startTimeoutMs=1500}
     if(!ID.test(id))return;
     if(method==="thread/started" && params.thread?.cwd) live.set(id,{workspace:params.thread.cwd,account:accountId()});
     if(method==="thread/closed") live.delete(id);
-    if(method==="turn/started")budgets.set(id,{bytes:0});
-    if(method==="thread/tokenUsage/updated"){
-      const usage=params.tokenUsage;
-      const item=budgets.get(id);
-      if(item&&usage?.modelContextWindow&&usage?.last?.totalTokens)
-        item.remaining=Math.max(0,usage.modelContextWindow-usage.last.totalTokens);
-    }
     const item=params?.item;
     if(method==="item/started" && item?.type==="mcpToolCall" && registry.has(item.server)) {
       // A started event is for correlation only. A real authorized tools/call request is required.
@@ -125,7 +118,6 @@ function createToolHost({registry,session,accountId,monitor,startTimeoutMs=1500}
     if(method==="turn/completed"||method==="thread/closed") {
       for(const [key,finish] of waiting)if(key.startsWith(id+":"))finish(null);
       for(const key of calls.keys())if(key.startsWith(id+":"))calls.delete(key);
-      budgets.delete(id);
     }
   }
   function authorized(req){
@@ -156,23 +148,10 @@ function createToolHost({registry,session,accountId,monitor,startTimeoutMs=1500}
       return prior.result;
     }
     const finish=monitor.start(service,threadId,workspace);
-    const ledger=budgets.get(threadId)||{bytes:0};
-    budgets.set(threadId,ledger);
-    const manual=params.arguments?.cursor||params.arguments?.offset!==undefined||params.arguments?.keyword;
-    const known=Number.isFinite(ledger.remaining);
-    const allowance=known?Math.min(24000,Math.floor(ledger.remaining*.25)):8000;
-    const budget=manual?6000:Math.max(0,Math.min(known?6000:2048,allowance-ledger.bytes));
-    const reserve=service==="android_terminal"&&!manual?budget:0;
-    ledger.bytes+=reserve;
-    let actual=0;
     const result=Promise.resolve().then(()=>{
       if(!validate())throw Error("Request expired");
-      return entry.call(params,{threadId,turnId:active.turnId,workspace,callId,owner,validate,budget});
-    }).then(out=>{
-      if(service==="android_terminal"&&!manual)actual=["text","stdout","stderr","errorPreview"].reduce((n,k)=>n+Buffer.byteLength(out[k]||""),0);
-      return out;
+      return entry.call(params,{threadId,turnId:active.turnId,workspace,callId,owner,validate});
     }).finally(()=>{
-      ledger.bytes+=actual-reserve;
       finish();
       setTimeout(()=>completed.delete(key),60000).unref();
     });
@@ -199,7 +178,8 @@ function createToolHost({registry,session,accountId,monitor,startTimeoutMs=1500}
     if(method==="tools/list")return send({tools:entry.tools});
     if(method!=="tools/call")return error(-32601,"Unknown method");
     try{
-      const out=await run(service,params,entry,signal);
+      const result=await run(service,params,entry,signal);
+      const out=entry.compactResult?entry.compactResult(params.name,result):result;
       if(Array.isArray(out?.content))return send(out);
       return send({content:[{type:"text",text:typeof out==="string"?out:JSON.stringify(out)}],isError:!!out?.error});
     }catch(e){
@@ -229,6 +209,7 @@ function reloader({send,contents,delay=300}) {
 }
 // Applies to the interactive app-server and its child agents, not scheduled read-only CLI jobs.
 function interactiveArgs(argv) {
-  return [...argv,"-c","features.shell_tool=false"];
+  // Include the full command and JSON envelope in addition to the 80 KiB of log data.
+  return [...argv,"-c","features.shell_tool=false","-c","tool_output_token_limit=131072"];
 }
 module.exports={interactiveArgs,createToolHost,configure,section,reloader,account};

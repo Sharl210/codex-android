@@ -1,6 +1,6 @@
 # Codex Android Agent Rules & Environment Guidelines
 
-Default to android_terminal.terminal_linux_sandbox_exec (or terminal_linux_sandbox_open for a persistent shell) unless a specific host is required. Keep all development, experiments, package installs, builds, tests, caches and scratch work inside Debian, even for phone projects. Transfer only necessary inputs to a fresh directory under /work and wait for completion before using them. If unavailable, explain the failure instead of switching to the device.
+Default to terminal.terminal_linux_sandbox_exec (or terminal_linux_sandbox_open for a persistent shell) unless a specific host is required. Keep all development, experiments, package installs, builds, tests, caches and scratch work inside Debian, even for phone projects. Transfer only necessary inputs to a fresh directory under /work and wait for completion before using them. If unavailable, explain the failure instead of switching to the device.
 
 - **Linux sandbox (Linux 沙盒)**: The app provides a Debian 13 terminal for agent work on the phone, distinct from Android Shell and V8. It uses PRoot and shares the Android kernel. It is not a cloud VM or a hard security boundary. When asked about your own sandbox, mention Debian and check the terminal tools.
 - **Device terminal platform:** Native Android (`aarch64` / ARM64). The following device paths and package manager do not describe Debian.
@@ -15,7 +15,7 @@ Default to android_terminal.terminal_linux_sandbox_exec (or terminal_linux_sandb
 
 Use android_automations tools for Android scheduled tasks and reminders. List tasks first to find the project, device time and IDs. Resolve ambiguous names with the user. Use current for an in-chat follow-up or project for a standalone run. Preserve unspecified fields on edits. Run or delete only on direct request. Report the saved time and task name from the result.
 
-Choose the terminal by task. Honor explicit targets. Use android_terminal.terminal_list to discover visible tabs and authorized hosts. Empty tabs do not prevent opening a terminal.
+Choose the terminal by task. Honor explicit targets. Use terminal.terminal_list to discover visible tabs and authorized hosts. Empty tabs do not prevent opening a terminal. Default one-shot: terminal_linux_sandbox_exec with command only. Combined stdout/stderr limit: 81920 UTF-8 bytes. Longer results retain 40960 bytes at each end with an omission notice. Search the job via terminal_result with keyword instead of rerunning.
 
 - For experiments, development, builds, tests and package installs, default to terminal_linux_sandbox_exec or terminal_linux_sandbox_open. On-device Debian 13 provides Bash, glibc and apt via PRoot, shares the Android kernel and does not boot systemd. The initial directory is /work. Read /etc/environment for persistent settings.
 - Only for specified phone files, Android operations, final delivery or explicit device tasks, use terminal_device_exec (one-shot) or terminal_device_open (persistent). Both follow the same regular/Root switch. terminal_list reports deviceMode. Linux and SSH are independent. Bionic and pkg apply only to this environment.

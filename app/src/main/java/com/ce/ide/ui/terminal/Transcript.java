@@ -6,6 +6,10 @@ import java.util.*;
 
 final class Transcript {
     static final int MAX=512*1024;
+    static final int OUTPUT_LIMIT=80*1024;
+    static final int HALF=OUTPUT_LIMIT/2;
+    static final String OMISSION="\n…【终端输出合计超过返回上限 81920 字节（80 KB），已省略中间部分，首尾各保留 40960 字节（40 KB），按完整字符截取。无需重跑命令。】…\n";
+    private byte[] opening;
     private byte[] ring;
     private final int capacity;
     private long end;
@@ -34,9 +38,20 @@ final class Transcript {
     synchronized long end(){return end;}
     synchronized void clear(){
         readers.clear();generation++;count=0;
+        if(opening!=null){Arrays.fill(opening,(byte)0);opening=null;}
         Arrays.fill(ring,(byte)0);
         if(ring.length>1024)ring=new byte[1024];
         notifyAll();
+    }
+    // Only job logs need the original prefix after ring rollover.
+    synchronized void appendJob(byte[] data){
+        if(opening==null&&end+data.length>capacity){
+            opening=new byte[HALF+1];
+            int saved=(int)Math.min(opening.length,end);
+            System.arraycopy(ring,0,opening,0,saved);
+            if(saved<opening.length)System.arraycopy(data,0,opening,saved,opening.length-saved);
+        }
+        append(data);
     }
     synchronized void append(byte[] data){
         grow(count+data.length);
@@ -62,6 +77,32 @@ final class Transcript {
         System.arraycopy(ring,pos,data,0,a);System.arraycopy(ring,0,data,a,len-a);
         return new String(data,StandardCharsets.UTF_8);
     }
+    private long completeEnd(long begin,long finish){
+        if(finish<end){
+            while(finish>begin&&(at(finish)&0xc0)==0x80)finish--;
+        }else if(finish>begin){
+            long lead=end-1;
+            while(lead>begin&&(at(lead)&0xc0)==0x80)lead--;
+            int b=at(lead)&255;
+            if(end-lead<(b>=240?4:b>=224?3:b>=192?2:1))finish=lead;
+        }
+        return finish;
+    }
+    synchronized JSONObject snapshot(String id,int first,int last)throws Exception{
+        Reader reader=readers.computeIfAbsent(id,k->new Reader(0));
+        JSONObject result=new JSONObject().put("offset",0).put("end",end).put("more",false);
+        long finish=completeEnd(Math.max(0,end-count),end);
+        String text;
+        if(end<=first+last)text=slice(0,finish);
+        else{
+            while(first>0&&((opening!=null?opening[first]:at(first))&0xc0)==0x80)first--;
+            long tail=Math.min(finish,move(end-last));
+            String head=opening==null?slice(0,first):new String(opening,0,first,StandardCharsets.UTF_8);
+            text=head+OMISSION+slice(tail,finish);
+            result.put("omittedFrom",first).put("omittedTo",tail);
+        }
+        return result.put("text",text).put("cursor",reader.key+":"+finish);
+    }
     synchronized JSONObject read(String id,long start,JSONObject args,int budget,int seconds)throws Exception {
         if(start<0||start>end)throw new SecurityException();
         Reader r=readers.get(id);
@@ -74,7 +115,7 @@ final class Transcript {
         }else if(args.has("offset"))from=args.getLong("offset");
         if(from<start||from>end)throw new SecurityException();
         if(budget<4)return new JSONObject().put("text","").put("offset",from).put("cursor",r.key+":"+from)
-            .put("remainingBytes",end-from).put("more",false).put("end",end).put("budgetExhausted",true);
+            .put("remainingBytes",end-from).put("more",from<end).put("end",end).put("budgetExhausted",true);
         long deadline=System.nanoTime()+seconds*1000000000L,stamp=generation;
         while(from==end&&generation==stamp&&deadline>System.nanoTime()){
             wait(Math.max(1,(deadline-System.nanoTime())/1000000));
@@ -91,26 +132,16 @@ final class Transcript {
             int n=all.indexOf(keyword);
             result.put("found",n>=0);
             begin=n<0?end:move(scan+all.substring(0,Math.max(0,n-120)).getBytes(StandardCharsets.UTF_8).length);
-        }else if(!args.has("cursor")&&!args.has("offset")&&end-begin>budget*2L){
-            String all=slice(begin,end);
-            java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?i)\\b(error|failed|fatal|exception)\\b|错误|失败").matcher(all);
-            if(budget>=384&&m.find()){
-                long at=begin+all.substring(0,m.start()).getBytes(StandardCharsets.UTF_8).length;
-                result.put("errorOffset",at).put("errorPreview",slice(move(Math.max(begin,at-80)),move(Math.min(end,at+180))));
-                budget-=264;
-            }
-            long tail=move(end-budget);
-            result.put("omittedFrom",begin).put("omittedTo",tail);
-            begin=tail;
+        }else if(!args.has("cursor")&&!args.has("offset")&&budget>=8&&end-begin>budget){
+            long headEnd=completeEnd(begin,begin+budget/2);
+            long tail=move(end-budget/2);
+            long finish=completeEnd(tail,end);
+            r.next=finish;
+            return result.put("text",slice(begin,headEnd)+(budget==OUTPUT_LIMIT?OMISSION:"\n…\n")+slice(tail,finish))
+                .put("omittedFrom",headEnd).put("omittedTo",tail).put("offset",begin)
+                .put("cursor",r.key+":"+finish).put("more",finish<end).put("end",end);
         }
-        long finish=Math.min(end,begin+budget);
-        if(finish<end)while(finish>begin&&(at(finish)&0xc0)==0x80)finish--;
-        if(finish==end&&finish>begin){
-            long lead=end-1;
-            while(lead>begin&&(at(lead)&0xc0)==0x80)lead--;
-            int b=at(lead)&255;
-            if(end-lead<(b>=240?4:b>=224?3:b>=192?2:1))finish=lead;
-        }
+        long finish=completeEnd(begin,Math.min(end,begin+budget));
         if(keyword.isEmpty()&&!args.has("offset"))r.next=Math.max(r.next,finish);
         return result.put("text",slice(begin,finish)).put("offset",begin).put("cursor",r.key+":"+finish)
                 .put("more",finish<end).put("end",end);

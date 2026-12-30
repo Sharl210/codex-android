@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.61.md">本次更新</a>
+    <a href="docs/releases/v26.51215.62.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -60,7 +60,13 @@
 
 </details>
 
-## ✨ v26.51215.61
+## ✨ v26.51215.62
+
+- **后台任务**　回执留在结果注入 AI 的对话位置，后续消息和工具调用依次排在下方。打开详情可以连续滚动查看完整命令和输出。
+- **输出长度**　真机、Linux 沙盒和 SSH 每次返回最多 80 KB 的原始输出。超限时首尾各保留 40 KB，中间注明原因和字节数。
+- **终端工具**　服务统一改名为 `terminal`，减少重复字段，保留一次性、持久交互、阻塞和后台执行选项。
+
+## v26.51215.61
 
 - **文件多标签**　单击对话里的虚线文件名，临时查看或编辑。长按在新标签打开，真机、沙盒和 SSH 文件可来回切换。
 - **阅读与缩放**　修复历史提问只显示序号、无法定位的问题。工作台保持原始比例，图片、文本和浏览器仍可独立缩放。

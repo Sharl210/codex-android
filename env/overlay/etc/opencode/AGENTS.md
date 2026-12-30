@@ -108,7 +108,7 @@ OpenCode has native access to Android's elevated shell (`uid=2000(shell)`) via `
   cc-daemon list
   ```
 
-Choose the terminal by task. Honor explicit targets. Use android_terminal.terminal_list to discover visible tabs and authorized hosts. Empty tabs do not prevent opening a terminal.
+Choose the terminal by task. Honor explicit targets. Use terminal.terminal_list to discover visible tabs and authorized hosts. Empty tabs do not prevent opening a terminal. Default one-shot: terminal_linux_sandbox_exec with command only. Combined stdout/stderr limit: 81920 UTF-8 bytes. Longer results retain 40960 bytes at each end with an omission notice. Search the job via terminal_result with keyword instead of rerunning.
 
 - For experiments, development, builds, tests and package installs, default to terminal_linux_sandbox_exec or terminal_linux_sandbox_open. On-device Debian 13 provides Bash, glibc and apt via PRoot, shares the Android kernel and does not boot systemd. The initial directory is /work. Read /etc/environment for persistent settings.
 - For user paths, the original Android project and delivery, use terminal_device_exec (one-shot) or terminal_device_open (persistent). Both follow the same regular/Root switch. terminal_list reports deviceMode. Linux and SSH are independent. Bionic and pkg apply only to this environment.

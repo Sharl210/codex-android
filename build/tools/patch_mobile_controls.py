@@ -297,6 +297,17 @@ CHANGES = {
     # The pre-hydration textarea is swapped for a scoped editor. Transfer its
     # queue along the same path as the extension's initial image attachments.
     TURNS: [
+        # Resolve before activity grouping and before the transcript footer.
+        (b'iy=[],iv=tU?', b'iy=[],ceSlots=window.__ceReceiptSlots?.(e.ceReceiptRows,rl),iv=tU?'),
+        (b'iI.set(s,iy.length)),iy.push(a)},i_=',
+         b'iI.set(s,iy.length)),ceSlots?.before(s,iy),iy.push(a),ceSlots?.after(s,iy)},i_='),
+        (b'function iO(e,t,n,r){let o,i=null!=r,',
+         b'function iO(e,t,n,r){const ceParts=ceSlots?.split(e);'
+         b'if(ceParts){for(const part of ceParts)iO(part,t,n,null==r?r:part.key);return}'
+         b'if("group"===e.kind)ceSlots?.before(e.items[0]?.item,iy);let o,i=null!=r,'),
+        (b'canFollow:null==u&&"bubble"!==t})}if(null==oj',
+         b'canFollow:null==u&&"bubble"!==t});if("group"===e.kind)ceSlots?.after(e.items.at(-1)?.item,iy)}if(null==oj'),
+        (b'ix(),iI&&sB&&(iy=', b'ix(),ceSlots?.finish(iy),iI&&sB&&(iy='),
         (b'n[0]=e,n[1]=t):t=n[1],t}function nH(e)',
          b'n[0]=e,n[1]=t):t=n[1],window.__ceTaskTurn?.(c,e,t)??t}function nH(e)'),
         (b'd=!eD&&(null==N?!eb:T.turnId!==N)||null==Y',

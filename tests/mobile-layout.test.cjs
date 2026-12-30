@@ -270,9 +270,10 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     const originalFetch=window.fetch;
     const tasks=[
       {id:"ac29581c-1870",environment:"linux-sandbox",command:"npm run build -- --target=android --output=./dist/mobile/production/release",state:"running",tab:3,commandSequence:12,target:"Linux 沙盒"},
-      {id:"bd77dfa0-3110",environment:"ssh",command:"git status --short",state:"exited",exitCode:0,target:"构建主机"},
+      {id:"bd77dfa0-3110",environment:"ssh",command:["set -e","cd /work/project","export LANG=C.UTF-8","echo 构建开始","node -v","npm -v","npm ci","npm run lint","npm test","npm run build","du -sh dist","echo 构建完成"].join("\\n"),state:"exited",exitCode:0,target:"构建主机"},
       {id:"4260ffff-951a",environment:"device",command:"ls -l /storage/emulated/0/Download",state:"exited",exitCode:1}
     ];
+    let demoOutput="测试通过\\n构建完成";
     const cancellations=[];
     let n=0;
     const findTask=selector=>document.querySelector(selector);
@@ -288,8 +289,12 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
       if(action!=="output")return new Response(null,{status:400});
       const line=Number(cursor||0);
       n++;
-      return Response.json({...job,cursor:String(line+1),stdout:line===0?"构建开始\\n":"已编译 "+line+" 个模块\\n",
-        stderr:line===1?"构建警告\\n":""});
+      if(job===tasks[1])return Response.json({...job,snapshot:true,cursor:"v1",stdout:demoOutput,stderr:"",
+        outRange:demoOutput.includes("省略中间")?{omittedFrom:40960}:{}});
+      if(job===tasks[2])return Response.json({...job,snapshot:true,cursor:"v1",stdout:"",stderr:""});
+      if(line===2)return Response.json({...job,unchanged:true,cursor:"3"});
+      return Response.json({...job,snapshot:true,cursor:String(line+1),stdout:"构建开始\\n"+(line?"已编译 1 个模块\\n"+"test\\n".repeat(80+line):""),
+        stderr:line?"构建警告\\n":""});
     };
     findTask('[aria-label="子代理"]').click();
     findTask("#ce-tab-jobs").click();
@@ -320,6 +325,10 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   assert.equal(await run('findTask(".ce-wb-panel-tabs").offsetHeight<=35 && findTask(".ce-wb-background-task").offsetHeight<=110'),true);
   assert.equal(await run('!!findTask(".ce-wb-task-open svg") && !findTask(".ce-wb-task-stop").textContent && getComputedStyle(findTask(".ce-wb-task-stop"),"::before").width==="12px"'),true);
   assert.equal(await run('getComputedStyle(findTask(".ce-wb-background-task .ce-wb-background-command")).textOverflow'),"ellipsis");
+  const captureFile=async name=>{
+    if(process.env.CE_LAYOUT_SHOTS)fs.writeFileSync(path.join(process.env.CE_LAYOUT_SHOTS,name+".png"),
+      Buffer.from((await call("Page.captureScreenshot",{format:"png"})).data,"base64"));
+  };
   for(const close of ["icon","outside","systemBack","onBack","escape"]){
     await run("showOutput()");
     await waitFor('jobDetail()?.querySelector(".ce-wb-background-output")?.textContent.includes("构建开始")');
@@ -330,6 +339,10 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
         await waitFor("centered(jobDetail())");
       }
       await waitFor('jobDetail().textContent.includes("已编译 1 个模块") && jobDetail().querySelector(".ce-task-error")');
+      assert.equal(await run('jobDetail().querySelector("pre").textContent.split("构建开始").length'),2);
+      await run('jobDetail().querySelector(".ce-task-transcript").scrollTop=42');
+      await waitFor('jobDetail().querySelector("pre").textContent.split("test").length>=84');
+      assert.equal(await run('jobDetail().querySelector(".ce-task-transcript").scrollTop'),42);
       assert.equal(await run('jobDetail().querySelector("code").textContent==="$ "+tasks[0].command'),true);
       await run('jobDetail().querySelector(".ce-wb-icon").click()');
     }else if(close==="outside"){
@@ -341,6 +354,28 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     await waitFor('!document.querySelector(".ce-wb-background-detail")');
     assert.equal(await run('!taskList().hidden && !!taskList().closest(".ce-wb-visible") && findTask("#ce-tab-jobs").ariaSelected==="true"'),true,close);
   }
+  await resize(390);
+  await run('const openJob=i=>document.querySelectorAll(".ce-wb-task-open")[i].click();const bodyLog=()=>jobDetail().querySelector(".ce-task-transcript");openJob(1)');
+  await waitFor('jobDetail()?.textContent.includes("构建完成")');
+  assert.equal(await run('jobDetail().querySelector("code").textContent==="$ "+tasks[1].command && bodyLog().scrollTop===0 && jobDetail().querySelector("code").scrollHeight<=jobDetail().querySelector("code").clientHeight+1'),true);
+  await captureFile("job-output");
+  await run("workbench.systemBack()");
+  await waitFor("!jobDetail()");
+  await run('demoOutput="HEAD"+"a".repeat(81912)+"TAIL";openJob(1)');
+  await waitFor('jobDetail()?.querySelector("pre").textContent.length===81920');
+  assert.equal(await run('bodyLog().scrollTop===0&&bodyLog().scrollHeight>bodyLog().clientHeight&&bodyLog().scrollWidth<=bodyLog().clientWidth'),true);
+  await run("workbench.systemBack()");
+  await waitFor("!jobDetail()");
+  await run('demoOutput="H".repeat(40960)+"\\n…【超出 81920 字节，省略中间，首尾各 40960 字节】…\\n"+"T".repeat(40960);openJob(1)');
+  await waitFor('jobDetail()?.textContent.includes("首尾各 40 KB")');
+  assert.equal(await run('jobDetail().querySelector("pre").textContent===demoOutput'),true);
+  await run("workbench.systemBack()");
+  await waitFor("!jobDetail()");
+  await run("openJob(2)");
+  await waitFor('jobDetail()?.innerText.includes("命令未产生输出")');
+  await run("workbench.systemBack()");
+  await waitFor("!jobDetail()");
+  await resize(320);
   for(const dismiss of ["cancel","systemBack","onBack","outside","escape"]){
     await run("stopTask()");
     await waitFor("stopDialog()&&centered(stopDialog())");
@@ -395,10 +430,7 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     window.__ceOpenReadFile({path:"/demo/plan.md"});
   `);
   await waitFor('!!document.querySelector(".ce-file-dialog[open] .ce-rich .ce-title")');
-  const captureFile=async name=>{
-    if(process.env.CE_LAYOUT_SHOTS)fs.writeFileSync(path.join(process.env.CE_LAYOUT_SHOTS,name+".png"),
-      Buffer.from((await call("Page.captureScreenshot",{format:"png"})).data,"base64"));
-  };
+
   await captureFile("preview");
   assert.deepEqual(await run('(()=>{const b=document.querySelector(".ce-file-dialog").getBoundingClientRect();return [Math.round(b.x+b.width/2),!!document.querySelector(".ce-wb-right.ce-wb-visible"),document.querySelectorAll(".ce-fx-pane").length]})()'),[160,false,1]);
   await run("workbench.systemBack()");

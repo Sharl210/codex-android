@@ -30,7 +30,10 @@ final class RemoteJob {
     private volatile boolean revoked;
     private volatile Process localProcess;
     private volatile Ssh.Stream sshStream;
-    private long revision,startedAt;
+    private long revision,startedAt,lastWaitRevision;
+    // Keep the shared byte budget in arrival order across the two pipes.
+    private final BitSet errorTail=new BitSet();
+    private int firstErrors;
     private static final AtomicLong commandSequence=new AtomicLong();
     private RemoteJob(JSONObject source,JSONObject args)throws Exception {
         host=args.getString("host");
@@ -99,8 +102,17 @@ final class RemoteJob {
     }
     synchronized void output(int event,byte[] data){
         if(revoked||!live())return;
-        if(event==1)stdout.append(data);
-        if(event==2)stderr.append(data);
+        if(event!=1&&event!=2)return;
+        long total=stdout.end()+stderr.end();
+        int half=Transcript.HALF;
+        if(event==2&&total<half)firstErrors+=Math.min(data.length,half-(int)total);
+        if(data.length>=half)errorTail.set(0,half,event==2);
+        else{
+            int pos=(int)(total%half),size=Math.min(data.length,half-pos);
+            errorTail.set(pos,pos+size,event==2);
+            errorTail.set(0,data.length-size,event==2);
+        }
+        (event==1?stdout:stderr).appendJob(data);
         signal();
     }
     synchronized void signal(){revision++;notifyAll();}
@@ -195,8 +207,7 @@ final class RemoteJob {
                 return j.summary();
             }
         }
-        int budget=args.optBoolean("monitor")?32768:Math.max(0,Math.min(4096,req.optInt("budget",2048)/2));
-        JSONObject result=j.read(args,budget);
+        JSONObject result=j.read(args,Transcript.OUTPUT_LIMIT);
         if(j.revoked)throw new SecurityException();
         return result;
     }
@@ -211,6 +222,26 @@ final class RemoteJob {
         return result;
     }
     private JSONObject read(JSONObject args,int budget)throws Exception{
+        synchronized(this){
+            boolean monitor=args.optBoolean("monitor");
+            if(monitor||(!args.has("cursor")&&args.optString("keyword").isEmpty())){
+                if(revoked)throw new SecurityException();
+                long until=System.nanoTime()+Math.min(25,args.optInt("seconds"))*1000000000L;
+                while(!monitor&&live()&&!revoked&&revision==lastWaitRevision&&until>System.nanoTime())
+                    wait(Math.max(1,(until-System.nanoTime())/1000000));
+                if(revoked)throw new SecurityException();
+                if(!monitor)lastWaitRevision=revision;
+                String stamp=Long.toString(revision);
+                if(monitor&&stamp.equals(args.optString("cursor")))
+                    return summary().put("unchanged",true).put("cursor",stamp);
+                int lastErrors=errorTail.cardinality();
+                JSONObject one=stdout.snapshot("o",Transcript.HALF-firstErrors,Transcript.HALF-lastErrors);
+                JSONObject two=stderr.snapshot("e",firstErrors,lastErrors);
+                JSONObject result=combine(summary(),one,two).put("snapshot",true);
+                if(monitor)result.put("cursor",stamp);
+                return result;
+            }
+        }
         String[] cursors=args.optString("cursor").split("\\|",-1);
         JSONObject a=new JSONObject(),b=new JSONObject();
         if(args.has("cursor")){
@@ -218,23 +249,24 @@ final class RemoteJob {
             a.put("cursor",cursors[0]);b.put("cursor",cursors[1]);
         }
         if(args.has("keyword")){a.put("keyword",args.getString("keyword"));b.put("keyword",args.getString("keyword"));}
-        String prefix=args.optBoolean("monitor")?"watch-":"";
-        if(!prefix.isEmpty()&&!args.has("cursor")){a.put("offset",0);b.put("offset",0);}
         JSONObject one,two,status;
         long until=System.nanoTime()+Math.min(25,args.optInt("seconds"))*1000000000L;
         synchronized(this){
             if(revoked)throw new SecurityException();
             long before=revision;
-            one=stdout.read(prefix+"o",0,a,budget,0);
-            two=stderr.read(prefix+"e",0,b,budget,0);
+            one=stdout.read("o",0,a,budget,0);
+            two=stderr.read("e",0,b,budget-one.getString("text").getBytes(java.nio.charset.StandardCharsets.UTF_8).length,0);
             if(!revoked&&one.optString("text").isEmpty()&&two.optString("text").isEmpty()&&
                 ("running".equals(state)||"connecting".equals(state))&&until>System.nanoTime()){
                 while(revision==before&&until>System.nanoTime())wait(Math.max(1,(until-System.nanoTime())/1000000));
                 if(revoked)throw new SecurityException();
-                one=stdout.read(prefix+"o",0,a,budget,0);two=stderr.read(prefix+"e",0,b,budget,0);
+                one=stdout.read("o",0,a,budget,0);two=stderr.read("e",0,b,budget-one.getString("text").getBytes(java.nio.charset.StandardCharsets.UTF_8).length,0);
             }
             status=summary();
         }
+        return combine(status,one,two);
+    }
+    private JSONObject combine(JSONObject status,JSONObject one,JSONObject two)throws JSONException{
         JSONObject result=status
             .put("cursor",one.remove("cursor")+"|"+two.remove("cursor"))
             .put("stdout",one.remove("text")).put("stderr",two.remove("text"))

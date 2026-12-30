@@ -750,7 +750,7 @@ const terminalHost=require("./terminal.cjs")({auth:configCap,linuxHome,accountId
   session:async id=>await workbenchSessions.get(id)||workbenchAgents.lookup(id)});
 const toolRegistry = new Map([
   ["android_automations",require("./automation-mcp.cjs")(workbenchAutomations)],
-  ["android_terminal",terminalHost],
+  ["terminal",terminalHost],
 ]);
 const browserHost=require("./browser-host.cjs").createBrowserHost({
   directory:CODEX_DIR,registry:toolRegistry,socket:chromiumSocket,surfaceCache,

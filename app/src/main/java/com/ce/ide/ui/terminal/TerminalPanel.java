@@ -1454,7 +1454,7 @@ public final class TerminalPanel {
         if("read".equals(verb)||"wait".equals(verb)){
             Access.Ticket ticket=t.access.ticket(request,false);
             int wait="wait".equals(verb)&&!t.ended?Math.min(25,args.optInt("seconds",5)):0;
-            JSONObject portion=t.access.read(ticket,args,Math.max(0,Math.min(8192,request.optInt("budget",2048))),wait);
+            JSONObject portion=t.access.read(ticket,args,Transcript.OUTPUT_LIMIT,wait);
             if(!t.access.valid(ticket,false))throw new SecurityException();
             JSONObject result=describe(t,request);
             for(java.util.Iterator<String> it=portion.keys();it.hasNext();){

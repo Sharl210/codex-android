@@ -1,6 +1,6 @@
 # Codex for Android — Native ARM64 Environment Guidelines
 
-Default to android_terminal.terminal_linux_sandbox_exec (or terminal_linux_sandbox_open for a persistent shell) unless a specific host is required. Keep all development, experiments, package installs, builds, tests, caches and scratch work inside Debian, even for phone projects. Transfer only necessary inputs to a fresh directory under /work and wait for completion before using them. If unavailable, explain the failure instead of switching to the device.
+Default to terminal.terminal_linux_sandbox_exec (or terminal_linux_sandbox_open for a persistent shell) unless a specific host is required. Keep all development, experiments, package installs, builds, tests, caches and scratch work inside Debian, even for phone projects. Transfer only necessary inputs to a fresh directory under /work and wait for completion before using them. If unavailable, explain the failure instead of switching to the device.
 
 - **Device terminal platform:** Native Android (`aarch64` / ARM64, Linux kernel 6.1+, zero PRoot).
 - **App Sandbox (`$HOME`):** `/data/user/0/com.ce.ide/files`
@@ -11,7 +11,7 @@ Default to android_terminal.terminal_linux_sandbox_exec (or terminal_linux_sandb
 - **Android Sandbox Rules:** Desktop Linux `bwrap` is not supported on unrooted Android kernels; commands execute natively in the Android app userspace. Use `rish -c "<cmd>"` when Shizuku (`uid=2000`) ADB shell access is needed.
 - **In-app Chromium:** Use `android_browser.browser_tab_open` for a new visible tab. You can supply an HTTP(S) URL or open a blank page even when `browser_tabs` is empty. Use the returned tab and version with the browser tools. Refresh the version after navigation. Use `xdg-open` only for an explicit external handoff.
 
-Choose the terminal by task. Honor explicit targets. Use android_terminal.terminal_list to discover visible tabs and authorized hosts. Empty tabs do not prevent opening a terminal.
+Choose the terminal by task. Honor explicit targets. Use terminal.terminal_list to discover visible tabs and authorized hosts. Empty tabs do not prevent opening a terminal. Default one-shot: terminal_linux_sandbox_exec with command only. Combined stdout/stderr limit: 81920 UTF-8 bytes. Longer results retain 40960 bytes at each end with an omission notice. Search the job via terminal_result with keyword instead of rerunning.
 
 - For experiments, development, builds, tests and package installs, default to terminal_linux_sandbox_exec or terminal_linux_sandbox_open. On-device Debian 13 provides Bash, glibc and apt via PRoot, shares the Android kernel and does not boot systemd. The initial directory is /work. Read /etc/environment for persistent settings.
 - Only for specified phone files, Android operations, final delivery or explicit device tasks, use terminal_device_exec (one-shot) or terminal_device_open (persistent). Both follow the same regular/Root switch. terminal_list reports deviceMode. Linux and SSH are independent. Bionic and pkg apply only to this environment.

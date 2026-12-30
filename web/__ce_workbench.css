@@ -184,9 +184,12 @@ dialog.ce-wb-stop-confirm { width:min(350px,calc(100vw - 36px)); height:fit-cont
 .ce-stop-actions .ce-wb-stop-apply { background:#c72e35; color:#fff }
 .ce-stop-actions .ce-wb-stop-apply:is(:active,:hover) { background:#aa242a }
 .ce-wb-background-detail-head { padding:6px 8px 6px 16px }
-.ce-wb-background-detail .ce-wb-background-command { margin:0 14px; flex:none; max-height:min(calc(9em + 20px),25dvh); overscroll-behavior:contain }
-.ce-wb-background-output { font-size:clamp(14px,1.9vw,16px); direction:ltr; flex:1; min-height:0; padding:14px 16px; overscroll-behavior:contain; overflow-anchor:none; line-height:1.6 }
-.ce-wb-background-output:empty::before {content:"…";color:var(--ce-fg-secondary)}
+.ce-task-transcript { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; overflow-anchor:none; padding:0 14px 16px }
+.ce-wb-background-detail .ce-wb-background-command,.ce-wb-background-detail .ce-wb-background-output { overflow:visible; max-height:none; tab-size:4 }
+.ce-task-output-label { display:flex; align-items:center; gap:10px; margin:14px 2px 6px; color:var(--ce-fg-secondary); font-size:12px; font-weight:550 }
+.ce-task-output-label::after { content:""; flex:1; height:1px; background:var(--ce-border,#8884) }
+.ce-wb-background-output { font-size:clamp(14px,1.9vw,16px); direction:ltr; padding:0 2px; line-height:1.6 }
+.ce-task-transcript .ce-task-meta { margin:0 2px }
 .ce-task-footer { padding:12px 16px; border-top:1px solid var(--ce-border,#8884) }
 .ce-wb-file-body { display: flex; flex: 1; min-height: 0; min-width: 0; }
 .ce-wb .ce-wb-action, .ce-wb .ce-wb-row {

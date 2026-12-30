@@ -88,6 +88,38 @@ test("terminal receipts use a single per-thread feed, never a user bubble or a d
   assert.equal(count,2);
 });
 
+test("receipts stay between grouped calls, later text and reloaded history",t=>{
+  const {window:w}=new JSDOM("<body></body>",{runScripts:"outside-only",url:"https://localhost"});
+  t.after(()=>w.close());
+  w.eval(read("web/__ce_workbench.js"));
+  const items=[{type:"user-message"},{type:"mcp-tool-call",callId:"a"},{type:"mcp-tool-call",callId:"b"},
+    {type:"assistant-message",searchItemId:"answer"},{type:"mcp-tool-call",callId:"c"}];
+  const slots=[{row:{id:"one",afterItemId:"a"},node:"job1"},{row:{id:"two",afterItemId:"answer"},node:"job2"}];
+  for(const history of [items,JSON.parse(JSON.stringify(items))]){
+    const plan=w.__ceReceiptSlots(slots,history),rows=[];
+    const group={kind:"group",key:"tools",items:items.slice(1,3).map(item=>({item}))};
+    const parts=plan.split(group);
+    assert.equal(parts.length,2);
+    assert.equal(group.items.length,2);
+    for(const part of parts){
+      const item=part.items[0].item;
+      plan.before(item,rows);
+      rows.push({node:item.callId});
+      plan.after(item,rows);
+    }
+    plan.before(items[3],rows);rows.push({node:"answer"});plan.after(items[3],rows);
+    rows.push({node:"c"});plan.finish(rows);
+    assert.deepEqual(rows.map(r=>r.node),["a","job1","b","answer","job2","c"]);
+  }
+  const rows=[];
+  const plan=w.__ceReceiptSlots([{row:{id:"3",afterIndex:0},node:"replayed"}],items);
+  plan.after(items[0],rows);
+  assert.equal(rows[0].node,"replayed");
+  const source=read("build/tools/patch_mobile_controls.py");
+  assert.match(source,/ceSlots\?\.split\(e\)/);
+  assert.match(source,/ceSlots\?\.finish\(iy\)/);
+});
+
 test("one pencil owns one draft, including identical prompts and split history rows",()=>{
   const source=read("build/tools/patch_mobile_controls.py");
   const block=name=>source.split(name+' = br"""')[1].split('"""')[0];

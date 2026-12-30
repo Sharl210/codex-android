@@ -71,11 +71,21 @@ test("config changes only the two exact managed commands and preserves other def
   const custom='[mcp_servers.android_automations]\ncommand = "custom"\nargs = ["this user data stays"]\n';
   const managed=configure(original+'\n'+custom,cfg);
   assert(managed.includes(custom));
-  assert(managed.includes("ce-tools/android_terminal"));
+  assert(managed.includes("ce-tools/terminal")&&!managed.includes("android_terminal"));
   assert.equal(configure(managed,cfg),managed);
   const changed=configure(managed,{...cfg,port:19994});
   assert(!changed.includes("19991"));
-  assert.equal(changed.split("[mcp_servers.android_terminal]").length,2);
+  assert.equal(changed.split("[mcp_servers.terminal]").length,2);
+  const previous=managed.replaceAll("mcp_servers.terminal","mcp_servers.android_terminal").replaceAll("/ce-tools/terminal","/ce-tools/android_terminal");
+  for(const legacy of [previous,previous.replace("tool_timeout_sec = 2147483\n",""),previous.replaceAll("\n","\r\n")]){
+    const migrated=configure(legacy,cfg);
+    assert(!migrated.includes("android_terminal"));
+    assert.equal(migrated.split("[mcp_servers.terminal]").length,2);
+    assert(migrated.includes("tool_timeout_sec = 2147483"));
+    assert.equal(configure(migrated,cfg),migrated);
+  }
+  const user='[mcp_servers.android_terminal]\ncommand = "custom"\n';
+  assert(configure(user,cfg).includes(user));
 });
 test("upgrades retire the bundled browser launcher without touching unrelated browser tools",()=>{
   const cfg={node:"/ce/node",extensionDir:"/ce/host",codexDir:"/ce/.codex",port:19991};
@@ -99,7 +109,7 @@ test("upgrades retire the bundled browser launcher without touching unrelated br
 test("no dispatch for mismatched calls, stale accounts, unverified tools or duplicate mutations",async()=>{
   const threadId=randomUUID(),other=randomUUID();
   let calls=0,account="a";
-  const service="android_terminal", name="terminal_device_open";
+  const service="terminal", name="terminal_device_open";
   const registry=new Map([[service,require("../core/host/terminal.cjs")({send:async r=>{
     assert.equal(r.thread,threadId);calls++;return {ok:true};
   }})]]);
@@ -129,7 +139,7 @@ test("no dispatch for mismatched calls, stale accounts, unverified tools or dupl
 });
 
 test("a reordered MCP start correlates exactly once or stops on cancel, expiry and identity changes",async()=>{
-  const threadId=randomUUID(), name="terminal_list", service="android_terminal";
+  const threadId=randomUUID(), name="terminal_list", service="terminal";
   let account="a";
   const actions=[];
   const registry=new Map([[service,require("../core/host/terminal.cjs")({send:async r=>{
@@ -342,12 +352,12 @@ test("sandbox discovery preserves project context and only augments local turns"
   const turn=agent.forTurn(packet);
   const extra=turn.request.params.additionalContext;
   assert.equal(extra.project.value,"project");
-  assert.equal(extra.ce_android_terminals.kind,"application");
-  assert.match(extra.ce_android_terminals.value,/未指定时默认 Linux 沙盒.*terminal_linux_sandbox_exec.*terminal_list/);
-  assert.match(extra.ce_android_terminals.value,/terminal_device_open.*terminal_ssh_open.*terminal_ssh_exec/);
-  assert.match(extra.ce_android_terminals.value,/切勿用终端拼接 sshpass/);
+  assert.equal(extra.ce_terminals.kind,"application");
+  assert.match(extra.ce_terminals.value,/未指定时默认 Linux 沙盒.*terminal_linux_sandbox_exec.*terminal_list/);
+  assert.match(extra.ce_terminals.value,/terminal_device_open.*terminal_ssh_open.*terminal_ssh_exec/);
+  assert.match(extra.ce_terminals.value,/切勿用终端拼接 sshpass/);
   assert.deepEqual(agent.forTurn(turn),turn);
-  assert.equal(request.params.additionalContext.ce_android_terminals,undefined);
+  assert.equal(request.params.additionalContext.ce_terminals,undefined);
   for(const msg of [{...packet,hostId:"remote"},{...packet,request:{...request,method:"thread/start"}}])
     assert.equal(agent.forTurn(msg),msg);
 });
@@ -357,7 +367,7 @@ test("sandbox state follows installation and reset without opening a terminal",t
   t.after(()=>fs.rmSync(linuxHome,{recursive:true,force:true}));
   const agent=require("../core/host/terminal.cjs")({linuxHome});
   const packet={type:"mcp-request",request:{method:"turn/start",params:{threadId:"a"}}};
-  const context=()=>agent.forTurn(packet).request.params.additionalContext.ce_android_terminals.value;
+  const context=()=>agent.forTurn(packet).request.params.additionalContext.ce_terminals.value;
   assert.match(context(),/首次使用会按需初始化/);
   assert.deepEqual(fs.readdirSync(linuxHome),[]);
   for (const file of ["debian-13/usr/bin/bash","tools-v2/proot"]){
@@ -495,16 +505,43 @@ test("six active terminal choices, default waits, independent background output 
   assert(!JSON.stringify(host.backgroundTasks()).includes("request"));
 });
 
+test("compact terminal results keep command, output and usable continuation across hosts",()=>{
+  const agent=require("../core/host/terminal.cjs")({});
+  assert.match(agent.instructions,/非交互.*持久交互.*最简传 \{"command":"pwd"\}.*81920 字节.*40960 字节/);
+  const output="start"+"a".repeat(81912)+"end";
+  for(const [name,host] of [["linux_sandbox_exec","linux"],["device_exec","device"],["ssh_exec","lab"],["run","linux"],["result","lab"]]){
+    const original={host,environment:host==="lab"?"ssh":host,mode:name==="run"?"persistent":"one-shot",command:"pwd",
+      state:"exited",commandState:"completed",stdout:output,stderr:"",exitCode:0,startedAt:1234,job:"one",cursor:"unused",
+      snapshot:true,outRange:{offset:0,end:81920,more:false},errRange:{offset:0,end:0,more:false}};
+    if(name==="run")Object.assign(original,{tab:5,instance:"instance",commandSequence:3});
+    const value=agent.compactResult("terminal_"+name,original);
+    assert.equal(value.command,original.command);
+    assert.equal(value.stdout,output);
+    assert.equal(value.exitCode,0);
+    assert.equal(value.commandState,"completed");
+    assert.equal(value.tab,original.tab);
+    assert.equal(value.host,host==="lab"?host:undefined);
+    assert(!("cursor" in value)&&!("outRange" in value)&&!("stderr" in value));
+    assert(JSON.stringify(value).length<JSON.stringify(original).length);
+    assert.equal(agent.compactResult("terminal_result",{...original,stderr:"oops"}).stderr,"oops");
+    assert.equal(agent.compactResult("terminal_result",{...original,outRange:{more:true}}).cursor,"unused");
+    assert.equal(agent.compactResult("terminal_result",{...original,errRange:{found:false}}).errRange.found,false);
+    assert.equal(agent.compactResult("terminal_result",{...original,error:"offline"}).error,"offline");
+  }
+});
+
 test("missed completion is attached only to the next acknowledged turn of its owner",async()=>{
   const host=require("../core/host/terminal.cjs")({requestCore:async()=>{throw Error("offline");},
-    send:async req=>req.verb==="status"?{state:"exited",exitCode:0}:{job:"missed",state:"running"}});
+    send:async req=>req.verb==="status"?{state:"exited",exitCode:0}:req.verb==="result"?{stdout:"missed-output",stderr:"warn"}:{job:"missed",state:"running"}});
   await host.call({name:"terminal_device_exec",arguments:{command:"pwd",execution:"background"}},
     {threadId:"origin",owner:"A",workspace:"/work",validate:()=>true,budget:2048});
   for(let i=0;i<60&&host.backgroundTasks()[0].notified!==false;i++)await new Promise(resolve=>setTimeout(resolve,25));
   const next=threadId=>host.forTurn({type:"mcp-request",request:{method:"turn/start",params:{threadId}}})
-    .request.params.additionalContext.ce_android_terminals.value;
+    .request.params.additionalContext.ce_terminals.value;
   assert(!next("other").includes("后台任务 missed"));
   assert(next("origin").includes("后台任务 missed"));
+  assert.match(next("origin"),/pwd.*missed-output.*warn/);
+  assert(!JSON.stringify(host.backgroundTasks()).includes("missed-output"));
   host.observe({type:"mcp-notification",method:"turn/started",params:{threadId:"origin",turn:{id:"active"}}});
   assert(!next("origin").includes("后台任务 missed"));
 });
@@ -536,7 +573,7 @@ test("receipts survive reopening, preserve the origin and never persist commands
       if(params.items[0].content[0].text.includes("job-2"))throw Error("offline");
     },
     send:async r=>r.verb==="status"?{state:r.args.job==="job-2"?"cancelled":"exited",exitCode:1,stdout:"hidden-output"}:
-      {job:r.callId,state:"running",environment:"device-root"}};
+      r.verb==="result"?{stdout:"hidden-output",stderr:"warn"}:{job:r.callId,state:"running",environment:"device-root"}};
   const host=require("../core/host/terminal.cjs")(options);
   for(const callId of ["job-1","job-2"])await host.call({name:"terminal_device_exec",
     arguments:{command:"hidden-command",execution:"background"}},
@@ -550,18 +587,22 @@ test("receipts survive reopening, preserve the origin and never persist commands
   await wait(()=>deliveries.length===2);
   assert.deepEqual(states.at(-1),[undefined,undefined]);
   assert(deliveries.every(([method,p])=>method==="thread/inject_items"&&p.items[0].role==="developer"));
+  host.observe({type:"mcp-notification",method:"item/started",params:{threadId:"original",turnId:"new",item:{type:"mcpToolCall",id:"tool-a"}}});
   release();
   await wait(()=>states.length===4);
+  host.observe({type:"mcp-notification",method:"item/started",params:{threadId:"original",turnId:"new",item:{type:"agentMessage",id:"later"}}});
   const reopened=require("../core/host/terminal.cjs")(options);
   const rows=reopened.terminalEvents("original");
   assert.equal(rows.length,2);
   assert(rows.every(r=>r.turnId==="old"&&!r.available));
   assert.equal(rows.find(r=>r.id==="job-2").notified,false);
+  assert.equal(rows.find(r=>r.id==="job-1").displayTurnId,"new");
+  assert.equal(rows.find(r=>r.id==="job-1").afterItemId,"tool-a");
   assert.deepEqual(reopened.terminalEvents("other"),[]);
   owner="B";
   assert.deepEqual(reopened.terminalEvents("original"),[]);
   const next=()=>reopened.forTurn({type:"mcp-request",request:{method:"turn/start",params:{threadId:"original"}}})
-    .request.params.additionalContext.ce_android_terminals.value;
+    .request.params.additionalContext.ce_terminals.value;
   assert(!next().includes("job-2"));
   owner="A";
   assert(next().includes("job-2")&&!next().includes("job-1"));
@@ -569,7 +610,8 @@ test("receipts survive reopening, preserve the origin and never persist commands
   assert(!next().includes("job-2"));
   const dir=path.join(storage,"terminal-events");
   for(const file of fs.readdirSync(dir))assert(!fs.readFileSync(path.join(dir,file),"utf8").includes("hidden-"));
-  assert(!JSON.stringify(deliveries).includes("hidden-"));
+  assert(deliveries.every(d=>/hidden-command.*hidden-output.*warn/.test(JSON.stringify(d))));
+  assert(!JSON.stringify(deliveries).includes("hidden-auth"));
   assert(require("../core/host/terminal.cjs")(options).terminalEvents("original").every(r=>r.notified));
 });
 

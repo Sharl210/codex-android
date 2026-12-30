@@ -276,7 +276,7 @@ module.exports = function automations({ storage, binary, workspace, allowed, pro
       fs.mkdirSync(history,{recursive:true,mode:0o700});
       const cwd = project(task.cwd);
       check(cwd === task.cwd, '项目路径已变化');
-      const options = ['-c','mcp_servers.android_automations.enabled=false','-c','mcp_servers.android_terminal.enabled=false',
+      const options = ['-c','mcp_servers.android_automations.enabled=false','-c','mcp_servers.terminal.enabled=false',
         '-c','mcp_servers.android_browser.enabled=false',
         '-c','approval_policy="never"'];
       let args;

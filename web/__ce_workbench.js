@@ -107,8 +107,9 @@
       if(feeds.get(feed.id)!==feed||feed.dirty)return;
       const byTurn=new Map();
       for(const row of events){
-        if(!byTurn.has(row.turnId))byTurn.set(row.turnId,[]);
-        byTurn.get(row.turnId).push(row);
+        const turn=row.displayTurnId||row.turnId;
+        if(!byTurn.has(turn))byTurn.set(turn,[]);
+        byTurn.get(turn).push(row);
       }
       feed.rows=byTurn;
       for(const [turn,handlers] of feed.listeners)for(const send of handlers)send(byTurn.get(turn));
@@ -126,7 +127,7 @@
   });
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)refreshAll();});
 
-  function TerminalReceipts({react,thread,turn}){
+  function useReceipts(react,thread,turn){
     const [rows,setRows]=react.useState();
     react.useEffect(()=>{
       let feed=feeds.get(thread);
@@ -145,7 +146,9 @@
         if(!feed.listeners.size){clearTimeout(feed.retry);feeds.delete(thread);}
       };
     },[thread,turn]);
-    if(!rows?.length)return null;
+    return rows;
+  }
+  function TerminalReceipts({react,rows}){
     const h=react.createElement,zh=/^zh/i.test(document.documentElement.lang);
     return h("div",{className:"ce-receipts","data-markdown-copy":"exclude"},rows.map(row=>{
       const {id,environment,state,exitCode,notified}=row;
@@ -155,7 +158,7 @@
         state==="exited"?(zh?"已完成":"Completed"):(zh?"结果未知":"Unknown");
       const delivery=notified===true?(zh?"已注入 AI":"Sent to AI"):
         notified===false?(zh?"待补送":"Pending"):(zh?"注入中":"Sending");
-      const time=new Date(row.finishedAt);
+      const time=new Date(row.deliveredAt??row.finishedAt);
       return h("details",{key:id,className:"ce-receipt"},
         h("summary",null,
           h("svg",{viewBox:"0 0 24 24","aria-hidden":true},h("path",{d:ICONS.terminal})),
@@ -170,11 +173,66 @@
           row.available&&h("button",{type:"button",onClick:()=>window.__ceReceiptOutput?.(id)},zh?"查看输出":"View output")));
     }));
   }
+  function ReceiptTurn({react,thread,turn,content}){
+    const rows=useReceipts(react,thread,turn);
+    if(!rows?.length)return content;
+    const slots=rows.map(row=>({row,node:react.createElement(TerminalReceipts,{key:row.id,rows:[row],react})}));
+    if(react.isValidElement(content)&&content.props.turn)
+      return react.cloneElement(content,{ceReceiptRows:slots});
+    return react.createElement(react.Fragment,null,content,slots.map(s=>s.node));
+  }
+
+  // Resolve anchors on the ungrouped timeline. Groups can change as later calls arrive.
+  window.__ceReceiptSlots=(slots,items)=>{
+    if(!slots?.length)return;
+    const ids=new Map(),numbered=[],positions=new Map();
+    const keys=item=>[item?.callId,item?.searchItemId,item?.id,item?.commandExecutionItemId,item?.steeringItemId];
+    items.forEach((item,i)=>{
+      positions.set(item,i);
+      for(const key of keys(item))if(key)ids.set(key,i);
+      if(item.type==="user-message"||item.type==="assistant-message"||item.callId||item.type==="image-view")numbered.push(i);
+    });
+    const index=item=>positions.get(item)??keys(item).reduce((v,key)=>v??ids.get(key),undefined);
+    const pending=slots.map(({row,node})=>{
+      let at=ids.get(row.afterItemId);
+      if(at==null&&row.afterIndex!=null)at=numbered[row.afterIndex]??numbered.at(-1);
+      if(at==null){
+        const time=row.deliveredAt??row.finishedAt;
+        const next=items.findIndex(item=>(item.startedAtMs??item.sentAtMs??item.completedAtMs)>time);
+        at=next<0?items.length-1:next-1;
+      }
+      return {at,key:"ce-terminal-"+row.id,kind:"keep",node,canFollow:false};
+    }).sort((a,b)=>a.at-b.at);
+    const drain=(at,rows)=>{
+      while(pending.length&&pending[0].at<=at){
+        const {at:_,...row}=pending.shift();
+        rows.push(row);
+      }
+    };
+    return {
+      before(item,rows){const i=index(item);if(i!=null)drain(i-1,rows);},
+      after(item,rows){const i=index(item);if(i!=null)drain(i,rows);},
+      finish(rows){drain(Infinity,rows);},
+      split(group){
+        if(group.kind!=="group"||!pending.length)return;
+        const parts=[];
+        let start=0;
+        for(let i=1;i<group.items.length;i++){
+          const left=index(group.items[i-1].item),right=index(group.items[i].item);
+          if(!pending.some(p=>left<=p.at&&p.at<right))continue;
+          parts.push({...group,key:group.key+"-ce-"+start,items:group.items.slice(start,i)});
+          start=i;
+        }
+        if(!start)return;
+        parts.push({...group,key:group.key+"-ce-"+start,items:group.items.slice(start)});
+        return parts;
+      }
+    };
+  };
   window.__ceTaskTurn=(react,props,content)=>{
     const {conversationId:thread,hostId,turnId:turn}=props;
     if((hostId&&hostId!=="local")||!turn||props.includeTranscriptTurnExtras===false||!UUID.test(thread))return content;
-    return react.createElement(react.Fragment,null,content,
-      react.createElement(TerminalReceipts,{key:thread+":"+turn,thread,turn,react}));
+    return react.createElement(ReceiptTurn,{key:thread+":"+turn,thread,turn,react,content});
   };
 
   const edits=new Map();
@@ -866,7 +924,7 @@
       }
     };
     window.__ceTerminalResult = (react,item,row) => {
-      if(item.invocation?.server!=="android_terminal" || item.result?.type!=="success")return row;
+      if(!["terminal","android_terminal"].includes(item.invocation?.server) || item.result?.type!=="success")return row;
       const raw=item.result.raw;
       let entry=raw?.structuredContent;
       if(!entry){
@@ -1579,14 +1637,19 @@
       dialog.setAttribute("aria-labelledby",title.id);
       const close=button(zhTasks?"关闭":"Close",()=>dialog.close(),"close","icon");
       head.append(title,close);
-      const output=element("pre","ce-wb-background-output");
-      output.tabIndex=0;
+      const transcript=element("div","ce-task-transcript");
+      transcript.tabIndex=0;
       const command=element("code","ce-wb-background-command","$ "+task.command);
-      command.tabIndex=0;
+      const label=element("div","ce-task-output-label",zhTasks?"输出":"Output");
+      const output=element("pre","ce-wb-background-output");
+      const stdout=document.createTextNode(""),stderr=element("span","ce-task-error");
+      output.append(stdout,stderr);
+      const hint=element("div","ce-task-meta",zhTasks?"正在读取…":"Loading…");
+      transcript.append(command,label,output,hint);
       const status=element("div","ce-task-footer",taskStatus(task));
       status.setAttribute("role","status");
-      dialog.append(head,command,output,status);
-      let timer,cursor,omitted=false,characters=0;
+      dialog.append(head,transcript,status);
+      let timer,cursor;
       const controller=new AbortController();
       dialog.addEventListener("close",()=>{
         clearTimeout(timer);controller.abort();
@@ -1599,29 +1662,27 @@
           if(document.hidden){timer=setTimeout(read,800);return;}
           const data=await api("background-tasks",{action:"output",id:task.id,cursor},controller.signal);
           if(!dialog.open)return;
-          const following=output.scrollHeight-output.clientHeight-output.scrollTop<24;
-          if(data.outRange?.expiredBytes||data.errRange?.expiredBytes)omitted=true;
-          if(data.stdout||data.stderr){
-            const chunk=element("span","",data.stdout||"");
-            if(data.stderr)chunk.append(element("span","ce-task-error",data.stderr));
-            characters+=chunk.textContent.length;
-            output.append(chunk);
-            while(output.childElementCount>1&&characters>512*1024){
-              const height=following?0:output.scrollHeight;
-              characters-=output.firstElementChild.textContent.length;
-              output.firstElementChild.remove();
-              omitted=true;
-              if(!following)output.scrollTop-=height-output.scrollHeight;
+          if(!data.unchanged){
+            const following=cursor!=null&&transcript.scrollHeight-transcript.clientHeight-transcript.scrollTop<24;
+            const out=data.stdout||"",err=data.stderr||"";
+            if(out!==stdout.data){
+              if(out.startsWith(stdout.data))stdout.appendData(out.slice(stdout.length));
+              else stdout.data=out;
             }
-            if(following)output.scrollTop=output.scrollHeight;
+            const error=out&&err&&!out.endsWith("\n")?"\n"+err:err;
+            if(stderr.textContent!==error)stderr.textContent=error;
+            const omitted=data.outRange?.omittedFrom!=null||data.errRange?.omittedFrom!=null;
+            label.textContent=omitted?(zhTasks?"输出 · 首尾各 40 KB":"Output · First and last 40 KB"):(zhTasks?"输出":"Output");
+            if(following)transcript.scrollTop=transcript.scrollHeight;
           }
-          status.textContent=taskStatus(data)+" · "+(task.environment==="ssh"?(task.target||task.host)+" · ":"")+task.id.slice(0,8)+(omitted?(zhTasks?" · 仅显示近期输出":" · Recent output"):"");
-          const more=data.cursor!==cursor&&(data.outRange?.more||data.errRange?.more);
+          hint.hidden=!!(stdout.length||stderr.textContent);
+          if(!hint.hidden)hint.textContent=endedTask(data)?(zhTasks?"命令未产生输出":"No output"):(zhTasks?"等待输出…":"Waiting for output…");
+          status.textContent=taskStatus(data)+" · "+(task.environment==="ssh"?(task.target||task.host)+" · ":"")+task.id.slice(0,8);
           cursor=data.cursor;
-          if(more)wait=16;
-          else if(endedTask(data))return;
+          if(endedTask(data))return;
         }catch{
           if(!dialog.open)return;
+          hint.hidden=true;
           status.textContent=zhTasks?"输出暂不可用，正在重连":"Reconnecting";wait=1500;
         }
         timer=setTimeout(read,wait);

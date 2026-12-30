@@ -27,8 +27,10 @@ async function main(deferStart,readOnly=false) {
     delivered.push({method,params});
     return ack;
   };
+  const logText="start-"+"a".repeat(40954)+"inside-"+"z".repeat(40949)+"-end";
+  assert.equal(Buffer.byteLength(logText),81920);
   const registry=new Map([
-    ["android_terminal",require("../core/host/terminal.cjs")({requestCore,send:async request=>{if(request.verb!=="status")acted.push(request);if(request.verb==="list")return {tabs:[],hosts:[{id:"linux"},{id:"server-a",name:"Lab"}]};if(request.verb==="status")return allowCompletion?{state:"exited",exitCode:0}:{state:"running"};if(request.verb==="result")return {job:request.args.job,state:"exited",commandState:"completed",stdout:"ok",stderr:""};if(request.verb==="open")return {tab:1};return {job:"fixture-"+acted.length,host:request.args.host,command:request.args.command,state:"submitted",commandState:"submitted"};}})],
+    ["terminal",require("../core/host/terminal.cjs")({requestCore,send:async request=>{if(!["status","result"].includes(request.verb))acted.push(request);if(request.verb==="list")return {tabs:[],hosts:[{id:"linux"},{id:"server-a",name:"Lab"}]};if(request.verb==="status")return allowCompletion?{state:"exited",exitCode:0}:{state:"running"};if(request.verb==="result")return {job:request.args.job,state:"exited",commandState:"completed",stdout:logText,stderr:""};if(request.verb==="open")return {tab:1,stdout:logText};return {job:"fixture-"+acted.length,host:request.args.host,command:request.args.command,state:"submitted",commandState:"submitted"};}})],
     ["android_automations",require("../core/host/automation-mcp.cjs")(()=>[])],
   ]);
   const tools=createToolHost({registry,session:async()=>({workspace:home}),accountId:()=>"test",
@@ -57,7 +59,7 @@ async function main(deferStart,readOnly=false) {
       const input=JSON.parse(Buffer.concat(chunks));
       const names=(input.tools||[]).map(t=>t.name);
       const number=sent.length;
-      if(!number)console.log(input.tools.filter(x=>x.name?.includes("android_terminal")).map(x=>[x.type,x.name,x.tools?.map(t=>t.name)]));
+      if(!number)console.log(input.tools.filter(x=>x.name?.includes("terminal")).map(x=>[x.type,x.name,x.tools?.map(t=>t.name)]));
       contexts.push(JSON.stringify(input.input));
       sent.push(names);
       console.log("model turn",number,names.filter(n=>/terminal|automations/.test(n)));
@@ -75,12 +77,12 @@ async function main(deferStart,readOnly=false) {
       res.writeHead(200,{"Content-Type":"text/event-stream"});
       const response={id:"resp_"+number,object:"response",model:"gpt-5.4",status:"in_progress",output:[]};
       emit({type:"response.created",response});
-      const item=number===0 ? {type:"function_call",id:"fc_1",namespace:"mcp__android_terminal",name:"terminal_list",arguments:"{}",call_id:"call_test1",status:"completed"}:
-        number===1 ? {type:"function_call",id:"fc_2",namespace:"mcp__android_terminal",name:"terminal_linux_sandbox_exec",
+      const item=number===0 ? {type:"function_call",id:"fc_1",namespace:"mcp__terminal",name:"terminal_list",arguments:"{}",call_id:"call_test1",status:"completed"}:
+        number===1 ? {type:"function_call",id:"fc_2",namespace:"mcp__terminal",name:"terminal_linux_sandbox_exec",
           arguments:JSON.stringify({command:"cat /etc/debian_version",execution:"background"}),call_id:"call_test2",status:"completed"}:
-        number===2&&!readOnly ? {type:"function_call",id:"fc_3",namespace:"mcp__android_terminal",name:"terminal_ssh_exec",
+        number===2&&!readOnly ? {type:"function_call",id:"fc_3",namespace:"mcp__terminal",name:"terminal_ssh_exec",
           arguments:JSON.stringify({host:"server-a",command:"pwd",execution:"background"}),call_id:"call_test3",status:"completed"}:
-        number===3&&!readOnly ? {type:"function_call",id:"fc_4",namespace:"mcp__android_terminal",name:"terminal_device_open",
+        number===3&&!readOnly ? {type:"function_call",id:"fc_4",namespace:"mcp__terminal",name:"terminal_device_open",
           arguments:"{}",call_id:"call_test4",status:"completed"}:
         {type:"message",id:"m2",role:"assistant",content:[{type:"output_text",text:"done"}],status:"completed"};
       emit({type:"response.output_item.added",output_index:0,item});
@@ -105,7 +107,7 @@ async function main(deferStart,readOnly=false) {
   const rpc=(method,params={})=>new Promise((resolve,reject)=>{
     const id=++sequence;
     pending.set(id,reply=>reply.error?reject(Error(method+" "+JSON.stringify(reply.error))):resolve(reply.result));
-    const packet=registry.get("android_terminal").forTurn({type:"mcp-request",hostId:"local",request:{id,method,params}});
+    const packet=registry.get("terminal").forTurn({type:"mcp-request",hostId:"local",request:{id,method,params}});
     write(packet.request);
   });
   createInterface({input:child.stdout}).on("line",line=>{
@@ -118,7 +120,7 @@ async function main(deferStart,readOnly=false) {
       notifications.push([msg.method,i.type,i.server,i.tool,i.id]);
     }
     const event={type:"mcp-notification",...msg};
-    registry.get("android_terminal").observe(event);
+    registry.get("terminal").observe(event);
     if(deferStart&&msg.method==="item/started"&&msg.params.item.type==="mcpToolCall"){
       pendingStart=event;
       deliverStart();
@@ -138,7 +140,8 @@ async function main(deferStart,readOnly=false) {
     assert.match(contexts[0],/未指定时默认 Linux 沙盒.*terminal_transfer_status/);
     for(const names of sent) {
       assert(!names.some(n=>["exec_command","write_stdin","shell","shell_command","local_shell"].includes(n)));
-      assert(names.includes("mcp__android_terminal"));
+      assert(names.includes("mcp__terminal"));
+      assert(!names.includes("mcp__android_terminal"));
     }
     if(!readOnly){
       allowCompletion=true;
@@ -146,10 +149,14 @@ async function main(deferStart,readOnly=false) {
       assert.equal(delivered.length,2,"app-server did not acknowledge both background completions");
       assert(delivered.every(d=>d.method==="thread/inject_items"&&d.params.threadId===thread.id));
       assert.deepEqual(userMessages,["List attached terminals."]);
-      const rows=registry.get("android_terminal").terminalEvents(thread.id);
+      const rows=registry.get("terminal").terminalEvents(thread.id);
       assert.equal(rows.length,2);
       assert(rows.every(row=>row.turnId===initial.turn.id&&row.notified));
+      const direct=JSON.parse(contexts[4]).find(m=>m.type==="function_call_output"&&m.call_id==="call_test4");
+      assert(JSON.stringify(direct)?.includes(logText),"direct tool output truncated");
+      assert(rows.every(row=>row.deliveredAt&&row.displayTurnId===initial.turn.id));
       if(!deferStart){
+        assert.equal(rows.find(row=>row.id==="fixture-2").afterItemId,"call_test2");
         const during=JSON.parse(contexts[3]);
         assert(during.some(m=>m.role==="developer"&&m.content.some(c=>c.text?.includes("终端后台任务 fixture-2 已结束"))));
         assert(during.some(m=>m.type==="function_call_output"&&m.call_id==="call_test3"));
@@ -161,7 +168,8 @@ async function main(deferStart,readOnly=false) {
       assert.deepEqual(userMessages,["List attached terminals.","Review finished jobs."]);
       const notices=JSON.parse(contexts.at(-1)).filter(m=>m.role==="developer").flatMap(m=>m.content.map(c=>c.text));
       for(const job of ["fixture-2","fixture-4"])assert.equal(notices.filter(s=>s?.includes("终端后台任务 "+job+" 已结束")).length,1);
-      console.log("app-server delivered both completion notices to the originating model context");
+      assert.equal(notices.filter(s=>s?.includes(logText)).length,2);
+      console.log("app-server delivered both 81920-byte completion notices to the originating model context");
     }
     if(!deferStart&&!readOnly){
       const prior=(await rpc("thread/turns/list",{threadId:thread.id,limit:1,sortDirection:"desc",itemsView:"full"})).data[0];
@@ -238,8 +246,8 @@ async function main(deferStart,readOnly=false) {
     assert.equal((await rpc("thread/turns/list",{threadId:parent,limit:1,sortDirection:"desc",itemsView:"full"})).data[0].id,latest.id);
     console.log("side chat verified: open, answer, save, release and reopen");
     await rpc("config/mcpServer/reload");
-    const terminal=status.data.find(s=>s.name==="android_terminal");
-    assert(terminal,"android_terminal not registered");
+    const terminal=status.data.find(s=>s.name==="terminal");
+    assert(terminal,"terminal not registered");
     assert.deepEqual(Object.keys(terminal.tools||{}).sort(),[
       "terminal_close","terminal_device_exec","terminal_device_open","terminal_input","terminal_key","terminal_linux_sandbox_exec","terminal_linux_sandbox_open","terminal_list","terminal_read",
       "terminal_result","terminal_run","terminal_ssh_exec","terminal_ssh_open","terminal_transfer","terminal_transfer_status","terminal_wait"
