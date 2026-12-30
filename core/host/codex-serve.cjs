@@ -1230,6 +1230,17 @@ function renderPanelHtml(panel, themeHint, isSubPanelView, localeHint) {
           const initial = identity();
           function refresh() {
             if (client.loadingStatus !== "Ready" || identity() !== initial) return;
+            // Applying a new flag snapshot remounts the conversation and its open panels.
+            const root=window.document?.getElementById("root");
+            if(root?.dataset.ceActiveThread){
+              const watch=new MutationObserver(()=>{
+                if(root.dataset.ceActiveThread)return;
+                watch.disconnect();
+                schedule();
+              });
+              watch.observe(root,{attributes:true,attributeFilter:["data-ce-active-thread"]});
+              return;
+            }
             client.refreshValuesAsync().catch(() => console.warn("Flag refresh unavailable"));
           }
           function schedule() {
@@ -1972,7 +1983,7 @@ const server = http.createServer(async (req, res) => {
           await browserFiles.streamImage(relative, parsed.searchParams.get("workspace"), res);
           return;
         }
-        if (route === "file") return sendJson(res, 200, await browserFiles.readFile(relative));
+        if (route === "file") return sendJson(res, 200, await browserFiles.readFile(relative,parsed.searchParams.get("asText")==="1"));
       }
       if (req.method === "POST" && route === "background-tasks") {
         const body = await readJsonBody(req);

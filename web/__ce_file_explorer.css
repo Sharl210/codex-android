@@ -432,10 +432,12 @@ dialog.ce-fx-menu { max-height: min(78dvh,640px); overflow:auto; overscroll-beha
 .ce-wb .ce-fx-has-preview .ce-fx-breadcrumb { scrollbar-width:none; }
 
 .ce-wb .ce-fx .ce-fx-settings {
-  display:grid; place-items:center; width:36px; height:36px; padding:0; border:0;
-  color:var(--ce-fg-primary); background:transparent;
+  transition:none; display:flex; align-items:center; gap:5px; min-height:36px; padding:0 7px;
+  color:var(--ce-fg-primary); background:var(--ce-bg-secondary);
+  border:1px solid var(--ce-bg-active); border-radius:10px; font-size:13px; font-weight:550;
 }
-.ce-wb .ce-fx .ce-fx-settings svg { width:19px; height:19px; }
+.ce-wb .ce-fx .ce-fx-settings span { max-width:14vw; overflow:hidden; text-overflow:ellipsis; direction:ltr; }
+.ce-wb .ce-fx .ce-fx-settings svg { width:15px; height:15px; }
 .ce-wb .ce-fx .ce-fx-settings[hidden],
 .ce-wb .ce-fx .ce-fx-top.ce-fx-text-tools .ce-fx-edit:not(.ce-fx-save) { display:none; }
 dialog.ce-fx-display { padding:12px 16px 16px; outline:none; }
@@ -448,15 +450,26 @@ dialog.ce-fx-display { padding:12px 16px 16px; outline:none; }
 }
 .ce-fx-display .ce-fx-scale button:not(:nth-child(2)) { font-size:22px; font-weight:400; }
 .ce-fx-display button:disabled { opacity:.4; }
-.ce-fx-display .ce-fx-wrap,.ce-fx-grammar {
+.ce-fx-display .ce-fx-wrap,.ce-fx-display .ce-fx-grammar {
   display:flex; gap:8px; padding:4px 2px; min-height:50px; justify-content:space-between;
   align-items:center; font-size:14px; border-radius:0; box-sizing:border-box;
 }
-.ce-fx-grammar { border-block:1px solid var(--ce-bg-active); }
-.ce-fx-grammar select {
-  font:inherit; color:inherit; background:var(--ce-bg-secondary); max-width:65%;
-  padding:7px 6px; border:0; border-radius:9px; text-overflow:ellipsis;
+.ce-fx-display .ce-fx-grammar { border-block:1px solid var(--ce-bg-active); }
+.ce-fx-grammar span {
+  background:var(--ce-bg-secondary); max-width:65%; padding:7px 10px; border-radius:9px;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
+.ce-fx-languages { max-height:min(54dvh,390px); overflow:auto; overscroll-behavior:contain; }
+.ce-fx-languages button {
+  display:flex; align-items:center; justify-content:space-between; padding:10px 12px;
+  font-size:15px; min-height:44px;
+}
+.ce-fx-languages button[aria-pressed=true] { background:var(--ce-bg-secondary); font-weight:600; }
+.ce-fx-languages button[aria-pressed=true]::after {
+  content:""; width:6px; height:12px; border:solid currentColor;
+  border-width:0 2px 2px 0; transform:rotate(45deg); margin-inline-end:5px;
+}
+.ce-fx-display [hidden] { display:none!important; }
 .ce-fx-toggle {
   display:flex; align-items:center; width:38px; height:23px; border-radius:20px;
   background:var(--ce-bg-active); padding:3px; box-sizing:border-box; direction:ltr;

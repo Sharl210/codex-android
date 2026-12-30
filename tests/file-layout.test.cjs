@@ -121,7 +121,7 @@ test("path dialog, sort menu and centered target work at phone and desktop width
   assert.ok(before[0]>50000&&before[2]<250,JSON.stringify(before));
   for(const close of ['q(".ce-fx-close").click()','big.back()']){
     await run('rowAt(1714).click()');
-    await waitFor('tree.hidden&&q(".ce-fx-preview").innerText.includes("预览")');
+    await waitFor('tree.hidden&&q(".ce-fx-preview").innerText.includes("二进制文件")&&!q(".ce-fx-settings").hidden');
     await run(close);
     await pause(150);
     assert.deepEqual(await run('[tree.scrollTop,rowAt(1714).getBoundingClientRect().top]'),before.slice(0,2));

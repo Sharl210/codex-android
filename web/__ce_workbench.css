@@ -477,6 +477,8 @@ dialog.ce-edit-page::backdrop { background:#0005; }
 .ce-edit-page form footer button, .ce-rename button { min-height:44px; border:0; background:var(--ce-fg-primary); color:var(--ce-bg-primary); border-radius:22px; }
 .ce-options[hidden] { display:none!important; }
 .ce-edit-page footer { position:sticky; bottom:0; padding:8px 0; background:var(--ce-bg-primary); }
+/* Inline diffs paint long lines inside a size-contained virtual list. */
+[class~="[--diffs-overflow-override:visible]"] diffs-container { --diffs-overflow-override:auto; }
 [data-ce-outline-title] { display:flex!important; align-items:center; min-height:40px; justify-content:flex-start!important; }
 [data-ce-outline-title] > span { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .ce-title-path > span { direction:rtl; unicode-bidi:isolate; text-align:left; }

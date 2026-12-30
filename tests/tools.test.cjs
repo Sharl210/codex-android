@@ -616,4 +616,22 @@ test("text and image limits include the last byte and preserve encoded Markdown"
   assert.equal(gb.revision,null);
   fs.writeFileSync(file,Buffer.from([0,1,4,255,0]));
   assert.equal((await tools.readFile(name)).binary,true);
+  const manual=await tools.readFile(name,true);
+  assert.equal(manual.binary,false);
+  assert.equal(manual.revision,null);
+  assert.ok(manual.text.includes("␀"));
+  for(const buf of [Buffer.from("# 示例文档\r\nText", "utf16le"),Buffer.from("# 示例文档\r\nText","utf16le").swap16()]){
+    fs.writeFileSync(file,buf);
+    const inferred=await tools.readFile(name);
+    assert.equal(inferred.text,"# 示例文档\r\nText");
+    assert.equal(inferred.revision,null);
+  }
+  fs.writeFileSync(file,Buffer.from("int main() {return 0;}\0"));
+  const mixed=await tools.readFile(name);
+  assert.equal(mixed.text,"int main() {return 0;}␀");
+  assert.equal(mixed.revision,null);
+  fs.writeFileSync(file,Buffer.from("89504e470d0a1a0a0000000d","hex"));
+  assert.equal((await tools.readFile(name,true)).binary,false);
+  fs.truncateSync(file,limit+1);
+  assert.equal((await tools.readFile(name,true)).tooLarge,"text");
 });

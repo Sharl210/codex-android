@@ -94,8 +94,11 @@ test("Markdown edits share source, phone layout, syntax and 50 MiB viewport", {
   }
   await resize(304);
   await run('document.documentElement.classList.remove("dark");sample="int main(){ return 0; }"+" ".repeat(120)+"// end";api.reveal("notes.txt",null,"/work")');
-  await run('const settings=()=>q(".ce-fx-settings").click(),pick=()=>q("dialog[open] select"),choose=id=>{pick().value=id;pick().dispatchEvent(new Event("change"))},done=()=>q("dialog[open] .ce-fx-done").click(),font=()=>parseFloat(getComputedStyle(q(".cm-scroller")).fontSize);settings()');
-  assert.equal(await run('pick().selectedOptions[0].textContent'),"自动 · 纯文本");
+  await run('const settings=()=>q(".ce-fx-settings").click(),pick=()=>q("dialog[open] .ce-fx-grammar"),choose=id=>{if(q("dialog[open] .ce-fx-languages").hidden)pick().click();q("dialog[open] [data-language="+id+"]").click()},done=()=>q("dialog[open] .ce-fx-done").click(),font=()=>parseFloat(getComputedStyle(q(".cm-scroller")).fontSize);settings()');
+  assert.equal(await run('pick().querySelector("span").textContent'),"自动 · 纯文本");
+  await run('pick().click()');
+  assert.deepEqual(await run('[getComputedStyle(q("dialog[open]")).backgroundColor,document.querySelectorAll("dialog[open] [data-language=text]").length,!!q("dialog[open] select")]'),["rgb(255, 255, 255)",1,false]);
+  await shot("languages-light");
   assert.equal(await run('!!q(".tok-keyword")'),false);
   await run('choose("c");q(".ce-fx-wrap").click();q(".ce-fx-scale button:last-child").click()');
   await waitFor('q(".tok-keyword,.tok-typeName")&&q(".cm-lineWrapping")&&font()>14');
@@ -116,6 +119,10 @@ test("Markdown edits share source, phone layout, syntax and 50 MiB viewport", {
   await run('settings();choose("md")');
   await waitFor('q(".ce-rich .ce-bold")');
   await shot("settings-dark");
+  await run("pick().click()");
+  assert.equal(await run('getComputedStyle(q("dialog[open]")).backgroundColor'),"rgb(34, 34, 34)");
+  await shot("languages-dark");
+  await run('choose("md")');
   assert.equal(await run('q("dialog[open]").getBoundingClientRect().width<=innerWidth&&getComputedStyle(q("dialog[open]")).outlineStyle==="none"'),true);
   await run('q(".ce-fx-scale button:last-child").click()');
   await waitFor('font()>17&&font()<18');
@@ -141,8 +148,19 @@ test("Markdown edits share source, phone layout, syntax and 50 MiB viewport", {
     await run("override="+JSON.stringify(metadata)+";api.reveal("+JSON.stringify(file)+",null,'/work')");
     const visible=await run('q(".ce-fx-preview").innerText');
     assert.ok(visible.includes(reason),file+" "+visible);
-    assert.ok(await run('!q(".cm-editor,img.ce-fx-image")&&q(".ce-fx-settings").hidden'));
+    assert.ok(await run('!q(".cm-editor,img.ce-fx-image")&&!q(".ce-fx-settings").hidden'));
   }
+  await run('document.documentElement.classList.remove("dark");const rawBytes=new Uint8Array([0,1,255,10,...new TextEncoder().encode("int main() {return 0;}")]);window.fetch=async()=>new Response(rawBytes);override={stream:"/__ce_preview/abc",bytes:rawBytes.length,revision:"old"};api.reveal(".ocp-tail.md",null,"/work")');
+  await waitFor('q(".ce-fx-preview").innerText.includes("二进制")');
+  assert.equal(await run('q(".ce-fx-settings").textContent'),".md");
+  await shot("binary-preview");
+  await run('settings();choose("c")');
+  await waitFor('q(".tok-keyword,.tok-typeName")');
+  assert.ok(await run('q(".cm-content").textContent.includes("main")&&q(".ce-fx-save").hidden'));
+  await run('settings();choose("text");done()');
+  await waitFor('!q(".tok-keyword,.tok-typeName")');
+  await run('settings();choose("auto")');
+  await waitFor('q(".ce-fx-preview").innerText.includes("二进制")');
   await run('override=null');
   const size=50*1024*1024;
   const stats=await run(`(async()=>{

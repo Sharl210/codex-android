@@ -21,7 +21,7 @@
     },
     zh: {
       files: "文件", breadcrumb: "文件路径", loading: "加载中…", empty: "空文件夹",
-      failed: "加载失败", retry: "重试", binary: "这是二进制文件，无法直接预览",
+      failed: "加载失败", retry: "重试", binary: "可能是二进制文件。点右上角格式按钮，可按文本打开。",
       truncated: "预览已截断", more: "部分条目未显示", close: "返回文件列表", edit: "保存"
     },
     ar: {
@@ -293,37 +293,65 @@
       return "utf-8";
     }
 
-    function decodePreview(bytes,path){
-      const encoding=textEncoding(bytes);
+    function decodePreview(bytes,path,force=false){
+      const named=/\.(?:md|markdown|mdown|mkd|txt|log|csv|json|xml|html?|py|c|h|cpp|hpp|cs|css|java|js|ts|rs|go|sh|yaml|yml)$/i.test(path);
+      let encoding=textEncoding(bytes);
+      // A regular pattern of zero high bytes can identify UTF-16 without a BOM.
+      if(encoding==="utf-8"&&bytes.length%2===0&&bytes.length>=6&&bytes.includes(0)){
+        let even=0,odd=0;
+        for(let i=0;i<Math.min(bytes.length,8192);i+=2){
+          if(bytes[i]===0)even++;
+          if(bytes[i+1]===0)odd++;
+        }
+        if(Math.max(even,odd)>=3&&Math.max(even,odd)>8*Math.min(even,odd))
+          encoding=odd>even?"utf-16le":"utf-16be";
+      }
+      const inferred=encoding!==textEncoding(bytes);
       const binary={binary:true,text:""};
-      const named=/\.(?:md|markdown|txt|log|csv|json|xml|html|py|c|cpp|java|js|ts|rs|go|sh|yaml|yml)$/i.test(path);
-      let text;
+      let text,lossy=false;
       try{
         text=new TextDecoder(encoding,{fatal:true}).decode(bytes);
       }catch{
-        if(!named||encoding!=="utf-8"||bytes.includes(0))return binary;
-        try{
-          text=new TextDecoder("gb18030",{fatal:true}).decode(bytes);
-          if(!/[\u3400-\u9fff]/.test(text)||/[\x00-\x08\x0e-\x1a\x1c-\x1f]/.test(text))return binary;
-          return {text,encoding:"gb18030",binary:false};
-        }catch{return binary;}
+        if(named&&encoding==="utf-8"&&!bytes.includes(0)){
+          try{
+            const gb=new TextDecoder("gb18030",{fatal:true}).decode(bytes);
+            if(/[\u3400-\u9fff]/.test(gb)&&!/[\x00-\x08\x0e-\x1a\x1c-\x1f]/.test(gb))
+              return {text:gb,encoding:"gb18030",binary:false,readOnly:true};
+          }catch{}
+        }
+        if(!named&&!force)return binary;
+        text=new TextDecoder(encoding).decode(bytes);
+        lossy=true;
       }
-      if(text.includes("\0")||(!named&&/[\x01-\x08\x0e-\x1a\x1c-\x1f]/.test(text)))return binary;
-      return {text,binary:false,encoding};
+      if(lossy||text.includes("\0")||/[\x01-\x08\x0e-\x1a\x1c-\x1f]/.test(text)){
+        if(!force){
+          if(!named)return binary;
+          let bad=0;
+          const limit=Math.max(1,Math.floor(text.length/100));
+          for(const match of text.matchAll(/[\x00-\x08\x0e-\x1a\x1c-\x1f\ufffd]/g))
+            if(++bad>limit)return binary;
+          if(!/[^\x00-\x1f\ufffd\s]/.test(text))return binary;
+        }
+        if(text.includes("\0")){
+          text=text.replaceAll("\0","␀");
+          lossy=true;
+        }
+      }
+      return {text,binary:false,encoding,readOnly:inferred||lossy};
     }
-    async function readStream(result,path){
+    async function readStream(result,path,forceText){
       if(!result.stream)return result;
       if(!/^\/__ce_preview\/[a-f0-9-]+$/.test(result.stream))throw Error(copy.failed);
-      if(result.image)return {...result,imageData:result.stream};
+      if(result.image&&!forceText)return {...result,imageData:result.stream};
       const response=await fetch(result.stream,{cache:"no-store"});
       if(!response.ok)throw Error(copy.failed);
       const data=await response.arrayBuffer();
       if(data.byteLength!==result.bytes)throw Error(copy.failed);
       const bytes=new Uint8Array(data);
-      const decoded=decodePreview(bytes,path);
+      const decoded=decodePreview(bytes,path,forceText);
       if(decoded.encoding==="utf-8"&&bytes[0]===239&&bytes[1]===187&&bytes[2]===191)
         decoded.encoding="utf-8-bom";
-      return {...result,...decoded,revision:decoded.binary||decoded.encoding==="gb18030"?null:result.revision};
+      return {...result,...decoded,image:null,revision:decoded.binary||decoded.readOnly||result.image?null:result.revision};
     }
     function readError(error){
       return error.message==="HTTP 403"?noAccess:error.message==="HTTP 404"?
@@ -681,9 +709,13 @@
       modeLabel();
     });
     const settingsLabel=lang("编辑器设置","Editor settings");
-    const editorSettings=button("ce-fx-settings",null,()=>{
+    const editorSettings=button("ce-fx-settings",null,async()=>{
+      const stamp=previewRequest;
+      if(!window.__ceEditor){
+        try{await loadEditor();}catch(e){report(e);return;}
+      }
+      if(!selected||stamp!==previewRequest||!window.__ceEditor)return;
       const editor=richEditor;
-      if(!editor)return;
       const box=popup(settingsLabel);
       box.onclick=e=>{
         if(e.target!==box)return;
@@ -710,48 +742,81 @@
       });
       wrap.setAttribute("role","switch");
       wrap.append(element("span","ce-fx-toggle"));
-      const row=element("label","ce-fx-grammar",lang("语法高亮","Syntax"));
-      const pick=element("select");
-      pick.setAttribute("aria-label",lang("语法高亮","Syntax"));
+      const title=lang("语法高亮","Syntax");
       const name=item=>item.id==="text"?lang("纯文本","Plain text"):item.name;
-      const detected=editor.options.find(item=>item.id===editor.detected);
-      const add=(id,label)=>{
-        const entry=element("option",null,label);
-        entry.value=id;
-        pick.append(entry);
-      };
-      add("auto",lang("自动","Auto")+" · "+name(detected));
-      for(const item of editor.options)add(item.id,name(item));
-      pick.value=editor.choice;
-      pick.onchange=()=>{
-        editor.setLanguage(pick.value);
-        modeLabel();
-        update();
-      };
-      row.append(pick);
+      const choices=window.__ceEditor.options;
+      const detected=choices.find(item=>item.id===window.__ceEditor.detect(selected));
+      const auto=lang("自动","Auto")+" · "+name(detected);
+      const pick=button("ce-fx-grammar",title,()=>showChoices(true));
+      const value=element("span");
+      pick.append(value);
+      const current=()=>editor?.choice??"auto";
+      const options=[{id:"auto",name:auto},...choices];
+      const list=element("div","ce-fx-languages");
+      list.setAttribute("role","group");
+      list.setAttribute("aria-label",title);
+      const controls=element("div");
+      const heading=box.querySelector("bdi");
+      function showChoices(open){
+        controls.hidden=open;
+        list.hidden=!open;
+        heading.textContent=open?title:settingsLabel;
+        box.setAttribute("aria-label",heading.textContent);
+        if(open){
+          for(const b of list.children)b.setAttribute("aria-pressed",String(b.dataset.language===current()));
+          list.querySelector('[aria-pressed="true"]')?.scrollIntoView({block:"nearest"});
+        }
+      }
+      for(const item of options){
+        const choice=button("",name(item),()=>{
+          if(!editor||item.id==="auto"&&file?.forced){
+            box.close();
+            if(item.id!=="auto"||file?.forced)void openFile(selected,null,item.id);
+            return;
+          }
+          editor.setLanguage(item.id);
+          modeLabel();
+          update();
+          showChoices(false);
+        });
+        choice.dataset.language=item.id;
+        list.append(choice);
+      }
       function update(){
+        value.textContent=name(options.find(item=>item.id===current()));
         reset.textContent=editor.zoom+"%";
         smaller.disabled=editor.zoom<=50;
         larger.disabled=editor.zoom>=400;
         wrap.setAttribute("aria-checked",String(editor.wrap));
       }
-      update();
-      box.append(scale,wrap,row);
+      if(editor){
+        update();
+        controls.append(scale,wrap,pick);
+      }
+      box.append(controls,list);
       const actions=element("div","ce-fx-file-actions");
       for(const action of [copyAll,viewer]){
         if(!action.hidden)actions.append(button("",action.textContent,()=>{box.close();action.click();}));
       }
-      if(actions.childElementCount)box.append(actions);
-      const done=button("ce-fx-done",lang("完成","Done"),()=>box.close());
+      if(actions.childElementCount)(editor?controls:box).append(actions);
+      const done=button("ce-fx-done",lang("完成","Done"),()=>{
+        if(editor&&!list.hidden)showChoices(false);else box.close();
+      });
       box.append(done);
+      showChoices(!editor);
     });
-    editorSettings.append(icon("settings"));
+    const suffix=element("span");
+    editorSettings.append(suffix,icon("settings"));
     editorSettings.setAttribute("aria-label",settingsLabel);
     editorSettings.setAttribute("aria-haspopup","dialog");
     editorSettings.title=settingsLabel;
     function modeLabel(){
-      editorSettings.hidden=!richEditor;
-      top.classList.toggle("ce-fx-text-tools",!!richEditor);
+      editorSettings.hidden=!selected;
+      const filename=selected&&nameOf(selected);
+      const dot=filename?.lastIndexOf(".");
+      suffix.textContent=dot>0&&dot<filename.length-1?filename.slice(dot):lang("格式","Format");
+      editorSettings.title=suffix.textContent+" · "+settingsLabel;
+      top.classList.toggle("ce-fx-text-tools",!!selected);
       switchMode.hidden=!richEditor?.md;
       if(switchMode.hidden)return;
       switchMode.textContent=richEditor.visual?lang("源码","Source"):lang("可视化","Visual");
@@ -892,7 +957,7 @@
       const text = (file.text || "").replace(/\r\n?/g, "\n");
       if(window.__ceEditor){
         const draft=drafts.get(file.workspace+"/"+selected);
-        richEditor=window.__ceEditor({parent:preview,path:selected,doc:draft?.text??text,
+        richEditor=window.__ceEditor({parent:preview,path:selected,doc:draft?.text??text,choice:file.choice,
           initial:draft?text:undefined,readonly:!file.revision||file.saving,change:track,save,label:nameOf(selected)});
         if(file.revision){editorInput=richEditor;track();}
         modeLabel();
@@ -1233,7 +1298,8 @@
       renderTree();
     }
 
-    async function openFile(path, sourceRow) {
+    async function openFile(path, sourceRow, choice="auto") {
+      const forceText=choice!=="auto";
       ++navigation;
       if(sourceRow){
         tree.querySelectorAll(".ce-fx-enter").forEach(group=>group.classList.remove("ce-fx-enter"));
@@ -1252,12 +1318,17 @@
       let result;
       try {
         const available=loadEditor().then(()=>true,()=>false);
-        result = drafts.get(workspace + "/" + path)?.file || await request(route("file", path));
+        result = drafts.get(workspace + "/" + path)?.file || await request(route("file", path)+(forceText?"&asText=1":""));
+        if(forceText&&(result.tooLarge||result.size>50*1024*1024))result={tooLarge:"text"};
         if(!result.tooLarge&&(!result.binary||result.image)){
           if(result.size>(result.image?100:50)*1024*1024)result={tooLarge:result.image?"image":"text"};
         }
         if(!result.tooLarge){
-          if(result.stream)result=await readStream(result,path);
+          if(result.stream)result=await readStream(result,path,forceText);
+          if(forceText){
+            if(result.binary||result.image)throw Error(copy.failed);
+            result={...result,choice,forced:true,revision:null};
+          }
           if(!result.image&&!result.binary&&!await available)throw Error(copy.failed);
         }
       } catch (_) {

@@ -430,8 +430,16 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     };
     const codeBox=mkScroll(document.querySelector("#root"));
     const diff=document.createElement("diffs-container");
-    document.querySelector("#root").append(diff);
-    const nested=mkScroll(diff.attachShadow({mode:"open"}));
+    const frame=document.createElement("div");
+    frame.className="overflow-auto grid [--diffs-overflow-override:visible]";
+    frame.style.cssText="--diffs-overflow-override:visible;overflow:auto;width:260px";
+    document.querySelector("#root").append(frame);
+    frame.append(diff);
+    const shadow=diff.attachShadow({mode:"open"});
+    const nested=document.createElement("code");
+    nested.style.cssText="display:block;height:80px;white-space:pre;overflow:var(--diffs-overflow-override,scroll) clip";
+    nested.innerHTML='print("A long line with more characters than can fit on the screen. <span>END</span>")';
+    shadow.append(nested);
     const custom=document.createElement("test-viewport");
     document.querySelector("#root").append(custom);
     const embedded=mkScroll(custom.attachShadow({mode:"open"}));
@@ -452,13 +460,17 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     await swipeRow(name,false);
     await swipeRow(name,true);
     assert.ok(await run(name+".scrollLeft")>30,name);
-    await run(name+".scrollLeft=1e6");
+    if(name==="nested"){
+      for(let i=0;i<6&&await run("nested.scrollLeft<nested.scrollWidth-nested.clientWidth-1");i++)
+        await swipeRow(name,true);
+      assert.ok(await run("nested.querySelector('span').getBoundingClientRect().right<=frame.getBoundingClientRect().right+1&&frame.scrollLeft===0"));
+    }else await run(name+".scrollLeft=1e6");
     await swipeRow(name,true);
     await swipeRow(name,false);
     assert.ok(await run(name+".scrollLeft<"+name+".scrollWidth-"+name+".clientWidth-30"),name);
   }
   // Let the final native fling settle before testing an independent tap.
-  await run("codeBox.remove();diff.remove();custom.remove()");
+  await run("codeBox.remove();frame.remove();custom.remove()");
   await pause(700);
   await run('const tapTrace=[];for(const kind of ["pointerdown","pointercancel","touchend","click"])document.addEventListener(kind,e=>tapTrace.push([kind,e.target.closest("button")?.title]),true)');
   const [tx,ty]=await run("[toolBox.left+12,toolBox.top+16]");

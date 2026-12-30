@@ -122,7 +122,7 @@ public final class FileBridge {
             probe.position(count);
             String mime=DeviceReader.image(probe);
             JSONObject rejected=new JSONObject();
-            if(DeviceReader.exceedsLimit(rejected,size,mime,probe))return rejected;
+            if(DeviceReader.exceedsLimit(rejected,size,mime))return rejected;
             long bytes=size;
             JSONObject info=new JSONObject().put("size",size).put("bytes",bytes).put("truncated",bytes<size);
             if(mime!=null){

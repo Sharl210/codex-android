@@ -125,6 +125,16 @@ test("single rail, visible range, active tick only and bookmark readback", async
   assert.equal(rail.dataset.selected,"25");
   assert.equal(document.querySelector(".ce-save"),null);
   dom.flushSync(()=>w.__ceOpenOutline());
+  items[1].getLabel=()=>"  ";
+  items[2].getLabel=()=>null;
+  items[3].getLabel=()=>({});
+  items[4]={id:"m4",turnKey:"t4",isLoaded:false,bookmarkId:null};
+  render(50);
+  const rowText=i=>document.querySelectorAll(".ce-outline-row")[i].textContent;
+  assert.equal(rowText(1),"第 2 条提问");
+  assert.equal(rowText(2),"第 3 条提问");
+  assert.equal(rowText(3),"第 4 条提问");
+  assert.match(rowText(4),/加载第 5 条/);
   const bookmark = document.querySelector(".ce-save");
   bookmark.click();
   await wait(22);

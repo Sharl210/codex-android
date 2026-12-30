@@ -80,12 +80,15 @@ const aliases={h:"c",cc:"cpp",hpp:"cpp",hxx:"cpp",cxx:"cpp",kts:"kt",pyw:"py",ht
   bash:"sh",yml:"yaml",mjs:"js",cjs:"js",jsx:"js",tsx:"ts",markdown:"md",mdown:"md",mkd:"md"};
 const options=Object.entries(languages).map(([id,[name]])=>({id,name}));
 const grammar=id=>id==="md"?markdown:id==="text"?[]:StreamLanguage.define(languages[id][1]);
-window.__ceEditor=({parent,path,doc,initial,readonly,change,save,label})=>{
+function detect(path){
   const ext=path.split("/").pop().split(".").pop().toLowerCase();
-  const detected=Object.hasOwn(aliases,ext)?aliases[ext]:Object.hasOwn(languages,ext)?ext:"text";
+  return Object.hasOwn(aliases,ext)?aliases[ext]:Object.hasOwn(languages,ext)?ext:"text";
+}
+window.__ceEditor=({parent,path,doc,initial,readonly,change,save,label,choice="auto"})=>{
+  const detected=detect(path);
   const syntax=new Compartment(),mode=new Compartment(),wrap=new Compartment(),lock=new Compartment();
   const access=on=>[EditorState.readOnly.of(on),EditorView.editable.of(!on)];
-  let choice="auto",language=detected,visual=language==="md",manualWrap=null,zoom=100;
+  let language=choice==="auto"?detected:choice,visual=language==="md",manualWrap=null,zoom=100;
   const wrapped=()=>manualWrap??visual;
   const wrapping=()=>wrapped()?EditorView.lineWrapping:[];
   const view=new EditorView({parent,doc,extensions:[
@@ -173,3 +176,4 @@ window.__ceEditor=({parent,path,doc,initial,readonly,change,save,label})=>{
     resume(){view.requestMeasure();},destroy(){listeners.abort();cancelAnimationFrame(frame);view.destroy();}
   };
 };
+Object.assign(window.__ceEditor,{options,detect});

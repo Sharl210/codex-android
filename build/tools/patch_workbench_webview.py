@@ -427,8 +427,9 @@ def patch_asset(name, original):
             for before, after in [
                 (b'(nk||nP)&&(0,r.jsx)(rA,{bookmarkKey:p,enabled:nk&&(eF||null!=rI)',
                  b'(nk||nP||window.__CE_WORKBENCH_ENABLED__)&&(0,r.jsx)(rA,{bookmarkKey:p,enabled:window.__CE_WORKBENCH_ENABLED__||nk&&(eF||null!=rI)'),
-                (b'showDefaultRail:nk,supportsSparseThreadNavigation:tp',
-                 b'showDefaultRail:nk||window.__CE_WORKBENCH_ENABLED__,supportsSparseThreadNavigation:tp'),
+                # Paginated threads expose turn positions even without the desktop timeline.
+                (b'showDefaultRail:nk,supportsSparseThreadNavigation:tp,threadHistoryMode:tc',
+                 b'showDefaultRail:nk||window.__CE_WORKBENCH_ENABLED__,supportsSparseThreadNavigation:tp||window.__CE_WORKBENCH_ENABLED__&&!eK&&"paginated"===tc,threadHistoryMode:tc'),
                 (b'aJ({...t,isConversationHistoryComplete:eF})})(e8)',
                  b'aJ({...t,isConversationHistoryComplete:eF||window.__CE_WORKBENCH_ENABLED__})})(e8)'),
                 (b'function rS(e){let t,n,a,i,l,o,u,d,h=(0,s.c)(20)',

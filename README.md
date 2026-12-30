@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.59.md">本次更新</a>
+    <a href="docs/releases/v26.51215.60.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -60,7 +60,13 @@
 
 </details>
 
-## ✨ v26.51215.59
+## ✨ v26.51215.60
+
+- **文件格式**　预览右上角常驻后缀按钮。即使文件被识别为二进制，也能选纯文本、C 或 Markdown 查看。语言列表跟随应用主题。
+- **对话目录**　点顶部标题即可浏览和搜索早期提问，管理书签并跳回原文。修复空白提问导致页面报错的问题。
+- **差异视图**　左右滑动查看完整长行，行号留在左边。减少刚进入对话时的界面重置。
+
+## v26.51215.59
 
 - **编辑器设置**　双指缩放正文，或点文件名旁的调节图标，开关自动换行、调整字号、选择语法高亮。默认按后缀识别，手动选 Markdown 后也能直接编辑排版好的正文。
 - **文件大小**　文本支持打开和编辑到 50 MB，图片支持预览到 100 MB。超过上限时会显示具体原因，二进制文件单独提示。

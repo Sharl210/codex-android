@@ -148,15 +148,9 @@ public final class DeviceReader {
         return null;
     }
 
-    public static boolean exceedsLimit(JSONObject result,long size,String mime,ByteBuffer header)throws Exception{
+    public static boolean exceedsLimit(JSONObject result,long size,String mime)throws Exception{
         if(size<=(mime==null?PREVIEW:IMAGE_LIMIT))return false;
         result.put("size",size);
-        if(mime==null&&header.position()>=2&&header.getShort(0)!=(short)0xfffe&&header.getShort(0)!=(short)0xfeff){
-            for(int n=0;n<Math.min(12,header.position());n++)if(header.get(n)==0){
-                result.put("binary",true);
-                return true;
-            }
-        }
         result.put("tooLarge",mime==null?"text":"image");
         return true;
     }
@@ -170,7 +164,7 @@ public final class DeviceReader {
             ByteBuffer data=ByteBuffer.allocate(65536);
             while(data.position()<12&&input.read(data)>0){}
             String mime=image(data);
-            if(exceedsLimit(result,size,mime,data)){
+            if(exceedsLimit(result,size,mime)){
                 System.out.println(result.toString());
                 return;
             }

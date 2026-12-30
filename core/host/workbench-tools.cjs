@@ -14,23 +14,51 @@ function textEncoding(bytes){
   return "utf-8";
 }
 
-function decodePreview(bytes,path){
-  const encoding=textEncoding(bytes);
+function decodePreview(bytes,path,force=false){
+  const named=/\.(?:md|markdown|mdown|mkd|txt|log|csv|json|xml|html?|py|c|h|cpp|hpp|cs|css|java|js|ts|rs|go|sh|yaml|yml)$/i.test(path);
+  let encoding=textEncoding(bytes);
+  // A regular pattern of zero high bytes can identify UTF-16 without a BOM.
+  if(encoding==="utf-8"&&bytes.length%2===0&&bytes.length>=6&&bytes.includes(0)){
+    let even=0,odd=0;
+    for(let i=0;i<Math.min(bytes.length,8192);i+=2){
+      if(bytes[i]===0)even++;
+      if(bytes[i+1]===0)odd++;
+    }
+    if(Math.max(even,odd)>=3&&Math.max(even,odd)>8*Math.min(even,odd))
+      encoding=odd>even?"utf-16le":"utf-16be";
+  }
+  const inferred=encoding!==textEncoding(bytes);
   const binary={binary:true,text:""};
-  const named=/\.(?:md|markdown|txt|log|csv|json|xml|html|py|c|cpp|java|js|ts|rs|go|sh|yaml|yml)$/i.test(path);
-  let text;
+  let text,lossy=false;
   try{
     text=new TextDecoder(encoding,{fatal:true}).decode(bytes);
   }catch{
-    if(!named||encoding!=="utf-8"||bytes.includes(0))return binary;
-    try{
-      text=new TextDecoder("gb18030",{fatal:true}).decode(bytes);
-      if(!/[\u3400-\u9fff]/.test(text)||/[\x00-\x08\x0e-\x1a\x1c-\x1f]/.test(text))return binary;
-      return {text,encoding:"gb18030",binary:false};
-    }catch{return binary;}
+    if(named&&encoding==="utf-8"&&!bytes.includes(0)){
+      try{
+        const gb=new TextDecoder("gb18030",{fatal:true}).decode(bytes);
+        if(/[\u3400-\u9fff]/.test(gb)&&!/[\x00-\x08\x0e-\x1a\x1c-\x1f]/.test(gb))
+          return {text:gb,encoding:"gb18030",binary:false,readOnly:true};
+      }catch{}
+    }
+    if(!named&&!force)return binary;
+    text=new TextDecoder(encoding).decode(bytes);
+    lossy=true;
   }
-  if(text.includes("\0")||(!named&&/[\x01-\x08\x0e-\x1a\x1c-\x1f]/.test(text)))return binary;
-  return {text,binary:false,encoding};
+  if(lossy||text.includes("\0")||/[\x01-\x08\x0e-\x1a\x1c-\x1f]/.test(text)){
+    if(!force){
+      if(!named)return binary;
+      let bad=0;
+      const limit=Math.max(1,Math.floor(text.length/100));
+      for(const match of text.matchAll(/[\x00-\x08\x0e-\x1a\x1c-\x1f\ufffd]/g))
+        if(++bad>limit)return binary;
+      if(!/[^\x00-\x1f\ufffd\s]/.test(text))return binary;
+    }
+    if(text.includes("\0")){
+      text=text.replaceAll("\0","␀");
+      lossy=true;
+    }
+  }
+  return {text,binary:false,encoding,readOnly:inferred||lossy};
 }
 const HAS_FD_PATHS = process.platform === "linux" || process.platform === "android";
 const DIR_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_DIRECTORY || 0) | (fs.constants.O_NOFOLLOW || 0);
@@ -230,18 +258,15 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace, readOnly = fal
     });
   }
 
-  async function readFile(relativePath) {
+  async function readFile(relativePath,forceText=false) {
     return withEntry(relativePath, "file", async (_absolute, handle, displayPath) => {
       const stat = await handle.stat();
       // Probe before allocating a text buffer. Image bytes travel on the streaming route.
       const header=Buffer.allocUnsafe(12);
       const probe=await handle.read(header,0,header.length,0);
-      const image=imageType(header.subarray(0,probe.bytesRead));
+      const image=forceText?null:imageType(header.subarray(0,probe.bytesRead));
       if(stat.size>(image?MAX_IMAGE_BYTES:MAX_PREVIEW_BYTES)){
-        const bytes=header.subarray(0,probe.bytesRead);
-        const binary=!image&&textEncoding(bytes)==="utf-8"&&bytes.includes(0);
-        return {path:displayPath,size:stat.size,workspace:getWorkspace(),revision:null,binary,
-          tooLarge:binary?undefined:image?"image":"text"};
+        return {path:displayPath,size:stat.size,workspace:getWorkspace(),revision:null,tooLarge:image?"image":"text"};
       }
       if (image) return {path:displayPath, image, binary:true, size:stat.size, workspace:getWorkspace()};
       const sample = Buffer.allocUnsafe(Math.min(stat.size,MAX_PREVIEW_BYTES) + 1);
@@ -253,9 +278,9 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace, readOnly = fal
       }
       if(length!==stat.size)throw error(409,"File changed.");
       const preview=sample.subarray(0,length);
-      const decoded=decodePreview(preview,displayPath);
+      const decoded=decodePreview(preview,displayPath,forceText);
       return {path:displayPath,...decoded,size:length,truncated:false,workspace:getWorkspace(),
-        revision:readOnly||decoded.binary||decoded.encoding==="gb18030"?null:digest(preview)};
+        revision:readOnly||decoded.binary||decoded.readOnly?null:digest(preview)};
     });
   }
 

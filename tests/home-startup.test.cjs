@@ -20,7 +20,7 @@ function setup(status = "Uninitialized") {
     window,idleCallback,cb => (timer=cb),() => { timer=null; });
   window.__ceStartHomeFlags(client);
   return {
-    calls, switchAccount() { userID = "two"; },
+    calls, window, switchAccount() { userID = "two"; },
     interactive() { window.dispatchEvent(new Event("ce:interactive")); },
     elapsed() { timer?.(); }, idle() { const cb=idle; idle=null; cb?.(); }
   };
@@ -34,6 +34,25 @@ test("home uses local flags, then refreshes once when the editor is interactive 
   s.idle();
   s.interactive(); s.elapsed(); s.idle();
   assert.deepEqual(s.calls,[{disableBackgroundCacheRefresh:true},"network"]);
+});
+
+test("home flag refresh waits for a return from an active conversation", t=>{
+  const s=setup();
+  const root={dataset:{ceActiveThread:"chat"}};
+  s.window.document={getElementById:()=>root};
+  let update,closed=false;
+  global.MutationObserver=class{
+    constructor(callback){update=callback;}
+    observe(el){assert.equal(el,root);}
+    disconnect(){closed=true;}
+  };
+  t.after(()=>{delete global.MutationObserver;});
+  s.interactive();s.idle();
+  root.dataset.ceActiveThread="next";update();s.idle();
+  assert.equal(s.calls.length,1);
+  root.dataset.ceActiveThread="";update();s.idle();
+  assert.ok(closed);
+  assert.equal(s.calls.at(-1),"network");
 });
 
 test("a late initial refresh cannot run for a switched account or reinitialize a ready client", () => {

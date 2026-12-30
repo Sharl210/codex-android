@@ -23,7 +23,8 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
         if(!live)return;
         if(!data.scope)throw Error();
         const k="ce.marks."+data.scope+"."+thread;
-        updateMarks(JSON.parse(localStorage.getItem(k)||"{}"));
+        const saved=JSON.parse(localStorage.getItem(k)||"{}");
+        updateMarks(saved && typeof saved==="object" && !Array.isArray(saved)?saved:{});
         setScope(data.scope);
       }catch{if(live&&!unavailable)setUnavailable(true);}finally{clearTimeout(timeout);}
     };
@@ -139,11 +140,21 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
   },[items,history]);
   const searching=scan && !history;
   const incomplete=scan && history && (history.failed || items.some(i=>i.isLoaded===false && !full.has(i.id)));
-  const text=item=>full.get(item.id) ?? item.getLabel() ?? "";
+  const text=item=>{
+    // Virtual turns and attachment-only messages can both have an empty label.
+    const value=full.get(item.id) ?? item.getLabel?.();
+    return typeof value==="string"?value.trim():"";
+  };
   const excerpt=item=>{
     const value=text(item);
-    const at=value.toLocaleLowerCase().indexOf(term);
-    return term && at>22 ? "…"+value.slice(at-18,at+100) : (value.trim() || label(item)).slice(0,160);
+    if(!value){
+      const number=index.get(item.id)+1;
+      return item.isLoaded===false && !full.has(item.id) && item.previewState!=="unavailable"
+        ? tr("正在加载第 "+number+" 条提问…","Loading question "+number+"…")
+        : tr("第 "+number+" 条提问","Question "+number);
+    }
+    const at=term?value.toLocaleLowerCase().indexOf(term):-1;
+    return at>22 ? "…"+value.slice(at-18,at+100) : value.slice(0,160);
   };
   const preview=view?.id!=null?items[index.get(view.id)]:null;
   const ready=item=>item.bookmarkId!=null || (!("bookmarkId" in item) && item.isLoaded!==false && !!item.id);
@@ -162,7 +173,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
     setNotice("");
     if(!ready(item)||!canSave){
       queue({id:item.id,turn:item.turnKey,value});
-      if(!ready(item))Promise.resolve(onPreviewItem?.(item)).catch(()=>{queue(null);setNotice(tr("载入失败，请重试","Unable to load. Retry."));});
+      if(!ready(item))Promise.resolve().then(()=>onPreviewItem?.(item)).catch(()=>{queue(null);setNotice(tr("载入失败，请重试","Unable to load. Retry."));});
       return;
     }
     const id=idFor(item);
@@ -286,7 +297,7 @@ function CeOutline({thread,items,scroll,hold,onBookmarkChange,onRevealItem,onPre
       for (const {target,isIntersecting} of entries) if (isIntersecting) {
         const item=items[index.get(target.dataset.preview)];
         observer.unobserve(target);
-        if (item && !ready(item) && item.previewState!=="unavailable") Promise.resolve(onPreviewItem(item)).catch(()=>setNotice(tr("无法加载提问","Cannot load message")));
+        if (item && !ready(item) && item.previewState!=="unavailable") Promise.resolve().then(()=>onPreviewItem(item)).catch(()=>setNotice(tr("无法加载提问","Cannot load message")));
       }
     });
     for (const el of panel.current?.querySelectorAll("[data-preview]") || []) observer.observe(el);
