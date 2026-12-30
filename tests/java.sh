@@ -11,7 +11,7 @@ export CE_TEST_CP="$out:$out/json.jar:tools/android.jar:$out/deps/*"
 cat > "$out/BuildConfig.java" <<'EOF'
 package com.ce.ide;
 public final class BuildConfig {
- public static final String OAUTH_SCHEME="codex", CORE_VERSION="26.51218.51550";
+ public static final String OAUTH_SCHEME="codex", CORE_VERSION="26.51218.102019";
  public static final boolean DEBUG=false;
  public static final int PORT=443, MIN_API=28;
 }

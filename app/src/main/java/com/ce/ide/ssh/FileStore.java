@@ -27,8 +27,11 @@ final class FileStore implements AutoCloseable {
                 Thread.sleep(250);
             }
             if(items==null)throw new IOException("项目列表尚未就绪");
-            for(int i=0;i<items.length();i++)if(root.equals(items.getJSONObject(i).getString("path")))
-                return new FileStore(Paths.get(root),null,progress);
+            for(int i=0;i<items.length();i++){
+                JSONObject row=items.getJSONObject(i);
+                if(root.equals(row.getString("path"))&&!row.optBoolean("unavailable")&&!row.optBoolean("readOnly"))
+                    return new FileStore(Paths.get(root),null,progress);
+            }
             throw new IOException("项目不可用，请重新选择");
         }
         JSONObject session=new JSONObject().put("op","tree").put("host",req.getString("host")).put("identity",req.getString("identity"));

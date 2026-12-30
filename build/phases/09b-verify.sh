@@ -39,6 +39,7 @@ workbench_sources = {
     "web/__ce_workbench.css": "assets/web/__ce_workbench.css",
     "web/__ce_automations.css": "assets/web/__ce_automations.css",
     "web/__ce_plugins_catalog.json": "assets/web/__ce_plugins_catalog.json",
+    "core/host/app-data-worker.js": "assets/runtime/host/app-data-worker.js",
     **{
         f"core/host/{name}": runtime_prefix + "host/" + name
         for name in ("codex-serve.cjs", "workbench-agents.cjs", "workbench-sessions.cjs", "workbench-tools.cjs", "workbench-automations.cjs", "automation-mcp.cjs", "terminal.cjs", "sandbox.cjs", "browser-host.cjs", "chromium.cjs", "chromium-transport.cjs", "vendor/ws/lib/websocket.js", "process-monitor.cjs", "tool-host.cjs")
@@ -61,6 +62,7 @@ required = [
     "assets/runtime/host/vscode-shim.cjs",
     "assets/runtime/host/codex-theme.css",
     "assets/runtime/host/extension.js",
+    "assets/runtime/host/app-data-worker.js",
     "assets/runtime/host/webview/index.html",
     "assets/runtime/host/webview-index.json",
     "assets/runtime/certs/ca-certificates.crt",
@@ -181,7 +183,7 @@ with zipfile.ZipFile(apk, "r") as z:
         sys.exit("[verify] FAIL WebView index is missing index.html")
     with z.open(pak_info) as pak:
         for asset, markers in {
-            "assets/async/386956.b1e3a67d77.js": [b"window.__ceNavigate", b"data-ce-active-thread", b"window.__ceAttachFile",
+            "assets/async/386956.dc95d7ae7a.js": [b"window.__ceNavigate", b"data-ce-active-thread", b"window.__ceAttachFile",
                 b"window.__ceSideRequest", b"window.__ceSourceSettings", b"window.__ceSetTitle", b"window.__ceNativeSide",
                 b"CeMenuPortal", b"CeAndroidSide", b"LocalConversationSideChatTab", b"CeTaskPortal", b"ceLevels", b"ceManualConfirm", b"__ceThreadRunning"],
             "assets/async/43646.9a5b669128.js": [b"__ceTaskTurn", b"ceEditItem(no,"],
@@ -190,7 +192,7 @@ with zipfile.ZipFile(apk, "r") as z:
             "assets/async/698949.170a0fd763.js": [b"__ceExtendMenu"],
             "assets/async/431217.5f0c096d93.js": [b"ceRecovery.__ceRecoverFork", b"ceOriginalTail", b"Edit still running"],
             "assets/async/563505.09ba0b9fb4.js": [b"!!window.__CE_HOST_LOCALE__"],
-            "assets/async/118137.43a4ef2945.js": [b"__ceStartHomeFlags", b"CeTaskPicker", b"onSelectServiceTier:speed", b"if(ceManual)return"],
+            "assets/async/118137.be7833a5e0.js": [b"__ceStartHomeFlags", b"CeTaskPicker", b"onSelectServiceTier:speed", b"if(ceManual)return"],
             "assets/async/414724.075ac7fbda.js": [b"ceBindPasteFile", b"CeUsage", b'id:"pick-photos"', b'id:"pick-local-files"'],
             "assets/async/464700.bf396f744a.js": [b"ceManualConfirm"],
             "assets/async/143703.2fa8bae4ad.js": [b'checked:S.has("persistent"),disabled:N', b"__ceAppearanceRows"],
@@ -198,7 +200,7 @@ with zipfile.ZipFile(apk, "r") as z:
             "assets/async/237775.9484e01d50.js": [b"persistentEntry:m"],
             "assets/async/759087.afcfe3ad43.js": [b'case"appearance":return{visible:!0'],
             "assets/async/210724.31be726c49.js": [b"CeMenuLevel"],
-            "assets/async/276539.5a85d749a3.js": [b"window.__ceToggleOutline", b"CeOutline", b"__ceOpenOutline", b"__ceSubmitEdit", b"ceSplitEdit(e.onEditLastTurnMessage"],
+            "assets/async/276539.e5beed7c8c.js": [b"window.__ceToggleOutline", b"CeOutline", b"__ceOpenOutline", b"__ceSubmitEdit", b"ceSplitEdit(e.onEditLastTurnMessage"],
             "assets/async/408433.c8e71e99b5.js": [b"window.__ceToggleOutline"],
         }.items():
             offset, size, compressed, *_ = pak_index[asset]

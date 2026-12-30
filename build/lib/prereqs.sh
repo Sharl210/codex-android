@@ -15,6 +15,7 @@ check_tools() {
 
     [ -f "$HOST_SRC_DIR/codex-serve.cjs" ]     || die "Codex host server not found: $HOST_SRC_DIR/codex-serve.cjs"
     [ -f "$HOST_SRC_DIR/extension.js" ]        || die "Official OpenAI extension.js not found: $HOST_SRC_DIR/extension.js"
+    [ -f "$HOST_SRC_DIR/app-data-worker.js" ]  || die "Official OpenAI app-data-worker.js not found: $HOST_SRC_DIR/app-data-worker.js"
     [ -f "$HOST_SRC_DIR/webview/index.html" ]  || die "Official OpenAI webview/index.html not found: $HOST_SRC_DIR/webview/index.html"
     [ -f "$HOST_SRC_DIR/webview-index.json" ]  || die "webview-index.json not found: $HOST_SRC_DIR/webview-index.json"
     [ -d "$SKILLS_SRC_DIR" ]                   || die "Bundled skills directory not found: $SKILLS_SRC_DIR"
@@ -50,19 +51,19 @@ check_tools() {
     if [ -n "${CE_RUNTIME_CANDIDATE:-}" ]; then
         local file
         for file in codex-core.tar.gz codex-core.tar.gz.sha256 webview-bundle.pak webview-bundle.pak.sha256 \
-                host/extension.js host/package.json host/webview-index.json host/webview/index.html host/LICENSE.md; do
+                host/extension.js host/package.json host/webview-index.json host/webview/index.html host/LICENSE.md host/app-data-worker.js; do
             [ -f "$CE_RUNTIME_CANDIDATE/$file" ] || die "candidate is missing $file"
         done
         "$PYTHON_BIN" - "$CE_RUNTIME_CANDIDATE/host/package.json" <<'PY' || die "unexpected extension in candidate"
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as f:
     package = json.load(f)
-if (package["publisher"], package["name"], package["version"]) != ("openai", "chatgpt", "26.51218.51550"):
+if (package["publisher"], package["name"], package["version"]) != ("openai", "chatgpt", "26.51218.102019"):
     sys.exit("unexpected Marketplace package identity")
 PY
-        CORE_VERSION=26.51218.51550
-        VERSION_CODE=265121547
-        VERSION_NAME=26.51215.47
+        CORE_VERSION=26.51218.102019
+        VERSION_CODE=265121548
+        VERSION_NAME=26.51215.48
         export CORE_VERSION VERSION_CODE VERSION_NAME
     fi
 }

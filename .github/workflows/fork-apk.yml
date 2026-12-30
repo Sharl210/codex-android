@@ -80,7 +80,7 @@ jobs:
             --pattern codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz \
             --dir "$staging/downloads"
           curl --fail --location --retry 3 \
-            'https://openai.gallerycdn.vsassets.io/extensions/openai/chatgpt/26.51218.51550/1797992780646/Microsoft.VisualStudio.Services.VSIXPackage' \
+            'https://openai.gallerycdn.vsassets.io/extensions/openai/chatgpt/26.51218.102019/1798476067844/Microsoft.VisualStudio.Services.VSIXPackage' \
             --output "$staging/downloads/extension-edge.vsix"
           python3 build/tools/stage_runtime_upgrade.py --downloads "$staging/downloads" \
             --baseline core/codex-core.tar.gz --output "$staging/staged"

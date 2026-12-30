@@ -9,7 +9,7 @@ import patch_mobile_controls as mobile
 
 
 HISTORY_BUTTONS = {
-    "assets/async/276539.5a85d749a3.js": b'"aria-label":W,children:[w,b]',
+    "assets/async/276539.e5beed7c8c.js": b'"aria-label":W,children:[w,b]',
     "assets/async/408433.c8e71e99b5.js": b'"aria-label":R,children:[y,w]',
 }
 MANAGER_ASSET = "assets/async/431217.5f0c096d93.js"
@@ -25,7 +25,7 @@ def patch_locale(data):
     return data.replace(anchor, b'O?.get("enable_i18n",!!window.__CE_HOST_LOCALE__)??!!window.__CE_HOST_LOCALE__', 1)
 
 
-WORKBENCH_ASSETS = (HOME_LOCALE, READ_ASSET, "assets/async/386956.b1e3a67d77.js", HEADER_ASSET, MANAGER_ASSET, task_picker.ASSET, *HISTORY_BUTTONS, *mobile.ASSETS)
+WORKBENCH_ASSETS = (HOME_LOCALE, READ_ASSET, "assets/async/386956.dc95d7ae7a.js", HEADER_ASSET, MANAGER_ASSET, task_picker.ASSET, *HISTORY_BUTTONS, *mobile.ASSETS)
 
 # Keep recovery inside the manager's fork transaction. This way the manager still
 # registers the new thread, establishes its streams and inherits the parent's tier.
@@ -359,12 +359,12 @@ def patch_asset(name, original):
                  b'(nk||nP||window.__CE_WORKBENCH_ENABLED__)&&(0,r.jsx)(rA,{bookmarkKey:p,enabled:window.__CE_WORKBENCH_ENABLED__||nk&&(eF||null!=rI)'),
                 (b'showDefaultRail:nk,supportsSparseThreadNavigation:tp',
                  b'showDefaultRail:nk||window.__CE_WORKBENCH_ENABLED__,supportsSparseThreadNavigation:tp'),
-                (b'i1({...t,isConversationHistoryComplete:eF})})(e8)',
-                 b'i1({...t,isConversationHistoryComplete:eF||window.__CE_WORKBENCH_ENABLED__})})(e8)'),
-                (b'function rS(e){let t,n,i,a,l,o,u,d,h=(0,s.c)(20)',
+                (b'aJ({...t,isConversationHistoryComplete:eF})})(e8)',
+                 b'aJ({...t,isConversationHistoryComplete:eF||window.__CE_WORKBENCH_ENABLED__})})(e8)'),
+                (b'function rS(e){let t,n,a,i,l,o,u,d,h=(0,s.c)(20)',
                  (Path(__file__).resolve().parents[2] / "web/__ce_outline.js").read_bytes() +
-                 b'function rS(e){let t,n,i,a,l,o,u,d,h=(0,s.c)(20)'),
-                (b'rS,{...i,getItems:a,onBookmarkChange:l}', b'rS,{...i,thread:t,getItems:a,onBookmarkChange:l}'),
+                 b'function rS(e){let t,n,a,i,l,o,u,d,h=(0,s.c)(20)'),
+                (b'rS,{...a,getItems:i,onBookmarkChange:l}', b'rS,{...a,thread:t,getItems:i,onBookmarkChange:l}'),
                 (b'return w.length<4?null:(h[16]!==rb',
                  b'if(window.__CE_WORKBENCH_ENABLED__&&e.thread)return (0,r.jsx)(CeOutline,{...t,items:w,scroll:f,hold:g},e.thread);'
                  b'return w.length<4?null:(h[16]!==rb'),

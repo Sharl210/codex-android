@@ -2,16 +2,17 @@
 import hashlib, re, struct, subprocess, sys, zipfile, zlib
 from pathlib import Path
 
-URL = 'https://storage.googleapis.com/chromium-browser-snapshots/Android_Arm64/1782116/chrome-android.zip'
-SHA = 'c9d623b417f1fb31a17609a6f083ed11f077d8c32dffa0cbb0cfad2f19aa9a22'
+URL = 'https://storage.googleapis.com/chromium-browser-snapshots/Android_Arm64/1784081/chrome-android.zip'
+SHA = '5abef36c4a09181f4ccd8600378f03b51d22374d9697a16438f1f4a54ea1a517'
 X64 = 'cca61672aae582d64e0aab97d1021815f86fd4195ef473981904f8d5e60297ab'
 
 def fetch(dest):
     if dest.is_file() and hashlib.sha256(dest.read_bytes()).hexdigest() == SHA:
         return
-    result = subprocess.check_output(['curl','-fsSL','--retry','4','--range','170630877-288210072',URL])
-    if result.startswith(b'PK') and len(result)==450424699:
-        result=result[170630877:288210073]
+    start, end = 170531352, 288015381
+    result = subprocess.check_output(['curl','-fsSL','--retry','4','--range',f'{start}-{end}',URL])
+    if result.startswith(b'PK') and len(result)==450050044:
+        result=result[start:end+1]
     name, extra = struct.unpack_from('<HH', result, 26)
     assert result[30:30+name] == b'chrome-android/apks/ContentShell.apk'
     apk = zlib.decompress(result[30+name+extra:], -15)

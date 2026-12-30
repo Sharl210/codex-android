@@ -1,6 +1,6 @@
 """Expose the pinned webview's controlled model picker to a task form."""
 
-ASSET = "assets/async/118137.43a4ef2945.js"
+ASSET = "assets/async/118137.be7833a5e0.js"
 EXPORT = b'AKdv(e,t,n){n.d(t,{M:()=>e2});'
 SCOPE = b'var r=n("Kkz8"),i=n("tB0X"),a=n("zFPc"),o=n("RqCy"),s=n("iRMi"),l=n("QBk8"),d=n("mF7k"),c=n("fo2r"),u=n("blRf"),p=n("xS3h"),h=n("AMYo"),f=n("PsLZ"),g=n("vuOj"),m=n("Wm8S"),v=n("tUnq"),y=n("q7pe"),b=n("StMt"),_=n("E8Sp"),w=n("Biv6"),I=n("TDcV"),S=n("Ietk"),k=n("CLax"),x=n("SPnB"),C=n("FHB0"),E=n("o7Xo"),A=n("iniR"),P=n("CPwi"),T=n("ZY6E");'
 ROUTE = b'children:[ek,ex]}),eE[60]'

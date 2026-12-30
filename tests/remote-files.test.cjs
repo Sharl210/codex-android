@@ -27,6 +27,8 @@ function view(t,extra,projects,targets=hosts) {
   };
   const api=w.__ceCreateFileExplorer({container:ui.querySelector("main"),request:async(url,body)=>{
     traces.push([url,body]);
+    if(/workspace=%2F(?:&|$)/.test(url)&&url.startsWith("files?"))return {entries:[{name:"system.txt",path:"system.txt",type:"file"},{name:"etc",path:"etc",type:"directory"}]};
+    if(/workspace=%2F(?:&|$)/.test(url)&&url.startsWith("file?"))return {text:"root preview",revision:null,workspace:"/"};
     if(url.startsWith("files?"))return {entries:url.endsWith("=srv")?
         [{name:"app.js",path:"srv/app.js",type:"file"}]:[{name:"srv",path:"srv",type:"directory"}]};
     if(url.startsWith("file?"))return {text:"local",revision:"local",workspace:"/local"};
@@ -51,6 +53,33 @@ test("file locations keep the device and Linux ahead of SSH in every workspace",
     assert.equal(location.textContent,label);
     if(id)assert.equal(calls.filter(r=>r.op==="home").at(-1).host,id);
   }
+});
+
+test("device locations expose shared storage and a read-only root with preview only",async t=>{
+  const projects=async()=>({items:[
+    {path:"/storage/emulated/0",kind:"shared"},
+    {path:"/",kind:"root",readOnly:true},
+    {path:"/data/user/0/com.ce.ide",kind:"data"}
+  ]});
+  const {api,ui,traces}=view(t,null,projects);
+  await api.refresh();
+  ui.querySelector(".ce-fx-crumb").click();await tick();
+  const menu=[...ui.querySelectorAll(".ce-fx-menu button")];
+  assert.deepEqual(menu.map(row=>row.firstChild.textContent),["内部存储","根目录","应用内部数据"]);
+  assert.match(menu[1].textContent,/只读/);
+  menu[1].click();await tick();
+  assert.equal(ui.querySelector(".ce-fx-crumb bdi").textContent,"根目录");
+  const file=ui.querySelector(".ce-fx-row");
+  assert.ok(file);
+  file.dispatchEvent(new ui.defaultView.MouseEvent("contextmenu",{bubbles:true}));
+  const actions=ui.querySelector("dialog");
+  assert.ok(actions);
+  assert.doesNotMatch(actions.textContent,/保存|删除|导入|导出/);
+  actions.close();
+  file.click();await tick();
+  assert.match(ui.querySelector(".ce-fx-preview").textContent,/root preview/);
+  assert.equal(ui.querySelector(".ce-fx-edit").hidden,true);
+  assert.ok(traces.some(([url])=>url.includes("workspace=%2F")));
 });
 
 test("same path on two hosts: preserve separate drafts and never use a local viewer or save route",async t=>{

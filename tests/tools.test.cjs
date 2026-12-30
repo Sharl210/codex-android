@@ -6,6 +6,22 @@ const path=require("node:path");
 const {randomUUID}=require("node:crypto");
 const {createToolHost,configure,reloader}=require("../core/host/tool-host.cjs");
 const {monitor}=require("../core/host/process-monitor.cjs");
+const {createWorkbenchTools}=require("../core/host/workbench-tools.cjs");
+
+test("read-only file roots can preview entries but reject writes",async t=>{
+  const dir=await fs.promises.mkdtemp(path.join(require("node:os").tmpdir(),"ce-read-only-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  await fs.promises.writeFile(path.join(dir,"root.txt"),"preview");
+  const tools=createWorkbenchTools({getWorkspace:()=>dir,isAllowedWorkspace:real=>real===dir,
+    readOnly:true,isAllowedEntry:entry=>!entry.startsWith(path.join(dir,"blocked"))});
+  const listing=await tools.listFiles("");
+  assert.deepEqual(listing.entries.map(entry=>entry.name),["root.txt"]);
+  const file=await tools.readFile("root.txt");
+  assert.equal(file.text,"preview");
+  assert.equal(file.revision,null);
+  await assert.rejects(tools.saveFile({workspace:dir,path:"root.txt",text:"changed",revision:"unused"}),/read-only/);
+  assert.equal(await fs.promises.readFile(path.join(dir,"root.txt"),"utf8"),"preview");
+});
 test("config changes only the two exact managed commands and preserves other definitions",()=>{
   const cfg={node:"/ce/node",extensionDir:"/ce/host",port:19991};
   const original='[mcp_servers.android_terminal]\ncommand = "/ce/node"\nargs = ['+JSON.stringify(path.join(cfg.extensionDir,"terminal.cjs"))+', "--mcp"]\n';

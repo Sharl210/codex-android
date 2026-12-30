@@ -13,7 +13,7 @@ done
 cp -r "$HOST_SRC_DIR/." "$RT/host/"
 if [ -n "${CE_RUNTIME_CANDIDATE:-}" ]; then
     candidate_host="$CE_RUNTIME_CANDIDATE/host"
-    cp -f "$candidate_host/"{extension.js,package.json,webview-index.json,LICENSE.md} "$RT/host/"
+    cp -f "$candidate_host/"{extension.js,package.json,webview-index.json,LICENSE.md,app-data-worker.js} "$RT/host/"
     for subdir in resources webview; do
         if [ -d "$candidate_host/$subdir" ]; then
             mkdir -p "$RT/host/$subdir"

@@ -17,11 +17,11 @@ from patch_workbench_webview import WORKBENCH_ASSETS, patch_asset
 
 
 CLI_VERSION = "0.180.0"
-EXTENSION_VERSION = "26.51218.51550"
+EXTENSION_VERSION = "26.51218.102019"
 CLI_RELEASE = "https://github.com/openai/codex/releases/tag/rust-v0.180.0"
 EXTENSION_SOURCE = (
     "https://openai.gallerycdn.vsassets.io/extensions/openai/chatgpt/"
-    "26.51218.51550/1797992780646/Microsoft.VisualStudio.Services.VSIXPackage"
+    "26.51218.102019/1798476067844/Microsoft.VisualStudio.Services.VSIXPackage"
 )
 PINNED_INPUTS = {
     "codex-aarch64-unknown-linux-musl.tar.gz": (
@@ -30,7 +30,7 @@ PINNED_INPUTS = {
     "codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz": (
         "e8bf862489d767f387807ddfd3b1c2c5fd51ecfba38d9fc432a35c83b92590e8"
     ),
-    "extension-edge.vsix": "c0c2125f7abd46d999e68db5019f44e3c76b9c531a26e61003b2543d5aacde84",
+    "extension-edge.vsix": "67c0d271296f44d80b39cd07f2a27174aad992f032b61c5416de7484bb7298c7",
 }
 PATCHED_DIGESTS = {
     "codex.elf": "e45203265bd316bc09cee188a45fbcb73c16237d8b9709b30711a2faed555b7e",
@@ -157,6 +157,7 @@ def stage_extension(vsix, target):
             (f"extension/{main.as_posix()}", "extension.js"),
             ("extension/package.json", "package.json"),
             ("extension/LICENSE.md", "LICENSE.md"),
+            ("extension/app-data-worker.js", "app-data-worker.js"),
             ("extension/webview/index.html", "webview/index.html"),
         ):
             put_bytes(host / staged, archive.read(original))
@@ -227,7 +228,7 @@ def main():
             digest = sha256(staged / artifact)
             put_bytes(staged / (artifact + ".sha256"), f"{digest}  {artifact}\n".encode("ascii"))
             artifacts[artifact] = digest
-        for artifact in ("extension.js", "package.json", "LICENSE.md", "webview/index.html", "webview-index.json"):
+        for artifact in ("extension.js", "package.json", "LICENSE.md", "app-data-worker.js", "webview/index.html", "webview-index.json"):
             artifacts[f"host/{artifact}"] = sha256(staged / "host" / artifact)
         put_json(staged / "versions.json", {
             "cliVersion": CLI_VERSION,

@@ -362,18 +362,18 @@ CHANGES = {
            throw err
          }}catch(e){throw e}"""),
     ],
-    "assets/async/276539.5a85d749a3.js": [
-        (b'a=async(e,t,...n)=>{let[r,,,s]=n,i={hostId:d,threadId:c};',
-         b'a=async(e,t,...n)=>{let[r,ceEdit,,s]=n,i={hostId:d,threadId:c};const ceSubmit=async()=>{'),
-        (b'if(e instanceof lg.y)throw e;throw M.get(ee.I).danger(j.formatMessage({id:"localConversation.editLastMessageFailed"',
-         b'if(e instanceof lg.y)throw e;if(window.__ceEditError){window.__ceEditError(e);throw e}throw M.get(ee.I).danger(j.formatMessage({id:"localConversation.editLastMessageFailed"'),
+    "assets/async/276539.e5beed7c8c.js": [
+        (b'i=async(e,t,...n)=>{let[r,,,s]=n,a={hostId:d,threadId:c};',
+         b'i=async(e,t,...n)=>{let[r,ceEdit,,s]=n,a={hostId:d,threadId:c};const ceSubmit=async()=>{'),
+        (b'if(e instanceof lv.y)throw e;throw M.get(ee.I).danger(j.formatMessage({id:"localConversation.editLastMessageFailed"',
+         b'if(e instanceof lv.y)throw e;if(window.__ceEditError){window.__ceEditError(e);throw e}throw M.get(ee.I).danger(j.formatMessage({id:"localConversation.editLastMessageFailed"'),
         (b'toastId:"localConversation.editLastMessageFailed"}}),e}},u[11]=I',
          b'toastId:"localConversation.editLastMessageFailed"}}),e}};return window.__ceSubmitEdit?window.__ceSubmitEdit(c,e,r,ceSubmit,ceEdit?.key):ceSubmit()},u[11]=I'),
         (b'allowEarlierMessages:T,agentMode:I', b'ceEdit,allowEarlierMessages:!!window.__CE_WORKBENCH_ENABLED__||T,agentMode:I'),
         (b'_=!m&&E?L:void 0', b'_=!m&&(E||window.__CE_WORKBENCH_ENABLED__&&p&&!P)?L:void 0'),
         (b'function re(...e){let t=nX.f', EDIT_SPLIT + b'function re(...e){let t=nX.f'),
-        (b'parentThreadAttachmentSourceConversationId:a}=r?e:{}',
-         b'parentThreadAttachmentSourceConversationId:a}=r?e:window.__CE_WORKBENCH_ENABLED__?{onEditLastTurnMessage:ceSplitEdit(e.onEditLastTurnMessage,t,n.itemId,e)}:{}'),
+        (b'parentThreadAttachmentSourceConversationId:i}=r?e:{}',
+         b'parentThreadAttachmentSourceConversationId:i}=r?e:window.__CE_WORKBENCH_ENABLED__?{onEditLastTurnMessage:ceSplitEdit(e.onEditLastTurnMessage,t,n.itemId,e)}:{}'),
     ],
     COMPOSER: [
         (b'let t=[{disabled:!1,icon:e.supportsFileAttachments?"paperclip":"image",id:"pick-local-files",label:e.supportsFileAttachments?e.labels.filesAndFolders:e.labels.addPhotos,run:()=>g2(e,!e.supportsFileAttachments)}];',
@@ -455,7 +455,7 @@ CHANGES = {
     CATALOG: [
         (b'persistentEntry:e.includes("persistent")?m:null', b'persistentEntry:m'),
     ],
-    "assets/async/386956.b1e3a67d77.js": [
+    "assets/async/386956.dc95d7ae7a.js": [
         (b'g=n("vLsY");let m=["low","medium","high","xhigh"]',
          b'g=n("vLsY");' + PREF + b'let m=["low","medium","high","xhigh"]'),
         (b'new Set(t(y)?t(v)??m:[...f.C(t,a.Kl.enabledReasoningEfforts),"persistent"])',
@@ -467,7 +467,7 @@ CHANGES = {
         (b'c.F,{fitViewport:y,isBusy:O,submissionDisabled:V',
          b'c.F,{ceManualConfirm:!0,fitViewport:y,isBusy:O,submissionDisabled:V'),
     ],
-    "assets/async/118137.43a4ef2945.js": [
+    "assets/async/118137.be7833a5e0.js": [
         (b'e.value=P.value,["edited","singlePaste","firstInputAtMs"]', b'e.cePendingText=P.cePendingText,e.value=P.value,["edited","singlePaste","firstInputAtMs"]'),
         (b'i.initialPaste=t?.pendingPaste),Z.current=', b'i.initialPaste=t?.pendingPaste),i.cePendingText=t?.cePendingText,Z.current='),
         (b's.U,{productSurface:"chatgpt",embedded:D,onMinimize:q',

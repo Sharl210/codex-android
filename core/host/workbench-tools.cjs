@@ -48,7 +48,7 @@ function fdPath(handle) {
   return `/proc/self/fd/${handle.fd}`;
 }
 
-function createWorkbenchTools({ getWorkspace, isAllowedWorkspace } = {}) {
+function createWorkbenchTools({ getWorkspace, isAllowedWorkspace, readOnly = false, isAllowedEntry } = {}) {
   if (typeof getWorkspace !== "function") throw new TypeError("getWorkspace must be a function");
 
   async function workspace() {
@@ -56,7 +56,7 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace } = {}) {
     if (typeof selected !== "string" || !path.isAbsolute(selected)) throw error(409, "No active workspace.");
     try {
       const real = await fsp.realpath(selected);
-      if (real === path.parse(real).root || real.split(path.sep).some(isSensitiveName) ||
+      if ((real === path.parse(real).root && !readOnly) || real.split(path.sep).some(isSensitiveName) ||
           (isAllowedWorkspace && !isAllowedWorkspace(real))) {
         throw error(403, "Workspace is not accessible.");
       }
@@ -93,6 +93,7 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace } = {}) {
         const candidate = path.join(parent, name);
         const wantFile = type === "file" && i === parts.length - 1;
         current = path.join(current, name);
+        if (isAllowedEntry && !isAllowedEntry(current)) throw error(403, "Workspace entry is not accessible.");
         const stat = await fsp.lstat(candidate);
         if (stat.isSymbolicLink()) throw error(403, "Workspace links cannot be opened.");
         if (wantFile ? !stat.isFile() : !stat.isDirectory()) {
@@ -133,6 +134,7 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace } = {}) {
       for await (const entry of directory) {
         if (++scanned > MAX_SCANNED) { truncated = true; break; }
         if (!safeName(entry.name) || (!entry.isDirectory() && !entry.isFile())) continue;
+        if (isAllowedEntry && !isAllowedEntry(path.resolve(getWorkspace(), displayPath, entry.name))) continue;
         if (entries.length === MAX_ENTRIES) { truncated = true; break; }
         entries.push({
           name: entry.name,
@@ -199,12 +201,13 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace } = {}) {
         binary = true;
       }
       return { path: displayPath, text: binary ? "" : text, size: Math.max(stat.size, length), truncated, binary,
-        workspace: getWorkspace(), revision: binary || truncated ? null : digest(preview) };
+        workspace: getWorkspace(), revision: readOnly || binary || truncated ? null : digest(preview) };
     });
   }
 
   const saving = new Set();
   async function saveFile({ workspace: expected, path: relative, text, revision }) {
+    if (readOnly) throw error(403, "This location is read-only.");
     if (!expected || expected !== getWorkspace() || saving.has(relative)) throw error(409, "Workspace or file changed.");
     if (typeof text !== "string" || typeof revision !== "string" || text.includes("\0")) throw error(400, "Invalid edit.");
     saving.add(relative);

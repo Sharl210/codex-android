@@ -27,7 +27,16 @@ public final class CoreInstaller {
     private CoreInstaller() {
     }
 
+    static boolean supportsArm64(String[] abis) {
+        if (abis == null) return false;
+        for (String abi : abis) if ("arm64-v8a".equals(abi)) return true;
+        return false;
+    }
+
     public static void installCore(RuntimeManager rm) {
+        if (!supportsArm64(android.os.Build.SUPPORTED_ABIS)) {
+            throw new IllegalStateException("Codex Android requires a 64-bit ARM64 device");
+        }
         Context ctx = rm.appContext();
         File runtimeDir = rm.getRuntimeDir();
         String expectedHash = getAssetManifestHash(ctx);

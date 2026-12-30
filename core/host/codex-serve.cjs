@@ -462,7 +462,7 @@ async function servePakAsset(req, res, relPath) {
   if (!meta) return false;
   const [offset, length, isGz, mime] = meta;
   const patched = /(?:43646|290654|613960|658077|386956|698949|431217|276539|408433|563505|118137|414724|464700|143703|237775|759087|210724)\.[a-f0-9]+\.js$/.test(clean);
-  const version = patched ? 'W/"' + offset + '-' + length + '-265121547"' : null;
+  const version = patched ? 'W/"' + offset + '-' + length + '-265121548"' : null;
   if (version && req.headers["if-none-match"] === version) {
     res.writeHead(304, {"ETag":version, "Cache-Control":"no-cache"});
     res.end();
@@ -765,34 +765,42 @@ const workbenchTools = createWorkbenchTools({
 });
 const documentsDir=path.join(HOME_DIR,"Documents");
 const fileRoots=new Map();
-const appDirs=[["data",process.env.CE_INTERNAL_ROOT],["external",process.env.CE_EXTERNAL_ROOT]];
+const deviceDirs=[["shared",process.env.CE_SHARED_ROOT],["root","/"],
+  ["data",process.env.CE_INTERNAL_ROOT],["external",process.env.CE_EXTERNAL_ROOT]];
+function isBrowsableSystemEntry(file){
+  // procfs, sysfs and devfs are not regular storage, even when stat reports a regular file.
+  return !/^\/(?:proc|sys|dev)(?:\/|$)/.test(file)&&!isProtectedSecretPath(file);
+}
 async function fileProjects(){
   const roots=new Set([...wsRegistry.workspaces,shim.getWorkspaceDirectory(),...await discoverSessionWorkspaceDirs()].map(canonicalizeAndroidPath));
   await fs.promises.mkdir(documentsDir,{recursive:true,mode:0o700});
   roots.add(documentsDir);
-  const items=[];
+  const projects=[];
   for(const dir of roots){
     if(!isAllowedWorkspacePath(dir)||dir.split("/").some(s=>/^\.(?:codex|ssh|gnupg|git|ce-browser)/i.test(s)))continue;
     try{
       if(await fs.promises.realpath(dir)!==dir || !(await fs.promises.stat(dir)).isDirectory())continue;
-      items.push({path:dir,name:path.basename(dir),internal:dir===documentsDir});
+      projects.push({path:dir,name:path.basename(dir),internal:dir===documentsDir});
     }catch(e){if(e.code!=="ENOENT"&&e.code!=="EACCES")throw e;}
   }
-  const privateRoots=new Set();
-  for(const [kind,root] of appDirs){
+  const items=[];
+  for(const [kind,root] of deviceDirs){
     let dir=root;
+    const readOnly=kind==="root";
     try{
       if(!root||!path.isAbsolute(root))throw Error();
       dir=await fs.promises.realpath(root);
-      if(dir==="/"||!(await fs.promises.stat(dir)).isDirectory())throw Error();
-      await fs.promises.access(dir,fs.constants.R_OK);
-      privateRoots.add(dir);
-      items.push({path:dir,kind,name:path.basename(dir)});
-    }catch{items.push({path:root||"",kind,unavailable:true});}
+      if((dir==="/")!==readOnly||!(await fs.promises.stat(dir)).isDirectory())throw Error();
+      await fs.promises.access(dir,fs.constants.R_OK|fs.constants.X_OK);
+      items.push({path:dir,kind,name:path.basename(dir)||dir,readOnly});
+    }catch{items.push({path:root||"",kind,unavailable:true,readOnly});}
   }
+  const systemLocations=new Set(items.map(x=>x.path).filter(Boolean));
+  items.push(...projects.filter(x=>!systemLocations.has(x.path)));
   for(const dir of fileRoots.keys())if(!items.some(x=>!x.unavailable&&x.path===dir))fileRoots.delete(dir);
-  for(const {path:dir,unavailable} of items)if(!unavailable&&!fileRoots.has(dir))fileRoots.set(dir,createWorkbenchTools({
-    getWorkspace:()=>fileRoots.has(dir)?dir:null,isAllowedWorkspace:real=>dir===real&&(privateRoots.has(dir)||isAllowedWorkspacePath(real))
+  for(const {path:dir,unavailable,readOnly} of items)if(!unavailable&&!fileRoots.has(dir))fileRoots.set(dir,createWorkbenchTools({
+    getWorkspace:()=>fileRoots.has(dir)?dir:null,isAllowedWorkspace:real=>dir===real&&(systemLocations.has(dir)||isAllowedWorkspacePath(real)),
+    readOnly,isAllowedEntry:readOnly?isBrowsableSystemEntry:undefined
   }));
   return items;
 }

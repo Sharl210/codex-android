@@ -34,6 +34,7 @@ public final class CoreEnvironment {
         env.put("CE_INTERNAL_ROOT",runtime.appContext().getDataDir().getAbsolutePath());
         File ext=runtime.appContext().getExternalFilesDir(null);
         env.put("CE_EXTERNAL_ROOT",ext==null||ext.getParent()==null?"":ext.getParent());
+        env.put("CE_SHARED_ROOT",android.os.Environment.getExternalStorageDirectory().getAbsolutePath());
         env.put("PREFIX", prefix.getAbsolutePath());
         env.put("TMPDIR", tmpDir.getAbsolutePath());
         env.put("CODEX_HOME", codexDir.getAbsolutePath());

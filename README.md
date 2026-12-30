@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.47.md">本次更新</a>
+    <a href="docs/releases/v26.51215.48.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -60,7 +60,13 @@
 
 </details>
 
-## ✨ v26.51215.47
+## ✨ v26.51215.48
+
+- **真机文件位置**　文件浏览器新增「内部存储」和「根目录」。内部存储可正常管理项目文件，根目录支持目录浏览和文件预览并保持只读。
+- **运行时同步**　内置 Codex CLI 保持 0.180.0，Marketplace 扩展更新到 26.51218.102019，并纳入扩展所需的 `app-data-worker.js`。Chromium Android ARM64 更新到 1784081。
+- **选择性上游移植**　参考原仓库新版运行时，保留本 fork 的终端、SSH、Linux 沙盒和文件管理实现。
+
+## v26.51215.47
 
 - **逐条编辑消息**　同一轮连续发送多条消息时，点击铅笔只编辑选中的那条。重发会替换对应回复并移除后续消息。
 - **紧凑终端标签**　标签按名称收宽，真机、ROOT 和 Linux 使用短名称，SSH 保留主机名。长按休眠和单独关闭仍在原位。
@@ -84,7 +90,7 @@ bash build.sh --help
 
 应用使用 ARM64 Codex CLI 和 Node.js 扩展宿主。Chromium 随应用一起更新，其他 MCP 服务和插件可在设置中管理。构建使用 Shell 脚本和 Android SDK 工具，无需 Gradle。
 
-正式版包名为 `com.ce.ide`，开发版 `com.ce.dev` 可并行安装。正式流水线使用 Android Build Tools 34.0.0 和平台 37.0，固定 Codex CLI 0.180.0 和扩展 26.51218.51550，签名后校验 APK 内容。
+正式版包名为 `com.ce.ide`，开发版 `com.ce.dev` 可并行安装。正式流水线使用 Android Build Tools 34.0.0 和平台 37.0，固定 Codex CLI 0.180.0 和扩展 26.51218.102019，签名后校验 APK 内容。
 
 [构建与测试流程](.github/workflows/fork-apk.yml) · [真机工具链](env/README) · [Chromium 维护说明](docs/maintenance.md) · [签名证书指纹](config/fork-signing.sha256)
 

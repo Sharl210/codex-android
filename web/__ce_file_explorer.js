@@ -233,7 +233,12 @@
       }
     }
     const roots=new Map();
-    function localLabel(){return roots.get(workspace)||nameOf(workspace||"")||copy.files;}
+    const systemRoot=()=>!host&&workspace==="/";
+    const noAccess=lang("当前权限无法读取此位置","This location is not accessible with the current permissions");
+    function readError(error){
+      return error.message==="HTTP 403"?noAccess:copy.failed;
+    }
+    function localLabel(){return roots.get(workspace)||(systemRoot()?lang("根目录","Root directory"):nameOf(workspace||"")||copy.files);}
     async function selectProject(){
       const box=popup(lang("真机目录","Device folders"));
       disclosure(breadcrumb.querySelector("button"),box);
@@ -251,7 +256,9 @@
       if(menu!==box||!box.open)return;
       note.remove();
       for(const item of items){
-        const title=item.kind==="data"?lang("应用内部数据","App data"):
+        const title=item.kind==="shared"?lang("内部存储","Internal storage"):
+          item.kind==="root"?lang("根目录","Root directory"):
+          item.kind==="data"?lang("应用内部数据","App data"):
           item.kind==="external"?lang("Android 外部专属目录","Android app directory"):
           item.internal?lang("应用存储 · 文档","App documents"):item.name;
         if(item.path)roots.set(item.path,title);
@@ -260,7 +267,8 @@
           setWorkspace(item.path);
         });
         btn.disabled=!!item.unavailable;
-        btn.append(element("small",null,(item.path||"")+(btn.disabled?lang(" · 目录不可用"," · Unavailable"):"")));
+        btn.append(element("small",null,[item.path,btn.disabled?(item.kind==="shared"?lang("请检查所有文件访问权限","Check all-files access") : lang("目录不可用","Unavailable")):
+          item.readOnly?lang("只读","Read-only"):""].filter(Boolean).join(" · ")));
       }
     }
     function local(target){
@@ -520,7 +528,7 @@
       tree.hidden = selected !== null;
       preview.hidden = !selected;
       closePreview.hidden = !selected;
-      viewer.hidden = !!host || !selected || !file || file.failed || !chooseViewer;
+      viewer.hidden = !!host || systemRoot() || !selected || !file || file.failed || !chooseViewer;
       editorInput = null;
       editFile.disabled = true;
       editFile.hidden = !selected || !file?.revision;
@@ -537,7 +545,7 @@
         return;
       }
       if (file.failed) {
-        preview.append(status(copy.failed, () => openFile(selected)));
+        preview.append(status(file.reason||copy.failed, () => openFile(selected)));
         return;
       }
       if (file.image) {
@@ -629,7 +637,7 @@
       });
       dialog.append(element("bdi",null,entry.name),copyPath);
       dialog.append(attach);
-      if(remoteFiles)fileOps(dialog,host,entry.path,entry.type==="directory");
+      if(remoteFiles&&!systemRoot())fileOps(dialog,host,entry.path,entry.type==="directory");
       dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
       dialog.onclose = () => { if(menu===dialog)menu = null; dialog.remove(); };
       document.body.append(dialog);
@@ -788,7 +796,7 @@
       } catch (_) {
         if (!isCurrent()) return;
         if(force&&directories.get(path)?.entries){report(_);return;}
-        directories.set(path, { failed: true,reason:_.message });
+        directories.set(path, { failed: true,reason:readError(_) });
       } finally {
         if (isCurrent()) loadingDirectories.delete(path);
       }
@@ -825,7 +833,7 @@
       try {
         result = drafts.get(workspace + "/" + path)?.file || await request(route("file", path));
       } catch (_) {
-        result = { failed: true };
+        result = { failed: true,reason:readError(_) };
       }
       if (stamp !== previewRequest || selected !== path) return;
       file = result;
@@ -952,7 +960,7 @@
       return reset(path);
     }
     function reset(path,silent=false) {
-      actions.hidden=false;
+      actions.hidden=!host&&path==="/";
       location.textContent=locationLabel();
       location.title=location.textContent;
       tree.replaceChildren(status(copy.loading));visibleItems.clear();
