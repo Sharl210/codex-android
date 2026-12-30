@@ -742,6 +742,7 @@ const processMonitor = require("./process-monitor.cjs").monitor({
   }
 });
 const accountId = () => require("./tool-host.cjs").account(CODEX_DIR);
+const chatScope = key => key ? require("node:crypto").createHash("sha256").update(key).digest("hex") : null;
 const linuxHome=process.env.CE_LINUX_HOME;
 delete process.env.CE_LINUX_HOME;
 const terminalHost=require("./terminal.cjs")({auth:configCap,linuxHome,accountId,requestCore,
@@ -1209,6 +1210,7 @@ function renderPanelHtml(panel, themeHint, isSubPanelView, localeHint) {
         window.__CE_HOST_LOCALE__ = ${safeInlineJson(resolvedLocale)};
         window.__CE_INITIAL_WORKSPACE__ = ${safeInlineJson(canonicalizeAndroidPath(shim.getWorkspaceDirectory()))};
         window.__CE_INITIAL_AUTH__ = ${safeInlineJson(auth)};
+        window.__CE_CHAT_SCOPE__ = ${safeInlineJson(chatScope(accountId()))};
         // initializeSync uses the SDK's own account-scoped storage and defaults.
         window.__ceStartHomeFlags = function(client) {
           if (client.loadingStatus !== "Uninitialized") return;
@@ -1865,7 +1867,7 @@ const server = http.createServer(async (req, res) => {
       const route = pathname.slice("/api/workbench/".length);
       if(route==="mark-scope"&&req.method==="GET"){
         const key=accountId()||"local";
-        return sendJson(res,200,{scope:require("node:crypto").createHash("sha256").update(key).digest("hex")});
+        return sendJson(res,200,{scope:chatScope(key)});
       }
       if (route==="browser"&&req.method==="POST") {
         const input=await readJsonBody(req);
@@ -2007,7 +2009,7 @@ const server = http.createServer(async (req, res) => {
           }
           if (session?.workspace) switchActiveWorkspace(session.workspace);
           await shim.dispatchUri(`vscode://openai.chatgpt/local/${body.id}`);
-          return sendJson(res, 200, { ok: true, workspace: shim.getWorkspaceDirectory() });
+          return sendJson(res, 200, { ok: true, workspace: shim.getWorkspaceDirectory(), session });
         }
         if (body.workspace !== undefined) {
           if (typeof body.workspace !== "string" || !isAllowedWorkspacePath(body.workspace)) {

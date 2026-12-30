@@ -29,7 +29,7 @@ public final class BackgroundProtection {
     private final Runnable update=()->{
         if(current==this)updateStatus();
     };
-    static void changed(){
+    public static void changed(){
         BackgroundProtection owner=current;
         if(owner!=null){
             owner.handler.removeCallbacks(owner.update);

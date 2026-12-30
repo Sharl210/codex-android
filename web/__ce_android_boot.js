@@ -1734,9 +1734,9 @@
     }
   }
 
-  function closeSubPanelSheet(skipHistoryBack) {
+  function closeSubPanelSheet(skipHistoryBack, returnToChat = false) {
     if (!subSheetEl || !subSheetEl.classList.contains("open")) return;
-    if (settingsPage ? settingsPage.back() : settingsPanel && subFrameEl.contentWindow?.__ceSettingsBack?.()) {
+    if (!returnToChat && (settingsPage ? settingsPage.back() : settingsPanel && subFrameEl.contentWindow?.__ceSettingsBack?.())) {
       if (skipHistoryBack===true) pushOverlayHistory("subpanel");
       return;
     }
@@ -2633,6 +2633,11 @@
 
       if (workbench && window.__CE_INITIAL_AUTH__?.authenticated) {
         window.__ceOpenStartup = target => workbench.fromStartup(target);
+        window.__ceProtectionTap = () => {
+          closeSubPanelSheet(false, true);
+          workbench.resumeProtectedChat();
+          return true;
+        };
       }
       var b = getBridge();
       if (b && typeof b.onUiReady === "function") {

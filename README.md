@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.54.md">本次更新</a>
+    <a href="docs/releases/v26.51215.55.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -60,7 +60,12 @@
 
 </details>
 
-## ✨ v26.51215.54
+## ✨ v26.51215.55
+
+- **侧边聊天**　主对话首轮还在生成、刚中断或历史分批加载时，也能带着已有内容打开侧聊。
+- **从通知返回对话**　点击「Codex 运行中」通知正文，回到正在进行的主对话。多条对话同时运行时，优先回到离开前查看的那条。
+
+## v26.51215.54
 
 - **按路径找文件**　打开文件浏览器右上角的「⋯ → 跳转到路径…」。输入文件路径会展开所在目录，目标文件居中高亮。勾选「相对路径」后，从当前目录开始查找。
 - **排列方式**　支持按修改时间从新到旧、从旧到新，或按文件名 A–Z、Z–A 排列。真机项目、Linux 沙盒和 SSH 主机各自记住选择。

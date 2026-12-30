@@ -10,6 +10,7 @@ import android.os.Build;
 /** Builds the low-importance ongoing notification and enters the foreground. */
 public final class ForegroundNotification {
 
+    public static final String OPEN_CONVERSATION = "com.ce.ide.action.OPEN_PROTECTED_CONVERSATION";
     public static final int NOTIFICATION_ID = 1001;
     public static final String CHANNEL_ID = "core_channel";
 
@@ -49,8 +50,11 @@ public final class ForegroundNotification {
                 + ((types & ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) != 0 ? " · 粗略定位" : "");
         String status=WakeProtection.status();
         String more=WakeProtection.exempt()?(TaskProtection.exempt()?" · 临时豁免已确认":" · 豁免未确认"):"";
-        android.content.Intent launch=com.ce.ide.theme.AppIcons.launch(service)
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
+        android.content.Intent launch=service.getPackageManager().getLaunchIntentForPackage(service.getPackageName());
+        if (launch == null) launch=new android.content.Intent(service,com.ce.ide.ui.MainActivity.class);
+        launch.setAction(OPEN_CONVERSATION)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                        | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
                         | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP);
         android.app.PendingIntent open=android.app.PendingIntent.getActivity(service,4002,launch,
                 android.app.PendingIntent.FLAG_UPDATE_CURRENT|android.app.PendingIntent.FLAG_IMMUTABLE);

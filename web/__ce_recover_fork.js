@@ -64,7 +64,7 @@
         if (!Array.isArray(page?.data)) throw missing();
         for (const turn of page.data) {
           turns.push(turn);
-          if (turn.id === lastTurnId) return turns;
+          if ((turn.id ?? turn.turnId) === lastTurnId) return turns;
         }
         cursor = page.nextCursor;
         if (!cursor) throw missing();

@@ -691,8 +691,64 @@
       }
       return rows;
     };
+    const protectedChatKey = window.__CE_CHAT_SCOPE__ && "ce:last-main:" + window.__CE_CHAT_SCOPE__;
+    let routeRevision = 0, waitingForRoute = false, returning = null;
+    const isMain = session => session && UUID.test(session.id) && !session.isSubagent &&
+      !session.parentThreadId && !session.ephemeral;
+    function rememberMain(session) {
+      if (!protectedChatKey || session?.id!==threadId || !isMain(session) ||
+          parents.some(entry=>entry.id===threadId)) return;
+      try { localStorage.setItem(protectedChatKey,threadId); } catch {}
+    }
+    function lastMain() {
+      try { return protectedChatKey && localStorage.getItem(protectedChatKey); } catch { return null; }
+    }
+    async function returnToMain() {
+      const revision = routeRevision, current = threadId, last = lastMain();
+      const [running, work] = await Promise.all([
+        api("running").catch(()=>null),
+        Promise.resolve().then(()=>window.__ceThreadRunning?.()).catch(()=>null)
+      ]);
+      if (revision!==routeRevision) return;
+      const excluded = new Set(running?.scheduled || []);
+      for (const chat of sideChats.values()) excluded.add(chat.id);
+      const active = new Set([...(running?.active || []), ...(work || [])]);
+      const ids = [...new Set([current,last,...active])].filter(id=>UUID.test(id)&&!excluded.has(id));
+      const entries = await Promise.all(ids.map(async id=>{
+        const session = await api("session?id="+encodeURIComponent(id)).catch(()=>null);
+        return session?.id===id && isMain(session) ? session : null;
+      }));
+      if (revision!==routeRevision) return;
+      const main = entries.filter(Boolean);
+      const live = main.filter(s=>active.has(s.id));
+      const chosen = live.find(s=>s.id===current) || live.find(s=>s.id===last) ||
+        live.sort((a,b)=>b.updatedAt-a.updatedAt)[0] || main[0];
+      if (!chosen || chosen.id===current) return;
+      await openSession(chosen.id, undefined, revision);
+    }
+    function resumeProtectedChat() {
+      if (returning) return returning;
+      if (!window.__ceNavigate) {
+        if (!waitingForRoute) {
+          waitingForRoute=true;
+          window.addEventListener("ce:route-ready",()=>{
+            waitingForRoute=false;
+            resumeProtectedChat();
+          },{once:true});
+        }
+        return;
+      }
+      if (taskDialog?.open) taskDialog.close();
+      if (drawer) closeDrawer();
+      const activeId=root.dataset.ceActiveThread;
+      if (activeId!==undefined) setThread(UUID.test(activeId)?activeId.toLowerCase():null);
+      returning=returnToMain().catch(showError).finally(()=>{returning=null;});
+      return returning;
+    }
+
     function setThread(id, followWorkspace = true) {
       if (id === threadId) return;
+      routeRevision++;
       if(threadId)considerIdle(threadId);
       clearTimeout(idleChecks.get(id));
       idleChecks.delete(id);
@@ -724,6 +780,7 @@
         if (workspaceSync !== sync || threadId !== id) return;
         const session = await api("session?id=" + encodeURIComponent(id));
         if (workspaceSync !== sync || threadId !== id) return;
+        rememberMain(session);
         if (!session.workspace) throw new Error("Workspace unavailable");
         const result = await request("/api/workspaces/select", { workspace: session.workspace });
         updateWorkspace(result.activeWorkspace);
@@ -887,10 +944,11 @@
       return stop;
     }
 
-    async function openSession(id, parentId) {
+    async function openSession(id, parentId, expectedRevision) {
       let release;
       try {
         await whenWorkspaceReady();
+        if(expectedRevision!==undefined && expectedRevision!==routeRevision)return;
         if(!wide.matches)release=guardReading();
         const result = await api("open", { id, parentId });
         if (parentId) parents.push({id, parentId});
@@ -898,6 +956,7 @@
         updateWorkspace(result.workspace);
         chatActions.read(id);
         setThread(id, false);
+        if (!parentId) rememberMain(result.session);
         if (!wide.matches) closeDrawer();
       } catch (_) { release?.();showError(); }
     }
@@ -1531,21 +1590,31 @@
           });
           const id=turn=>turn?.turnId??turn?.id;
           if(!Array.isArray(page.data))throw Error(error);
-          if(page.data.length===1&&!page.nextCursor)single=page.data[0];
-          if(!turns?.length||force&&turns[0].status!=="inProgress")turns=page.data;
-          else if(id(turns[0])&&id(turns[0])===id(page.data[0])&&turns[0].status!=="inProgress")turns=page.data;
-          else if(id(turns[0])&&id(turns[0])===id(page.data[0]))turns.push(...page.data.slice(1));
-          else{
+          const disk=page.data, head=turns?.[0];
+          const same=(a,b)=>!!id(a)&&id(a)===id(b);
+          const populated=t=>t?.items?.length||t?.params?.input?.length;
+          if (!head) turns=disk;
+          else if (same(head,disk[0])) {
+            const keep=head.status==="inProgress"||(!populated(disk[0])&&populated(head));
+            turns=[keep?head:disk[0], ...(disk.length>1?disk.slice(1):turns.slice(1))];
+          } else if (head.status==="inProgress" && (!disk.length||!cached.isComplete)) {
+            // The live turn can precede its rollout, including during a page load.
+            if (!disk.length&&!cached.isComplete&&turns.length===1) throw Error(error);
+            if (disk.length) turns=[head,disk[0]];
+          } else if (force && disk.length && head.status!=="inProgress") turns=disk;
+          else {
             const fresh=await bridge.history(parentId,true);
-            try{
-              const head=fresh?.turns?.slice(-2).reverse();
-              if(!head?.length)throw Error(error);
-              if(id(head[0])===id(page.data[0]))turns=[head[0],...page.data.slice(1)];
-              else if(fresh.isComplete&&head[0].status==="inProgress")turns=head;
-              else if(page.data.length&&head[0].status!=="inProgress")turns=page.data;
+            try {
+              const recent=fresh?.turns?.slice(-2).reverse();
+              if(!recent?.length)throw Error(error);
+              if(same(recent[0],disk[0]))turns=[recent[0],...disk.slice(1)];
+              else if(fresh.isComplete&&recent[0].status==="inProgress")turns=recent;
+              else if(disk.length&&recent[0].status!=="inProgress")turns=disk;
+              else if(fresh.isComplete&&!disk.length)turns=recent;
               else throw Error(error);
-            }finally{fresh?.[Symbol.dispose]?.();}
+            } finally {fresh?.[Symbol.dispose]?.();}
           }
+          if(turns.length===1&&!page.nextCursor)single=turns[0];
         }
         const latest = turns[0];
         if (!latest) throw Error(trSide("请先在主对话发送一条消息。","Send a message in the main chat first.","أرسل رسالة أولاً."));
@@ -1554,17 +1623,20 @@
         const lastTurnId = boundary?.turnId ?? boundary?.id;
         if (boundary && !lastTurnId) throw Error(error);
         const prefix=active?[...window.__ceSideHistory.messages(latest)]:[];
-        if(!lastTurnId&&!prefix.length)throw Error(error);
+        if(active&&!prefix.length)throw Error(error);
+        if(!lastTurnId)return {lastTurnId,prefix,seed:prefix};
+        if(single && Array.isArray(single.items) && !single.items.length && !single.params?.input?.length)
+          throw Error(error);
         // A complete one-turn thread can be resumed without a persisted
         // fork point. Keep lastTurnId separately for Save as conversation.
-        if(!active&&single?.status==="completed"&&(single.turnId??single.id)===lastTurnId&&
+        if(!active&&single&&(single.turnId??single.id)===lastTurnId&&
            Array.isArray(single.items)&&single.itemsView!=="notLoaded"&&!single.itemsPagination?.metadataItemIds?.length&&
-           single.items.some(i=>i.type==="userMessage")&&single.items.some(i=>i.type==="agentMessage"&&i.text)){
+           (single.params?.input?.length||single.items.some(i=>i.type==="userMessage"))){
           // Preserve native fork handling for unsupported attachment formats.
           let seed;
           try{seed=Array.from(window.__ceSideHistory.messages(single));}
           catch{return {lastTurnId,prefix};}
-          if(seed.some(m=>m.role==="user")&&seed.some(m=>m.role==="assistant"))return {lastTurnId,prefix,seed};
+          if(seed.some(m=>m.role==="user"))return {lastTurnId,prefix,seed};
         }
         return {lastTurnId,prefix};
       } finally {
@@ -1678,6 +1750,7 @@
             if(!child?.conversationId||child.conversationId===parentId||
               child.hostId!=="local"||child.persistent!==false)throw Error("Invalid child");
             chat.id=child.conversationId;
+            if(child.prefixIncluded)chat.remaining=[];
             if(!current())return release();
             chat.sync=child.creation?.firstTurn?.status==="not-started";
           }
@@ -1881,7 +1954,7 @@
           return openSession(target);
         }
       },
-      pages, validPage,
+      pages, validPage, resumeProtectedChat,
       savePages(entries) {
         if (!entries.every(validPage)) return false;
         try { localStorage.setItem(pageKey, JSON.stringify(entries)); }

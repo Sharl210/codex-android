@@ -197,6 +197,21 @@ async function main(deferStart,readOnly=false) {
     const latest=(await rpc("thread/turns/list",{threadId:parent,limit:1,sortDirection:"desc",itemsView:"full"})).data[0];
     const opts={threadId:parent,cwd:home,runtimeWorkspaceRoots:[home],threadSource:"side_chat",
       lastTurnId:latest.id,excludeTurns:true,ephemeral:true};
+    const recovery=fs.readFileSync(path.join(__dirname,"../web/__ce_recover_fork.js"),"utf8");
+    const patch=fs.readFileSync(path.join(__dirname,"../build/tools/patch_workbench_webview.py"),"utf8");
+    const replacement=patch.match(/FORK_REPLACEMENT = br"""([\s\S]+?)"""/)[1]
+      .replace("__CE_RECOVERY__",()=>recovery.replaceAll("window.__ce","ceRecovery.__ce"));
+    const create=Function("o","r","i","v","return (async()=>"+replacement+")()");
+    const calls=[];
+    const result=await create({ceOpening:true,sideConversation:true,ephemeral:true,ceSeed:[
+      {type:"message",role:"user",content:[{type:"input_text",text:"Opening turn"}]}
+    ]},{request:{threadId:parent,cwd:home,runtimeWorkspaceRoots:[home],threadSource:"side_chat",ephemeral:true}},
+      {getHostId:()=>"local",sendRequest(method,params){calls.push(method);return rpc(method,params);}});
+    assert.deepEqual(calls,["thread/start","thread/inject_items"]);
+    assert.equal(result.thread.ephemeral,true);
+    assert.notEqual(result.thread.id,parent);
+    await rpc("thread/unsubscribe",{threadId:result.thread.id});
+    console.log("first-turn side chat verified against the embedded manager request");
     const side=(await rpc("thread/fork",opts)).thread;
     assert.notEqual(side.id,parent);
     assert.equal(side.ephemeral,true);

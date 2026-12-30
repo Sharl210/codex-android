@@ -572,15 +572,16 @@ test("side chat recovery in manager without a DOM uses the captured turn boundar
 });
 
 test("side chat bridge works without desktop configuration and rejects a replaced route",async ()=>{
-  const src=fragment(read("build/tools/patch_workbench_webview.py"),"async create({lastTurnId,seed}","history: async");
+  const src=fragment(read("build/tools/patch_workbench_webview.py"),"async create({lastTurnId,seed,prefix}","history: async");
   const parent="parent",routes=new Map(),seen=[];
   const scope={get(){return null;},value:{pathname:"/local/parent"}};
-  const modules={V0vl:{},GaA7:{},ybHr:{I:()=>"side instructions"},HScd:{y:async(s,host,p)=>{
-    assert.equal(host,"local");assert.equal(s,scope);seen.push(p);
+  const modules={V0vl:{},GaA7:{},ybHr:{I:()=>"side instructions"}};
+  const manager=()=>({forkConversationFromLatest:async p=>{
+    seen.push(p);
     return {conversationId:"child",ephemeral:true,synchronization:{status:"complete"}};
-  }}};
-  const bridge=Function("scope","parent","routes","n","s","const bridge={"+src+"}; return bridge;")(
-    scope,parent,routes,k=>modules[k],{});
+  }});
+  const bridge=Function("scope","parent","routes","n","s","manager","const bridge={"+src+"}; return bridge;")(
+    scope,parent,routes,k=>modules[k],{},manager);
   routes.set(parent,bridge);
   const result=await bridge.create({lastTurnId:"turn"},{cwd:"/demo",model:"fixture"});
   assert.equal(result.persistent,false);
@@ -705,4 +706,111 @@ test("agent rank uses only incoming user and parent messages, including restored
   assert.deepEqual(await ids(),[b,a]);
   parentTool("sendMessage","completed",55000,a);
   assert.deepEqual(await ids(),[a,b]);
+});
+
+test("side chat uses the live input while the server is still publishing the first turn",async t=>{
+  const w=page();t.after(()=>w.close());
+  w.eval(read("web/__ce_recover_fork.js"));
+  const code=fragment(read("web/__ce_workbench.js"),"async function snapshotParent","async function saveBase");
+  const snapshot=w.eval('(()=>{const error="empty",rpc=async()=>window.records;'+code+'return snapshotParent})()');
+  const input={type:"userMessage",content:[{type:"text",text:"first"}]};
+  const live={turnId:"one",status:"inProgress",items:[input]};
+  const bridge={history:async()=>({isComplete:false,turns:[live]})};
+  w.records={data:[{id:"one",status:"interrupted",items:[]}]};
+  for(const force of [true,false]){
+    const snap=await snapshot("parent",bridge,force);
+    assert.equal(snap.lastTurnId,undefined);
+    assert.equal(snap.seed[0].content[0].text,"first");
+    assert.equal(snap.prefix,snap.seed);
+  }
+  await assert.rejects(snapshot("parent",{history:async()=>null}),/empty/);
+  w.records={data:[{id:"old",status:"completed",items:[input]}]};
+  const next=await snapshot("parent",bridge);
+  assert.equal(next.lastTurnId,"old");
+  assert.equal(next.seed,undefined);
+  assert.equal(next.prefix.length,1);
+  live.status="interrupted";
+  w.records={data:[{id:"one",status:"interrupted",items:[]}]};
+  assert.equal((await snapshot("parent",bridge)).seed[0].role,"user");
+});
+
+test("side chat installs live messages before the boundary and never retries a failed transport",async()=>{
+  const source=read("build/tools/patch_workbench_webview.py").match(/FORK_REPLACEMENT = br"""([\s\S]+?)"""/)[1]
+    .replace("__CE_RECOVERY__",()=>read("web/__ce_recover_fork.js").replaceAll("window.__ce","ceRecovery.__ce"));
+  const open=Function("o","r","i","v","return (async()=>"+source+")()");
+  const prefix=[{type:"message",role:"user",content:[{type:"input_text",text:"question"}]}];
+  const opts={ceOpening:true,sideConversation:true,ephemeral:true,lastTurnId:"old",cePrefix:prefix};
+  const req={request:{threadId:"parent",threadSource:"side_chat",ephemeral:true}};
+  let fail=null,log=[];
+  const manager={getHostId:()=>"local",async sendRequest(method,p){
+    log.push(method);
+    if(method==="thread/fork"&&fail)throw Error(fail);
+    if(method==="thread/turns/list")return {data:[{turnId:"old",items:[{type:"agentMessage",text:"prior"}]}]};
+    if(method==="thread/inject_items"){
+      assert.equal(p.threadId,"child");
+      assert.deepEqual(p.items.map(m=>m.content[0].text),fail?["prior","question"]:["question"]);
+    }
+    return {thread:{id:"child",ephemeral:true}};
+  }};
+  await open(opts,req,manager);
+  assert.deepEqual(log,["thread/fork","thread/inject_items"]);
+  log=[];fail="Forking is not available for threads using paginated history yet.";
+  await open(opts,req,manager);
+  assert.deepEqual(log,["thread/fork","thread/turns/list","thread/start","thread/inject_items"]);
+  log=[];fail="connection interrupted";
+  await assert.rejects(open(opts,req,manager),/interrupted/);
+  assert.deepEqual(log,["thread/fork"]);
+});
+
+function protection(w,scope,entries,running,current=null) {
+  const source=read("web/__ce_workbench.js");
+  const code=fragment(source,"const protectedChatKey","function setThread(");
+  w.__CE_CHAT_SCOPE__=scope;
+  const calls=[];
+  const api=async route=>{
+    if(route==="running")return typeof running==="function"?running():running;
+    const id=route.split("=")[1];
+    if(!entries[id])throw Error("deleted");
+    return {id,...entries[id]};
+  };
+  return w.Function("api","threadId","calls",source.match(/const UUID = .*;/)[0]+
+    'const parents=[],sideChats=new Map(),root=document.body,taskDialog=null;let drawer=true;'+
+    'const closeDrawer=()=>{drawer=false;calls.push("close")},openSession=id=>calls.push(id),showError=()=>calls.push("error");'+
+    'function setThread(id){if(id!==threadId)routeRevision++;threadId=id;}'+code+
+    'return {resumeProtectedChat,rememberMain,setThread,sideChats,calls};')(api,current,calls);
+}
+test("protection tap waits for the router, restores the right account once and never reloads the running chat",async t=>{
+  const w=page();t.after(()=>w.close());
+  const [a,b,c,d,e]=Array.from({length:5},()=>require("node:crypto").randomUUID());
+  const entries={[a]:{updatedAt:1},[b]:{updatedAt:2},[c]:{isSubagent:true},[d]:{},[e]:{}};
+  const running={active:[b,c,d,e,a],scheduled:[d]};
+  const hot=protection(w,"first",entries,running,a);
+  hot.rememberMain({id:a});
+  hot.setThread(c);hot.rememberMain({id:c,isSubagent:true});
+  const cold=protection(w,"first",entries,running);
+  cold.sideChats.set(a,{id:e});
+  cold.resumeProtectedChat();cold.resumeProtectedChat();
+  assert.deepEqual(cold.calls,[]);
+  w.__ceNavigate=()=>{};
+  w.dispatchEvent(new w.Event("ce:route-ready"));await wait(0);
+  assert.deepEqual(cold.calls,["close",a]);
+  hot.setThread(a);await hot.resumeProtectedChat();
+  assert.deepEqual(hot.calls,["close"]);
+  const other=protection(w,"second",entries,{active:[]});
+  await other.resumeProtectedChat();assert.deepEqual(other.calls,["close"]);
+  const done=protection(w,"first",entries,{active:[]});
+  await done.resumeProtectedChat();assert.deepEqual(done.calls,["close",a]);
+  delete entries[a];
+  await done.resumeProtectedChat();assert.deepEqual(done.calls,["close",a]);
+  await cold.resumeProtectedChat();assert.deepEqual(cold.calls,["close",a,b]);
+});
+test("a delayed notification cannot override a later manual switch",async t=>{
+  const w=page();t.after(()=>w.close());w.__ceNavigate=()=>{};
+  const a=require("node:crypto").randomUUID(),b=require("node:crypto").randomUUID();
+  let resolve;
+  const home=protection(w,"user",{[a]:{}},()=>new Promise(done=>{resolve=done;}));
+  const first=home.resumeProtectedChat();
+  home.setThread(b);
+  resolve({active:[a]});await first;
+  assert.deepEqual(home.calls,["close"]);
 });

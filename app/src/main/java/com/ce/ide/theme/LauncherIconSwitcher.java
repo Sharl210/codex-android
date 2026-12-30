@@ -52,6 +52,7 @@ public final class LauncherIconSwitcher {
             pm.setComponentEnabledSetting(toDisable,
                     PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
                     PackageManager.DONT_KILL_APP);
+            com.ce.ide.core.BackgroundProtection.changed();
         } catch (RuntimeException error) {
             android.util.Log.w("LauncherIconSwitcher", "Failed to change launcher", error);
         }

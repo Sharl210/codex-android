@@ -255,7 +255,8 @@ public class MainActivity extends Activity
         rootLayout.addView(splash.view(), ViewParams.full());
         splash.loadInitial();
 
-        boolean recent = Intent.ACTION_MAIN.equals(getIntent().getAction())
+        receiveProtectionTap(getIntent());
+        boolean recent = !returnToChat && Intent.ACTION_MAIN.equals(getIntent().getAction())
                 && !getIntent().hasExtra(EXTRA_APPLY_OTA_UPDATE) && !DesktopModePrefs.isDesktopMode(this)
                 && new java.io.File(getFilesDir(), ".codex/auth.json").isFile()
                 && new java.io.File(getFilesDir(), ".codex/state_5.sqlite").isFile();
@@ -367,10 +368,41 @@ public class MainActivity extends Activity
         WebView wv = getWebView();
         syncDisplayRate();
         com.ce.ide.update.AppUpdateManager.getInstance(this).onWebViewPageFinished(wv);
+        deliverProtectionTap();
     }
 
     public WebView getWebView() {
         return webViewHost != null ? webViewHost.getWebView() : null;
+    }
+
+    private boolean returnToChat, sendingTap, retryTap;
+
+    private void receiveProtectionTap(Intent intent) {
+        if (!com.ce.ide.core.ForegroundNotification.OPEN_CONVERSATION.equals(intent.getAction())) return;
+        intent.setAction(Intent.ACTION_MAIN);
+        returnToChat = true;
+        if (recentHome != null) recentHome.close();
+        deliverProtectionTap();
+    }
+
+    // A newly created WebView can finish loading before the workbench is mounted.
+    private void deliverProtectionTap() {
+        if (!returnToChat || !foreground || !appLoaded || isDestroyed()) return;
+        if (sendingTap) {
+            retryTap = true;
+            return;
+        }
+        WebView web = getWebView();
+        if (web == null || !com.ce.ide.util.LoopbackHost.isCoreOriginUrl(
+                web.getUrl(), androidBridge.getEnginePort())) return;
+        sendingTap = true;
+        retryTap = false;
+        int generation = loadedGeneration;
+        web.evaluateJavascript("window.__ceProtectionTap?.() === true", result -> {
+            sendingTap = false;
+            if (generation == loadedGeneration && "true".equals(result)) returnToChat = false;
+            else if (retryTap || generation != loadedGeneration) deliverProtectionTap();
+        });
     }
 
     private void handleUpdateNotificationIntent(Intent intent) {
@@ -386,6 +418,7 @@ public class MainActivity extends Activity
 
     /** Idempotent; called by AndroidBridge.onUiReady() on the main thread. */
     public void dismissSplash() {
+        deliverProtectionTap();
         if (splash == null || splash.isDismissed() || splash.isFatalShown() || isDestroyed()) return;
         Log.i(TAG, "First UI ms=" + (android.os.SystemClock.elapsedRealtime() - startup));
         splash.dismiss();
@@ -399,6 +432,7 @@ public class MainActivity extends Activity
     }
 
     public void onHomeReady() {
+        deliverProtectionTap();
         if (recentHome == null || splash.isFatalShown() || !appLoaded) return;
         dismissSplash();
         WebView web = getWebView();
@@ -480,6 +514,7 @@ public class MainActivity extends Activity
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        receiveProtectionTap(intent);
         com.ce.ide.ssh.TransferService.attach(this,intent);
         handleUpdateNotificationIntent(intent);
     }
@@ -546,6 +581,7 @@ public class MainActivity extends Activity
         handler.post(pollServer);
         if (webViewHost != null) {
             AppLifecycle.resume(webViewHost.getWebView());
+            deliverProtectionTap();
         }
         com.ce.ide.update.AppUpdateManager.getInstance(this).onActivityResumed(this, getWebView());
         refreshTheme();
