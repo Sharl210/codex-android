@@ -325,6 +325,11 @@ dialog.ce-fx-menu { padding:8px; border-radius:18px; width:min(300px,calc(100vw 
   background:transparent; color:inherit; text-align:start; font:inherit;
 }
 .ce-fx-menu button:active { background:var(--ce-bg-active); }
+.ce-fx-relative {
+  display:flex; align-items:center; gap:9px; margin:8px 12px 0;
+  color:var(--ce-fg-secondary); font-size:13px; cursor:pointer;
+}
+.ce-fx-relative input { inline-size:18px; block-size:18px; accent-color:var(--vscode-focusBorder,#638ee8); }
 
 .ce-wb .ce-fx-location {
   display:flex; flex:none; align-items:center; padding:2px 8px;

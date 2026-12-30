@@ -22,6 +22,6 @@ Android 17 的原生渲染进程依赖两个 NativeOnlySandboxedProcessService�
 
 ## 已核对的运行时更新
 
-26.51215.51 固定 Codex CLI 0.180.0、Marketplace 扩展 26.51218.102019 与 Android ARM64 Chromium 快照 1784081。构建输入、扩展 chunk 适配、宿主资源索引、运行时清单、APK 内置资源和更新检查版本需同时更新。Chromium revision 与 ContentShell APK SHA-256 来源记录在 `docs/releases/v26.51215.51.md`。照片选择入口识别 `image/*` 的 WebChromeClient 请求，使用 Android 系统照片选择器，并在取消时只结束当前选择请求。
+26.51215.52 固定 Codex CLI 0.180.0、Marketplace 扩展 26.51218.102019 与 Android ARM64 Chromium 快照 1784081。构建输入、扩展 chunk 适配、宿主资源索引、运行时清单、APK 内置资源和更新检查版本需同时更新。Chromium revision 与 ContentShell APK SHA-256 来源记录在 `docs/releases/v26.51215.52.md`。照片选择入口识别 `image/*` 的 WebChromeClient 请求，使用 Android 系统照片选择器，并在取消时只结束当前选择请求。文件浏览器根目录必须保持只读，Android 根目录的 `access()` 失败不能直接标记目录不可用，应由目录枚举时逐条过滤。
 
 本版宿主运行时保留上游扩展所需的 app-data-worker.js，其余上游删除和重构未直接合入，仍以 fork 的终端、SSH、Linux 沙盒和浏览器实现为准。

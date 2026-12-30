@@ -462,7 +462,7 @@ async function servePakAsset(req, res, relPath) {
   if (!meta) return false;
   const [offset, length, isGz, mime] = meta;
   const patched = /(?:43646|290654|613960|658077|386956|698949|431217|276539|408433|563505|118137|414724|464700|143703|237775|759087|210724)\.[a-f0-9]+\.js$/.test(clean);
-  const version = patched ? 'W/"' + offset + '-' + length + '-265121551"' : null;
+  const version = patched ? 'W/"' + offset + '-' + length + '-265121552"' : null;
   if (version && req.headers["if-none-match"] === version) {
     res.writeHead(304, {"ETag":version, "Cache-Control":"no-cache"});
     res.end();
@@ -767,9 +767,36 @@ const documentsDir=path.join(HOME_DIR,"Documents");
 const fileRoots=new Map();
 const deviceDirs=[["shared",process.env.CE_SHARED_ROOT],["root","/"],
   ["data",process.env.CE_INTERNAL_ROOT],["external",process.env.CE_EXTERNAL_ROOT]];
+function pathWithin(root,target){
+  const rel=path.relative(root,target);
+  return rel===""||(!rel.startsWith(".."+path.sep)&&!path.isAbsolute(rel));
+}
 function isBrowsableSystemEntry(file){
   // procfs, sysfs and devfs are not regular storage, even when stat reports a regular file.
   return !/^\/(?:proc|sys|dev)(?:\/|$)/.test(file)&&!isProtectedSecretPath(file);
+}
+function allowedDevicePath(candidate){
+  const target=path.resolve(candidate);
+  if(target==="/")return true;
+  if(isAllowedWorkspacePath(target))return true;
+  return deviceDirs.some(([kind,root])=>kind!=="root"&&root&&pathWithin(path.resolve(root),target));
+}
+async function ensureFileRoot(candidate){
+  const requested=canonicalizeExplicitPath(candidate);
+  if(!requested||!allowedDevicePath(requested))throw Object.assign(Error("Workspace is not accessible."),{statusCode:403});
+  const real=await fs.promises.realpath(requested);
+  if(real!==requested)throw Object.assign(Error("Workspace links cannot be opened."),{statusCode:403});
+  if(!(await fs.promises.stat(real)).isDirectory())throw Object.assign(Error("Workspace is not a directory."),{statusCode:409});
+  const readOnly=real==="/";
+  const systemLocations=new Set(deviceDirs.map(([,root])=>root).filter(Boolean).map(canonicalizeAndroidPath));
+  const tools=createWorkbenchTools({
+    getWorkspace:()=>fileRoots.has(real)?real:null,
+    isAllowedWorkspace:dir=>dir===real&&(readOnly||systemLocations.has(real)||isAllowedWorkspacePath(dir)),
+    readOnly,
+    isAllowedEntry:readOnly?isBrowsableSystemEntry:undefined
+  });
+  fileRoots.set(real,tools);
+  return real;
 }
 async function fileProjects(){
   const roots=new Set([...wsRegistry.workspaces,shim.getWorkspaceDirectory(),...await discoverSessionWorkspaceDirs()].map(canonicalizeAndroidPath));
@@ -791,7 +818,10 @@ async function fileProjects(){
       if(!root||!path.isAbsolute(root))throw Error();
       dir=await fs.promises.realpath(root);
       if((dir==="/")!==readOnly||!(await fs.promises.stat(dir)).isDirectory())throw Error();
-      await fs.promises.access(dir,fs.constants.R_OK|fs.constants.X_OK);
+      // Android can deny access(2) on the filesystem root while allowing
+      // opendir/stat through the app's mount namespace. Root is read-only and
+      // each child is filtered by isBrowsableSystemEntry during enumeration.
+      if(!readOnly)await fs.promises.access(dir,fs.constants.R_OK|fs.constants.X_OK);
       items.push({path:dir,kind,name:path.basename(dir)||dir,readOnly});
     }catch{items.push({path:root||"",kind,unavailable:true,readOnly});}
   }
@@ -807,6 +837,7 @@ async function fileProjects(){
 async function filesFor(dir){
   if(!dir||dir===shim.getWorkspaceDirectory())return workbenchTools;
   if(!fileRoots.has(dir))await fileProjects();
+  if(!fileRoots.has(dir))await ensureFileRoot(dir);
   if(!fileRoots.has(dir))throw Object.assign(Error("Unknown project"),{statusCode:403});
   return fileRoots.get(dir);
 }

@@ -49,9 +49,15 @@ public final class ForegroundNotification {
                 + ((types & ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) != 0 ? " · 粗略定位" : "");
         String status=WakeProtection.status();
         String more=WakeProtection.exempt()?(TaskProtection.exempt()?" · 临时豁免已确认":" · 豁免未确认"):"";
+        android.content.Intent launch=com.ce.ide.theme.AppIcons.launch(service)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        android.app.PendingIntent open=android.app.PendingIntent.getActivity(service,4002,launch,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT|android.app.PendingIntent.FLAG_IMMUTABLE);
         return com.ce.ide.theme.AppIcons.notification(service, builder).setContentTitle(mode).setContentText(status)
                 .setStyle(new Notification.BigTextStyle().bigText(status+more))
                 .setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setContentIntent(open).setAutoCancel(false)
                 .addAction(new Notification.Action.Builder(android.R.drawable.ic_lock_idle_charging,WakeProtection.label(),control).build())
                 .setOngoing(true)
                 .build();

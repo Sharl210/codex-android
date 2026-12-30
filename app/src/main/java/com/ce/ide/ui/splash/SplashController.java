@@ -4,6 +4,7 @@ import android.animation.ObjectAnimator;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Color;
+import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
 import android.webkit.WebView;
@@ -34,6 +35,11 @@ public final class SplashController {
         view.setClickable(true);
         mark = new ImageView(context);
         mark.setImageResource(R.drawable.splash_logo);
+        // API 31+ already renders the logo in the system starting window.
+        // Keeping a second logo in the post-splash overlay caused the launch
+        // screen to flash twice. Older Android versions retain the native
+        // fallback logo because they have no system splash API.
+        mark.setVisibility(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? View.GONE : View.VISIBLE);
         int size = Math.round(62 * context.getResources().getDisplayMetrics().density);
         view.addView(mark, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
         pulse = ObjectAnimator.ofFloat(mark, View.ALPHA, .72f, 1f);
@@ -55,8 +61,9 @@ public final class SplashController {
         setVisible();
         mode = MODE_LOADING;
         if (diagnostics != null) diagnostics.setVisibility(View.GONE);
-        mark.setVisibility(View.VISIBLE);
-        if (!pulse.isStarted() && android.animation.ValueAnimator.areAnimatorsEnabled()) pulse.start();
+        mark.setVisibility(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? View.GONE : View.VISIBLE);
+        if (mark.getVisibility() == View.VISIBLE && !pulse.isStarted()
+                && android.animation.ValueAnimator.areAnimatorsEnabled()) pulse.start();
     }
 
     public void showTransient(String message) {

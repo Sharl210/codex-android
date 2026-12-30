@@ -65,9 +65,9 @@ test("device locations expose shared storage and a read-only root with preview o
   await api.refresh();
   ui.querySelector(".ce-fx-crumb").click();await tick();
   const menu=[...ui.querySelectorAll(".ce-fx-menu button")];
-  assert.deepEqual(menu.map(row=>row.firstChild.textContent),["内部存储","根目录","应用内部数据"]);
-  assert.match(menu[1].textContent,/只读/);
-  menu[1].click();await tick();
+  assert.deepEqual(menu.map(row=>row.firstChild.textContent),["跳转到目录…","内部存储","根目录","应用内部数据"]);
+  assert.match(menu[2].textContent,/只读/);
+  menu[2].click();await tick();
   assert.equal(ui.querySelector(".ce-fx-crumb bdi").textContent,"根目录");
   const file=ui.querySelector(".ce-fx-row");
   assert.ok(file);
@@ -80,6 +80,24 @@ test("device locations expose shared storage and a read-only root with preview o
   assert.match(ui.querySelector(".ce-fx-preview").textContent,/root preview/);
   assert.equal(ui.querySelector(".ce-fx-edit").hidden,true);
   assert.ok(traces.some(([url])=>url.includes("workspace=%2F")));
+});
+
+test("device folder picker supports absolute and relative path jumps",async t=>{
+  const projects=async()=>({items:[{path:"/local",name:"local"}]});
+  const {api,ui,traces}=view(t,null,projects);
+  await api.refresh();
+  ui.querySelector(".ce-fx-crumb").click();await tick();
+  const menu=[...ui.querySelectorAll(".ce-fx-menu button")];
+  assert.equal(menu[0].textContent,"跳转到目录…");
+  menu[0].click();await tick();
+  const dialog=ui.querySelector(".ce-fx-menu");
+  const input=dialog.querySelector("input[type=text]");
+  const relative=dialog.querySelector("input[type=checkbox]");
+  assert.ok(input&&relative);
+  input.value="child";relative.checked=true;
+  [...dialog.querySelectorAll("button")].find(b=>b.textContent==="跳转").click();
+  await tick();await tick();
+  assert.ok(traces.some(([url])=>url.includes("workspace=%2Flocal%2Fchild")));
 });
 
 test("same path on two hosts: preserve separate drafts and never use a local viewer or save route",async t=>{

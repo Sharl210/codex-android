@@ -255,6 +255,7 @@
       }
       if(menu!==box||!box.open)return;
       note.remove();
+      option(box,lang("跳转到目录…","Go to folder…"),pathJump);
       for(const item of items){
         const title=item.kind==="shared"?lang("内部存储","Internal storage"):
           item.kind==="root"?lang("根目录","Root directory"):
@@ -333,6 +334,46 @@
       name.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)ok.click();};
       box.append(name,ok);
       name.focus();name.select();
+    }
+    function pathJump(){
+      const box=popup(lang("跳转到目录","Go to folder"));
+      const field=element("input","ce-fx-destination");
+      field.type="text";
+      field.placeholder=lang("输入绝对路径","Enter an absolute path");
+      field.setAttribute("aria-label",lang("目录路径","Folder path"));
+      field.spellcheck=false;
+      const row=element("label","ce-fx-relative");
+      const relative=element("input");
+      relative.type="checkbox";
+      row.append(relative,element("span",null,lang("相对路径","Relative path")));
+      const actions=element("div","ce-fx-actions");
+      const cancel=button("",lang("取消","Cancel"),()=>box.close());
+      const ok=button("",lang("跳转","Go"),()=>{
+        const raw=field.value.trim();
+        if(!raw)return;
+        const current=workspace+(breadcrumbPath?"/"+breadcrumbPath:"");
+        let target=raw.replace(/\\/g,"/");
+        if(relative.checked){
+          if(target.startsWith("/"))target=target.slice(1);
+          target=current+(target?"/"+target:"");
+        } else if(!target.startsWith("/")) {
+          notify(lang("请输入绝对路径，或勾选相对路径","Enter an absolute path or select Relative path"));
+          return;
+        }
+        target=target.replace(/\/+/g,"/");
+        const parts=[];
+        for(const part of target.split("/")){
+          if(!part||part===".")continue;
+          if(part==="..")parts.pop();else parts.push(part);
+        }
+        const normalized="/"+parts.join("/");
+        box.close();
+        Promise.resolve().then(()=>setWorkspace(normalized)).catch(report);
+      });
+      field.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)ok.click();};
+      actions.append(cancel,ok);
+      box.append(field,row,actions);
+      field.focus();
     }
     window.addEventListener("ce:transfer-complete",()=>{if(initialized)refresh().catch(report);});
     function fileOps(box,h,path,folder,context=true){

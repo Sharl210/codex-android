@@ -504,6 +504,7 @@
       const header = element("div", "ce-wb-head");
       const heading = element("strong", "", title);
       heading.id = outer.id + "-heading";
+      heading.tabIndex = -1;
       outer.setAttribute("aria-labelledby", heading.id);
       header.append(heading, button(close, () => closeDrawer(edge), "close", "icon"));
       outer.append(header);
@@ -621,7 +622,10 @@
       }
       updatePanels();
       if (refresh && kind === "tools" && tool === "files") void refreshFiles();
-      (edge === "left" ? left : right).header.lastChild.focus({ preventScroll: true });
+      // Keep the initial focus on the non-actionable heading. Focusing the
+      // close button here made Android WebView paint a persistent green focus
+      // ring as soon as a drawer opened.
+      (edge === "left" ? left : right).heading.focus({ preventScroll: true });
     }
 
     function closeDrawer(edge, fromBack, confirmed = false) {
