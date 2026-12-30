@@ -157,7 +157,10 @@ def stage_extension(vsix, target):
             (f"extension/{main.as_posix()}", "extension.js"),
             ("extension/package.json", "package.json"),
             ("extension/LICENSE.md", "LICENSE.md"),
-            ("extension/app-data-worker.js", "app-data-worker.js"),
+            # Recent Marketplace packages moved the worker under `out/` while
+            # keeping it as the extension's host worker.  Stage it under the
+            # stable runtime name expected by the Android host.
+            ("extension/out/app-data-worker.js", "app-data-worker.js"),
             ("extension/webview/index.html", "webview/index.html"),
         ):
             put_bytes(host / staged, archive.read(original))

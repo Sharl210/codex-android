@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.48.md">本次更新</a>
+    <a href="docs/releases/v26.51215.49.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -60,7 +60,7 @@
 
 </details>
 
-## ✨ v26.51215.48
+## ✨ v26.51215.49
 
 - **真机文件位置**　文件浏览器新增「内部存储」和「根目录」。内部存储可正常管理项目文件，根目录支持目录浏览和文件预览并保持只读。
 - **运行时同步**　内置 Codex CLI 保持 0.180.0，Marketplace 扩展更新到 26.51218.102019，并纳入扩展所需的 `app-data-worker.js`。Chromium Android ARM64 更新到 1784081。
