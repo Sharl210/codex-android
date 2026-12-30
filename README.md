@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.52.md">本次更新</a>
+    <a href="docs/releases/v26.51215.54.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -60,11 +60,11 @@
 
 </details>
 
-## ✨ v26.51215.52
+## ✨ v26.51215.54
 
-- **文件浏览**　根目录在 Android 权限差异下仍可只读浏览，新增绝对路径与相对路径跳转，并继续过滤系统伪文件系统和受保护凭据。
-- **启动体验**　Android 12+ 只显示一次系统 Logo，侧栏初始焦点不再落到关闭按钮，保活通知点击可直接回到应用首页。
-- **运行时同步**　内置 Codex CLI 保持 0.180.0，Marketplace 扩展保持 26.51218.102019，Chromium Android ARM64 保持 1784081。
+- **按路径找文件**　打开文件浏览器右上角的「⋯ → 跳转到路径…」。输入文件路径会展开所在目录，目标文件居中高亮。勾选「相对路径」后，从当前目录开始查找。
+- **排列方式**　支持按修改时间从新到旧、从旧到新，或按文件名 A–Z、Z–A 排列。真机项目、Linux 沙盒和 SSH 主机各自记住选择。
+- **启动体验**　常规启动跳过整套 Web 资源的重复扫描。先显示原生界面，再准备 WebView，减少启动时的空白和意外焦点框。
 
 ## v26.51215.47
 

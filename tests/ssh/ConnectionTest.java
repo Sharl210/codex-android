@@ -38,13 +38,18 @@ public class ConnectionTest {
             job.disconnect();
             ChannelSftp c=(ChannelSftp)ssh.openChannel("sftp");
             c.connect(5000);
+            JSONObject stat=op(c,"stat","/same.txt");
+            ok("file".equals(stat.getString("type"))&&"same.txt".equals(stat.getString("path")));
+            ok("directory".equals(op(c,"stat","/").getString("type")));
             JSONObject file=op(c,"file","/same.txt");
             ok(file.getString("text").equals(profile.getString("fixture")));
             op(c,"mkdir","/example");
             op(c,"create","/example/demo","text","a\nb");
             op(c,"copy","/example/demo","dest","/example/second");
             op(c,"rename","/example/second","dest","/example/moved");
-            ok(op(c,"files","/example").getJSONArray("entries").length()==2);
+            JSONObject listing=op(c,"files","/example");
+            ok(listing.getJSONArray("entries").length()==2);
+            ok(listing.getJSONArray("entries").getJSONObject(0).has("mtimeMs"));
             ok((c.lstat("/example").getPermissions()&0777)==0700);
             for(ChannelSftp.LsEntry entry:c.ls("/example"))if(!entry.getFilename().startsWith("."))
                 RemoteFiles.call(c,new JSONObject(),new JSONObject().put("op","remove").put("path","/example/"+entry.getFilename()).put("folder",false),null,null);

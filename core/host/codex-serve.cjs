@@ -769,7 +769,7 @@ const deviceDirs=[["shared",process.env.CE_SHARED_ROOT],["root","/"],
   ["data",process.env.CE_INTERNAL_ROOT],["external",process.env.CE_EXTERNAL_ROOT]];
 function pathWithin(root,target){
   const rel=path.relative(root,target);
-  return rel===""||(!rel.startsWith(".."+path.sep)&&!path.isAbsolute(rel));
+  return rel===""||(rel!==".."&&!rel.startsWith(".."+path.sep)&&!path.isAbsolute(rel));
 }
 function isBrowsableSystemEntry(file){
   // procfs, sysfs and devfs are not regular storage, even when stat reports a regular file.
@@ -778,20 +778,24 @@ function isBrowsableSystemEntry(file){
 function allowedDevicePath(candidate){
   const target=path.resolve(candidate);
   if(target==="/")return true;
+  if(isProtectedWritePath(target))return false;
   if(isAllowedWorkspacePath(target))return true;
   return deviceDirs.some(([kind,root])=>kind!=="root"&&root&&pathWithin(path.resolve(root),target));
 }
 async function ensureFileRoot(candidate){
   const requested=canonicalizeExplicitPath(candidate);
   if(!requested||!allowedDevicePath(requested))throw Object.assign(Error("Workspace is not accessible."),{statusCode:403});
-  const real=await fs.promises.realpath(requested);
+  // The Android app process can enumerate `/` while realpath/access checks on
+  // that mount point are rejected by SELinux.  Root is an explicit read-only
+  // location, so preserve the canonical root and let the entry filter police
+  // its children.
+  const real=requested==="/"?requested:await fs.promises.realpath(requested);
   if(real!==requested)throw Object.assign(Error("Workspace links cannot be opened."),{statusCode:403});
   if(!(await fs.promises.stat(real)).isDirectory())throw Object.assign(Error("Workspace is not a directory."),{statusCode:409});
   const readOnly=real==="/";
-  const systemLocations=new Set(deviceDirs.map(([,root])=>root).filter(Boolean).map(canonicalizeAndroidPath));
   const tools=createWorkbenchTools({
     getWorkspace:()=>fileRoots.has(real)?real:null,
-    isAllowedWorkspace:dir=>dir===real&&(readOnly||systemLocations.has(real)||isAllowedWorkspacePath(dir)),
+    isAllowedWorkspace:dir=>dir===real&&allowedDevicePath(dir),
     readOnly,
     isAllowedEntry:readOnly?isBrowsableSystemEntry:undefined
   });
@@ -816,14 +820,19 @@ async function fileProjects(){
     const readOnly=kind==="root";
     try{
       if(!root||!path.isAbsolute(root))throw Error();
-      dir=await fs.promises.realpath(root);
+      dir=kind==="root"&&root==="/"?"/":await fs.promises.realpath(root);
       if((dir==="/")!==readOnly||!(await fs.promises.stat(dir)).isDirectory())throw Error();
       // Android can deny access(2) on the filesystem root while allowing
       // opendir/stat through the app's mount namespace. Root is read-only and
       // each child is filtered by isBrowsableSystemEntry during enumeration.
       if(!readOnly)await fs.promises.access(dir,fs.constants.R_OK|fs.constants.X_OK);
       items.push({path:dir,kind,name:path.basename(dir)||dir,readOnly});
-    }catch{items.push({path:root||"",kind,unavailable:true,readOnly});}
+    }catch{
+      // Keep the root entry usable when Android rejects a metadata probe.  The
+      // file tool itself performs the safe read-only enumeration.
+      if(kind==="root"&&root==="/") items.push({path:"/",kind,name:"/",readOnly:true});
+      else items.push({path:root||"",kind,unavailable:true,readOnly});
+    }
   }
   const systemLocations=new Set(items.map(x=>x.path).filter(Boolean));
   items.push(...projects.filter(x=>!systemLocations.has(x.path)));
@@ -836,10 +845,24 @@ async function fileProjects(){
 }
 async function filesFor(dir){
   if(!dir||dir===shim.getWorkspaceDirectory())return workbenchTools;
-  if(!fileRoots.has(dir))await fileProjects();
   if(!fileRoots.has(dir))await ensureFileRoot(dir);
   if(!fileRoots.has(dir))throw Object.assign(Error("Unknown project"),{statusCode:403});
   return fileRoots.get(dir);
+}
+async function locateDevicePath(raw, active){
+  if(!path.isAbsolute(raw)||raw.length>4096)throw Object.assign(Error("Invalid path"),{statusCode:400});
+  const target=canonicalizeExplicitPath(raw);
+  if(!isBrowsableSystemEntry(target))throw Object.assign(Error("Workspace entry is not accessible."),{statusCode:403});
+  // Keep the active view when possible, including the read-only system root.
+  // A cross-project jump uses the closest known root, never an arbitrary
+  // writable parent inferred from the supplied file name.
+  const root=canonicalizeExplicitPath(active);
+  const matches=dir=>dir && pathWithin(dir,target) && allowedDevicePath(dir);
+  const known=[shim.getWorkspaceDirectory(),...wsRegistry.workspaces,documentsDir,
+    ...deviceDirs.map(([,dir])=>dir),...fileRoots.keys()].filter(Boolean).map(canonicalizeAndroidPath);
+  const base=matches(root)?root:known.filter(matches).sort((a,b)=>b.length-a.length)[0]||"/";
+  const result=await (await filesFor(base)).entryInfo(path.relative(base,target));
+  return {...result,workspace:base};
 }
 function announcePanel(payload) {
   broadcastHostEvent("open_preview", payload);
@@ -1932,8 +1955,9 @@ const server = http.createServer(async (req, res) => {
         }
         if(route==="file-roots")return sendJson(res,200,{items:await fileProjects()});
         const relative = parsed.searchParams.get("path") || "";
+        if(route==="file-location")return sendJson(res,200,await locateDevicePath(relative,parsed.searchParams.get("workspace")));
         const browserFiles=await filesFor(parsed.searchParams.get("workspace"));
-        if (route === "files") return sendJson(res, 200, await browserFiles.listFiles(relative));
+        if (route === "files") return sendJson(res, 200, await browserFiles.listFiles(relative,parsed.searchParams.get("include")||""));
         if (route === "image") {
           await browserFiles.streamImage(relative, parsed.searchParams.get("workspace"), res);
           return;

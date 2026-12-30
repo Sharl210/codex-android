@@ -10,6 +10,8 @@ import android.view.View;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.ProgressBar;
+import android.widget.TextView;
 
 import com.ce.ide.R;
 import com.ce.ide.theme.ThemeManager;
@@ -22,6 +24,8 @@ public final class SplashController {
 
     private final FrameLayout view;
     private final ImageView mark;
+    private final ProgressBar progress;
+    private final TextView status;
     private final ObjectAnimator pulse;
     private final ThemeManager theme;
     private WebView diagnostics;
@@ -42,6 +46,20 @@ public final class SplashController {
         mark.setVisibility(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? View.GONE : View.VISIBLE);
         int size = Math.round(62 * context.getResources().getDisplayMetrics().density);
         view.addView(mark, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
+        progress = new ProgressBar(context);
+        int spinner = Math.round(26 * context.getResources().getDisplayMetrics().density);
+        FrameLayout.LayoutParams progressParams = new FrameLayout.LayoutParams(spinner, spinner,
+                Gravity.CENTER);
+        progressParams.topMargin = Math.round((Build.VERSION.SDK_INT >= 31 ? -18 : 58) * context.getResources().getDisplayMetrics().density);
+        view.addView(progress, progressParams);
+        status = new TextView(context);
+        status.setText("zh".equals(java.util.Locale.getDefault().getLanguage()) ? "正在启动…" : "Starting…");
+        status.setTextSize(13);
+        status.setGravity(Gravity.CENTER);
+        FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(-1,
+                Math.round(32 * context.getResources().getDisplayMetrics().density), Gravity.CENTER);
+        statusParams.topMargin = Math.round((Build.VERSION.SDK_INT >= 31 ? 24 : 100) * context.getResources().getDisplayMetrics().density);
+        view.addView(status, statusParams);
         pulse = ObjectAnimator.ofFloat(mark, View.ALPHA, .72f, 1f);
         pulse.setDuration(1100);
         pulse.setRepeatCount(ObjectAnimator.INFINITE);
@@ -61,6 +79,8 @@ public final class SplashController {
         setVisible();
         mode = MODE_LOADING;
         if (diagnostics != null) diagnostics.setVisibility(View.GONE);
+        progress.setVisibility(View.VISIBLE);
+        status.setVisibility(View.VISIBLE);
         mark.setVisibility(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? View.GONE : View.VISIBLE);
         if (mark.getVisibility() == View.VISIBLE && !pulse.isStarted()
                 && android.animation.ValueAnimator.areAnimatorsEnabled()) pulse.start();
@@ -79,6 +99,8 @@ public final class SplashController {
         setVisible();
         pulse.cancel();
         mark.setVisibility(View.GONE);
+        progress.setVisibility(View.GONE);
+        status.setVisibility(View.GONE);
         if (diagnostics == null) {
             diagnostics = new WebView(view.getContext());
             diagnostics.getSettings().setJavaScriptEnabled(true);
@@ -108,6 +130,8 @@ public final class SplashController {
         dismissed = true;
         view.setClickable(false);
         pulse.cancel();
+        progress.setVisibility(View.GONE);
+        status.setVisibility(View.GONE);
         view.animate().cancel();
         view.animate().alpha(0f).setDuration(100).withEndAction(() -> {
             if (dismissed) view.setVisibility(View.GONE);
@@ -117,6 +141,8 @@ public final class SplashController {
     public void refresh() {
         view.setBackgroundColor(theme.getBackgroundColor());
         mark.setColorFilter(Color.parseColor(theme.getForegroundHex()));
+        progress.getIndeterminateDrawable().setTint(Color.parseColor(theme.getForegroundHex()));
+        status.setTextColor(Color.parseColor(theme.getForegroundHex()));
     }
 
     public void destroy() {

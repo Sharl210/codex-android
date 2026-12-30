@@ -84,7 +84,7 @@ public final class CoreInstaller {
         File apk = new File(ctx.getApplicationInfo().sourceDir);
         String webVersion = apk.getAbsolutePath() + ":" + apk.lastModified() + ":" + apk.length();
         File webDir = rm.getWebDir();
-        if (!upToDate || !webReady(ctx, webDir, webVersion)) {
+        if (!upToDate || !webReady(webDir, webVersion)) {
             try {
                 AssetUnpacker.unpackTree(ctx.getAssets(), RuntimePaths.WEB_ASSET, webDir);
                 writeMarker(webDir, RuntimePaths.WEB_MARKER, webVersion);
@@ -110,27 +110,25 @@ public final class CoreInstaller {
         ensureUsrBinCoreLinks(ctx, bin);
     }
 
-    private static boolean webReady(Context ctx, File dir, String expected) {
+    private static boolean webReady(File dir, String expected) {
+        // The web bundle is immutable for a given APK.  Scanning every asset on
+        // every cold start made the first frame wait behind thousands of APK
+        // asset lookups on slower Android storage.  The marker plus a few
+        // always-required entry points is enough for the normal path.  A
+        // missing sentinel still falls back to the regular unpack path, so a
+        // partial install is repaired instead of being accepted.
         try (InputStream stream = new FileInputStream(new File(dir, RuntimePaths.WEB_MARKER))) {
             if (!expected.equals(IoUtil.readAll(stream, "UTF-8").trim())) return false;
-            return assetTreePresent(ctx, RuntimePaths.WEB_ASSET, dir);
+            for (String sentinel : new String[]{
+                    "__ce_android_boot.js", "__ce_workbench.js", "__ce_file_explorer.js",
+                    "__ce_workbench.css", "__ce_file_explorer.css"}) {
+                File file = new File(dir, sentinel);
+                if (!file.isFile() || file.length() == 0) return false;
+            }
+            return true;
         } catch (IOException ignored) {
             return false;
         }
-    }
-
-    private static boolean assetTreePresent(Context ctx, String asset, File dir) throws IOException {
-        String[] names = ctx.getAssets().list(asset);
-        if (names == null || names.length == 0) return false;
-        for (String name : names) {
-            File child = new File(dir, name);
-            if (child.isDirectory()) {
-                if (!assetTreePresent(ctx, asset + "/" + name, child)) return false;
-            } else if (!child.isFile() || child.length() == 0) {
-                return false;
-            }
-        }
-        return true;
     }
 
     public static void ensureUsrBinCoreLinks(Context ctx, File runtimeBin) {

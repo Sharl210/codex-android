@@ -22,6 +22,39 @@ test("read-only file roots can preview entries but reject writes",async t=>{
   await assert.rejects(tools.saveFile({workspace:dir,path:"root.txt",text:"changed",revision:"unused"}),/read-only/);
   assert.equal(await fs.promises.readFile(path.join(dir,"root.txt"),"utf8"),"preview");
 });
+test("file path lookup distinguishes directories and files and listings expose modification times",async t=>{
+  const dir=await fs.promises.mkdtemp(path.join(require("node:os").tmpdir(),"ce-entry-info-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  await fs.promises.mkdir(path.join(dir,"sub"));
+  await fs.promises.writeFile(path.join(dir,"item.txt"),"x");
+  const tools=createWorkbenchTools({getWorkspace:()=>dir,isAllowedWorkspace:real=>real===dir});
+  assert.deepEqual(await tools.entryInfo("sub"),{path:"sub",type:"directory"});
+  assert.deepEqual(await tools.entryInfo("item.txt"),{path:"item.txt",type:"file"});
+  const listing=await tools.listFiles("");
+  assert.deepEqual(listing.entries.map(entry=>entry.name),["sub","item.txt"]);
+  assert.ok(listing.entries.every(entry=>Number.isFinite(entry.mtimeMs)));
+});
+test("file listing includes a path-jump target even after the ordinary entry cap",async t=>{
+  const dir=await fs.promises.mkdtemp(path.join(require("node:os").tmpdir(),"ce-entry-target-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  await Promise.all(Array.from({length:520},(_,i)=>fs.promises.writeFile(path.join(dir,"entry-"+i),"x")));
+  const tools=createWorkbenchTools({getWorkspace:()=>dir,isAllowedWorkspace:real=>real===dir});
+  const first=await tools.listFiles("");
+  const seen=new Set(first.entries.map(e=>e.name));
+  const target=(await fs.promises.readdir(dir)).find(name=>!seen.has(name));
+  assert.ok(target);
+  const listing=await tools.listFiles("",target);
+  assert.ok(listing.truncated);
+  assert.ok(listing.entries.some(entry=>entry.name===target));
+  assert.ok(listing.entries.every(entry=>Number.isFinite(entry.mtimeMs)));
+});
+test("the Android filesystem root stays browsable through direct paths",{skip:!(["linux","android"].includes(process.platform))},async()=>{
+  const tools=createWorkbenchTools({getWorkspace:()=>"/",isAllowedWorkspace:real=>real==="/",
+    readOnly:true,isAllowedEntry:entry=>!/^\/(?:proc|sys|dev)(?:\/|$)/.test(entry)});
+  const listing=await tools.listFiles("");
+  assert.ok(listing.entries.length>0);
+  assert.ok(listing.entries.every(entry=>!/^\/(?:proc|sys|dev)(?:\/|$)/.test(entry.path)));
+});
 test("config changes only the two exact managed commands and preserves other definitions",()=>{
   const cfg={node:"/ce/node",extensionDir:"/ce/host",port:19991};
   const original='[mcp_servers.android_terminal]\ncommand = "/ce/node"\nargs = ['+JSON.stringify(path.join(cfg.extensionDir,"terminal.cjs"))+', "--mcp"]\n';

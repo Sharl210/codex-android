@@ -55,7 +55,8 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace, readOnly = fal
     const selected = getWorkspace();
     if (typeof selected !== "string" || !path.isAbsolute(selected)) throw error(409, "No active workspace.");
     try {
-      const real = await fsp.realpath(selected);
+      const rootSelection = readOnly && selected === path.parse(selected).root;
+      const real = rootSelection ? selected : await fsp.realpath(selected);
       if ((real === path.parse(real).root && !readOnly) || real.split(path.sep).some(isSensitiveName) ||
           (isAllowedWorkspace && !isAllowedWorkspace(real))) {
         throw error(403, "Workspace is not accessible.");
@@ -80,8 +81,13 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace, readOnly = fal
     const root = await workspace();
     let current = root.real;
     const handles = [];
+    // Android's /proc/self/fd symlink can be denied for the filesystem root
+    // even while direct stat/opendir/open calls are permitted.  Keep the root
+    // read-only and use direct paths there.  Descendant paths remain pinned by
+    // the normal descriptor walk everywhere else.
+    const useFdPaths = HAS_FD_PATHS && root.real !== path.parse(root.real).root;
     try {
-      if (HAS_FD_PATHS) {
+      if (useFdPaths) {
         const rootHandle = await fsp.open(current, DIR_FLAGS);
         handles.push(rootHandle);
         await checkReal(fdPath(rootHandle), current);
@@ -89,18 +95,18 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace, readOnly = fal
 
       for (let i = 0; i < parts.length; i++) {
         const name = parts[i];
-        const parent = HAS_FD_PATHS ? fdPath(handles[handles.length - 1]) : current;
+        const parent = useFdPaths ? fdPath(handles[handles.length - 1]) : current;
         const candidate = path.join(parent, name);
-        const wantFile = type === "file" && i === parts.length - 1;
         current = path.join(current, name);
         if (isAllowedEntry && !isAllowedEntry(current)) throw error(403, "Workspace entry is not accessible.");
         const stat = await fsp.lstat(candidate);
+        const wantFile = i === parts.length - 1 && (type === "file" || (type === "entry" && stat.isFile()));
         if (stat.isSymbolicLink()) throw error(403, "Workspace links cannot be opened.");
         if (wantFile ? !stat.isFile() : !stat.isDirectory()) {
           throw error(400, wantFile ? "Workspace entry is not a regular file." : "Workspace entry is not a directory.");
         }
 
-        if (wantFile || HAS_FD_PATHS) {
+        if (wantFile || useFdPaths) {
           const flags = writable ? FILE_FLAGS | fs.constants.O_RDWR : FILE_FLAGS;
           const handle = await fsp.open(candidate, wantFile ? flags : DIR_FLAGS);
           handles.push(handle);
@@ -108,14 +114,14 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace, readOnly = fal
           if (stat.dev !== actual.dev || stat.ino !== actual.ino || (wantFile && (!actual.isFile() || actual.nlink > 1))) {
             throw error(403, "Workspace entry cannot be opened safely.");
           }
-          await checkReal(HAS_FD_PATHS ? fdPath(handle) : candidate, current);
+          await checkReal(useFdPaths ? fdPath(handle) : candidate, current);
         } else {
           await checkReal(candidate, current);
         }
       }
 
       const handle = handles[handles.length - 1];
-      const result = await use(HAS_FD_PATHS ? fdPath(handle) : current, handle, parts.join("/"));
+      const result = await use(useFdPaths ? fdPath(handle) : current, handle, parts.join("/"));
       if (getWorkspace() !== root.selected) throw error(409, "Active workspace changed. Try again.");
       return result;
     } catch (err) {
@@ -125,7 +131,14 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace, readOnly = fal
     }
   }
 
-  async function listFiles(relativePath = "") {
+  async function entryInfo(relativePath = "") {
+    return withEntry(relativePath, "entry", async (absolute, handle, displayPath) => {
+      const stat = handle ? await handle.stat() : await fsp.lstat(absolute);
+      return { path: displayPath, type: stat.isDirectory() ? "directory" : "file" };
+    });
+  }
+
+  async function listFiles(relativePath = "", include = "") {
     return withEntry(relativePath, "directory", async (absolute, _handle, displayPath) => {
       const directory = await fsp.opendir(absolute);
       const entries = [];
@@ -142,8 +155,31 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace, readOnly = fal
           type: entry.isDirectory() ? "directory" : "file",
         });
       }
-      entries.sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name));
-      return { path: displayPath, entries, truncated };
+      const withExtra = truncated && safeName(include) && !entries.some(entry => entry.name === include) &&
+          (!isAllowedEntry || isAllowedEntry(path.resolve(getWorkspace(), displayPath, include)));
+      if (withExtra) {
+        entries.push({name:include, path:displayPath ? `${displayPath}/${include}` : include});
+      }
+      const result = [];
+      for (let i=0; i<entries.length; i+=32) {
+        const batch = await Promise.all(entries.slice(i,i+32).map(async entry => {
+          try {
+            const stat = await fsp.lstat(path.join(absolute, entry.name));
+            const type = stat.isDirectory() ? "directory" : stat.isFile() ? "file" : null;
+            if (!type || (entry.type && entry.type !== type)) return null;
+            return {...entry, type, mtimeMs:stat.mtimeMs};
+          } catch (e) {
+            if (e.code === "ENOENT") return null;
+            if (["EACCES","EPERM"].includes(e.code)) {
+              return withExtra && entry.name === include ? null : {...entry, mtimeMs:null};
+            }
+            throw e;
+          }
+        }));
+        result.push(...batch.filter(Boolean));
+      }
+      result.sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name));
+      return { path: displayPath, entries: result, truncated };
     });
   }
 
@@ -235,7 +271,7 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace, readOnly = fal
       }, true);
     } finally { saving.delete(relative); }
   }
-  return { listFiles, readFile, saveFile, streamImage };
+  return { listFiles, entryInfo, readFile, saveFile, streamImage };
 }
 
 module.exports = { createWorkbenchTools };

@@ -152,6 +152,22 @@
     const lang = (zh,en) => language === "zh" ? zh : en;
     let localRoot=workspace, host=null, switching=0;
     const positions = new Map();
+    const SORT_KEY="ce.fileExplorer.sort.";
+    const orders=new Map();
+    const collator=new Intl.Collator(undefined,{sensitivity:"base",numeric:true});
+    const sortOrder=()=>{
+      if(!orders.has(workspace)){
+        let value;
+        try{value=localStorage.getItem(SORT_KEY+workspace);}catch{}
+        orders.set(workspace,value||"name-asc");
+      }
+      return orders.get(workspace);
+    };
+    const setSortOrder=value=>{
+      orders.set(workspace,value);
+      try{localStorage.setItem(SORT_KEY+workspace,value);}catch{}
+    };
+    let navigation=0;
     const bar = element("div","ce-fx-location");
     const deviceLabel=lang("真机","Device");
     const hostName=h=>h.sandbox?lang("Linux 沙盒","Linux sandbox"):h.name;
@@ -255,7 +271,7 @@
       }
       if(menu!==box||!box.open)return;
       note.remove();
-      option(box,lang("跳转到目录…","Go to folder…"),pathJump);
+      option(box,lang("跳转到路径…","Go to path…"),pathJump);
       for(const item of items){
         const title=item.kind==="shared"?lang("内部存储","Internal storage"):
           item.kind==="root"?lang("根目录","Root directory"):
@@ -335,12 +351,14 @@
       box.append(name,ok);
       name.focus();name.select();
     }
-    function pathJump(){
-      const box=popup(lang("跳转到目录","Go to folder"));
+    function pathJump(directory=selected?parentOf(selected):breadcrumbPath){
+      ++navigation;
+      const start=(host?"":workspace)+"/"+directory;
+      const box=popup(lang("跳转到路径","Go to path"));
       const field=element("input","ce-fx-destination");
       field.type="text";
-      field.placeholder=lang("输入绝对路径","Enter an absolute path");
-      field.setAttribute("aria-label",lang("目录路径","Folder path"));
+      field.placeholder=lang("输入文件或文件夹路径","Enter a file or folder path");
+      field.setAttribute("aria-label",lang("文件或文件夹路径","File or folder path"));
       field.spellcheck=false;
       const row=element("label","ce-fx-relative");
       const relative=element("input");
@@ -351,7 +369,7 @@
       const ok=button("",lang("跳转","Go"),()=>{
         const raw=field.value.trim();
         if(!raw)return;
-        const current=workspace+(breadcrumbPath?"/"+breadcrumbPath:"");
+        const current=start;
         let target=raw.replace(/\\/g,"/");
         if(relative.checked){
           if(target.startsWith("/"))target=target.slice(1);
@@ -368,12 +386,84 @@
         }
         const normalized="/"+parts.join("/");
         box.close();
-        Promise.resolve().then(()=>setWorkspace(normalized)).catch(report);
+        Promise.resolve().then(()=>locatePath(normalized)).catch(report);
       });
       field.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)ok.click();};
       actions.append(cancel,ok);
       box.append(field,row,actions);
       field.focus();
+    }
+    async function locatePath(target){
+      const origin=host, base=workspace, at=switching, token=++navigation;
+      const current=()=>origin===host && base===workspace && at===switching && token===navigation;
+      const missing=lang("找不到文件或文件夹","File or folder not found");
+      const remoteOp=(op,path)=>remoteFiles({op,host:origin.id,identity:origin.identity,path});
+      try {
+        const info=origin ? await remoteOp("stat",target)
+          : await localRequest(route("file-location",target)+"&workspace="+encodeURIComponent(base));
+        if(!current())return;
+        const root=origin?base:info.workspace;
+        const path=info.path;
+        const isFile=info.type==="file";
+        if(!root || typeof path!=="string" || (isFile && !path) || (!isFile && info.type!=="directory"))
+          throw Error(missing);
+        const parent=isFile?parentOf(path):path;
+        const pending=new Map();
+        // Validate the branch before replacing anything. A failed lookup
+        // must not close an editor or leave a half-expanded tree.
+        const parents=[parent];
+        if(!origin)for(let dir=parent;dir;dir=parentOf(dir))parents.unshift(parentOf(dir));
+        for(const [index,dir] of parents.entries()){
+          const child=parents[index+1] || (isFile?path:"");
+          const include=child?"&include="+encodeURIComponent(nameOf(child)):"";
+          const result=origin ? await remoteOp("files","/"+dir)
+            : await localRequest(route("files",dir)+"&workspace="+encodeURIComponent(root)+include);
+          if(!current())return;
+          const entries=result.entries.filter(e=>e.path && parentOf(e.path)===dir);
+          if(child && !entries.some(e=>e.path===child && e.type===(child===path&&isFile?"file":"directory") && !e.special))
+            throw Error(missing);
+          pending.set(dir,{entries,truncated:result.truncated});
+        }
+        confirmExit(()=>{
+          if(!current())return;
+          if(!origin)localRoot=root;
+          reset(root,true);
+          initialized=true;
+          breadcrumbPath=parent;
+          for(const [dir,data] of pending){
+            directories.set(dir,data);
+            if(dir && !origin)expanded.add(dir);
+          }
+          focused=path;
+          renderBreadcrumb();
+          renderTree();
+          tree.scrollTop=0;
+          if(isFile)centerFileRow(path);
+          else if(!origin && path)visibleItems.get(path)?.row.scrollIntoView({block:"start"});
+        });
+      }catch(e){
+        if(!current())return;
+        notify(e.message==="HTTP 404"?missing:e.message==="HTTP 403"?noAccess:
+          e.message==="HTTP 400"?lang("路径不可用","Invalid path"):e.message||copy.failed);
+      }
+    }
+    function centerFileRow(path){
+      const row=visibleItems.get(path)?.row;
+      if(!row)return;
+      requestAnimationFrame(()=>{
+        if(!tree.contains(row)||tree.hidden)return;
+        // Supply only the missing scroll range for the first and last rows.
+        const bounds=tree.getBoundingClientRect(), rect=row.getBoundingClientRect();
+        const center=rect.top-bounds.top+tree.scrollTop+rect.height/2;
+        const half=tree.clientHeight/2;
+        const before=Math.max(0,half-center);
+        const end=tree.firstElementChild.getBoundingClientRect().bottom-bounds.top+tree.scrollTop;
+        const after=Math.max(0,half-(end-center));
+        if(before)tree.firstElementChild.style.paddingTop=before+"px";
+        if(after)tree.firstElementChild.style.paddingBottom=after+"px";
+        tree.scrollTop=Math.max(0,center+before-half);
+        row.classList.add("ce-fx-target");
+      });
     }
     window.addEventListener("ce:transfer-complete",()=>{if(initialized)refresh().catch(report);});
     function fileOps(box,h,path,folder,context=true){
@@ -411,7 +501,7 @@
       });
       if(h&&folder){
         add("在此处打开终端","Open terminal here",()=>window.__ceRemote("terminal",h.id,h.identity,absolute,h.name));
-        add("前往目录","Go to folder",()=>ask(lang("绝对路径","Absolute path"),absolute,p=>remote({...h,cwd:p})));
+        if(context)add("跳转到路径…","Go to path…",()=>pathJump(path));
       }
       if(!path||!context)return;
       if(folder)add("导出文件夹为 ZIP","Export folder as ZIP",()=>apply("download",absolute,{folder:true}));
@@ -422,6 +512,16 @@
     }
     function folderActions(path){
       const box=popup((host?.name||localLabel())+" · /"+path);
+      option(box,lang("跳转到路径…","Go to path…"),()=>pathJump(path));
+      option(box,lang("排列方式","Sort by")+"  ›",()=>{
+        const order=sortOrder(),next=popup(lang("排列方式","Sort by"));
+        for(const [value,label] of [
+          ["mtime-desc",lang("修改时间，最新优先","Modified, newest first")],
+          ["mtime-asc",lang("修改时间，最早优先","Modified, oldest first")],
+          ["name-asc","A–Z"],["name-desc","Z–A"]
+        ])option(next,(order===value?"✓  ":"")+label,()=>{setSortOrder(value);renderTree();});
+      });
+      if(systemRoot())return;
       fileOps(box,host,path,true,false);
       if(selected)option(box,lang("当前文件操作","File actions"),()=>fileOps(popup(nameOf(selected)),host,selected,false));
     }
@@ -745,7 +845,21 @@
         group.append(status(directory.reason||copy.failed, () => loadDirectory(path, true)));
         return group;
       }
-      for (const entry of directory.entries) {
+      const order=sortOrder();
+      const entries=[...directory.entries].sort((a,b)=>{
+        const dirs=(a.type==="directory"?0:1)-(b.type==="directory"?0:1);
+        if(dirs)return dirs;
+        if(order.startsWith("mtime-")){
+          const am=Number.isFinite(a.mtimeMs)?a.mtimeMs:-Infinity;
+          const bm=Number.isFinite(b.mtimeMs)?b.mtimeMs:-Infinity;
+          if(am===-Infinity&&bm!==-Infinity)return 1;
+          if(bm===-Infinity&&am!==-Infinity)return -1;
+          if(am!==bm)return order==="mtime-desc"?bm-am:am-bm;
+        }
+        const cmp=collator.compare(a.name,b.name)||a.name.localeCompare(b.name);
+        return order==="name-desc"?-cmp:cmp;
+      });
+      for (const entry of entries) {
         const isDirectory = entry.type === "directory";
         const isOpen = isDirectory && expanded.has(entry.path);
         const item = element("div", "ce-fx-item");
@@ -846,6 +960,7 @@
     }
 
     function toggleDirectory(path) {
+      ++navigation;
       if(host)return leavePreview(path);
       if (expanded.has(path)) {
         expanded.delete(path);
@@ -863,6 +978,7 @@
     }
 
     async function openFile(path) {
+      ++navigation;
       selected = path;
       file = null;
       breadcrumbPath = path;
@@ -932,6 +1048,7 @@
     }
 
     function leavePreview(path) {
+      ++navigation;
       selected = null;
       previewRequest++;
       breadcrumbPath = path;
@@ -1001,7 +1118,7 @@
       return reset(path);
     }
     function reset(path,silent=false) {
-      actions.hidden=!host&&path==="/";
+      ++navigation;
       location.textContent=locationLabel();
       location.title=location.textContent;
       tree.replaceChildren(status(copy.loading));visibleItems.clear();
@@ -1044,6 +1161,7 @@
       });
     }
     return { setWorkspace, refresh, reveal, local, remote, busyHosts, cancelExit, closePanel(next) {
+      ++navigation;
       if (selected === null) return next();
       confirmExit(() => {
         leavePreview(parentOf(selected));

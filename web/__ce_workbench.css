@@ -50,6 +50,10 @@
   outline: 2px solid var(--vscode-focusBorder, #3678da);
   outline-offset: -2px;
 }
+/* Android WebView treats programmatic focus as focus-visible.  Drawer
+   headings use tabindex=-1 only as a screen-reader target and must not paint a
+   startup ring over the navigation bar. */
+.ce-wb-head > strong[tabindex="-1"]:focus { outline: none !important; box-shadow: none !important; }
 .ce-wb button:where(:not(.ce-side-native *)):disabled { opacity: .5; cursor: default; }
 .ce-wb button:where(:not(.ce-side-native *)) svg { width: 18px; height: 18px; flex: none; }
 .ce-wb-head {

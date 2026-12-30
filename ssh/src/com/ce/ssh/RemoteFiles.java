@@ -64,6 +64,12 @@ final class RemoteFiles {
         }
         validate(c,file);
         if(req.has("dest"))validate(c,req.getString("dest"));
+        if(op.equals("stat")){
+            SftpATTRS attr=attrs(c,file);
+            if(attr==null)throw new IOException("文件或目录不存在");
+            if(!attr.isDir()&&!attr.isReg())throw new IOException("不支持链接或特殊文件");
+            return result.put("path",file.substring(1)).put("type",attr.isDir()?"directory":"file");
+        }
         if(op.equals("files")){
             String base=file.equals("/")?"":file.substring(1)+"/";
             JSONArray entries=new JSONArray();
@@ -78,7 +84,8 @@ final class RemoteFiles {
             for(ChannelSftp.LsEntry entry:rows){
                 String name=entry.getFilename();
                 entries.put(new JSONObject().put("name",name).put("path",base+name)
-                    .put("special",!entry.getAttrs().isDir()&&!entry.getAttrs().isReg()).put("type",entry.getAttrs().isDir()?"directory":"file").put("size",entry.getAttrs().getSize()));
+                    .put("special",!entry.getAttrs().isDir()&&!entry.getAttrs().isReg()).put("type",entry.getAttrs().isDir()?"directory":"file")
+                    .put("size",entry.getAttrs().getSize()).put("mtimeMs",Integer.toUnsignedLong(entry.getAttrs().getMTime())*1000L));
             }
             return result.put("entries",entries);
         }

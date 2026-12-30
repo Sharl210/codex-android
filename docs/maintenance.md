@@ -22,6 +22,6 @@ Android 17 的原生渲染进程依赖两个 NativeOnlySandboxedProcessService�
 
 ## 已核对的运行时更新
 
-26.51215.52 固定 Codex CLI 0.180.0、Marketplace 扩展 26.51218.102019 与 Android ARM64 Chromium 快照 1784081。构建输入、扩展 chunk 适配、宿主资源索引、运行时清单、APK 内置资源和更新检查版本需同时更新。Chromium revision 与 ContentShell APK SHA-256 来源记录在 `docs/releases/v26.51215.52.md`。照片选择入口识别 `image/*` 的 WebChromeClient 请求，使用 Android 系统照片选择器，并在取消时只结束当前选择请求。文件浏览器根目录必须保持只读，Android 根目录的 `access()` 失败不能直接标记目录不可用，应由目录枚举时逐条过滤。
+26.51215.54 沿用 Codex CLI 0.180.0、Marketplace 扩展 26.51218.102019 与 Android ARM64 Chromium 快照 1784081。构建输入、扩展 chunk 适配、宿主资源索引、运行时清单、APK 内置资源和更新检查版本需同时更新。Chromium revision 与 ContentShell APK SHA-256 来源记录在 `build/tools/embed_chromium.py`。启动正常路径不得遍历完整 Web 资源树，APK 标记与核心哨兵文件用于普通启动判断，升级或哨兵缺失仍进入资源修复流程。Android 根目录保持只读，避免依赖 `/proc/self/fd` 根句柄，枚举时逐条过滤系统伪文件系统和受保护凭据。路径定位由真机 file-location、SSH 与 Linux stat 提供类型，目录返回 mtimeMs。先确认目标行存在再切换视图，排序偏好按工作区保存。改动路径跳转后用 tests/file-layout.test.cjs 检查复选框、按钮等宽和文件首尾居中。
 
 本版宿主运行时保留上游扩展所需的 app-data-worker.js，其余上游删除和重构未直接合入，仍以 fork 的终端、SSH、Linux 沙盒和浏览器实现为准。

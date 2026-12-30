@@ -61,7 +61,9 @@ public final class CoreProcessSupervisor {
             try {
                 CoreRuntimeState.lastError = null;
                 CoreRuntimeState.restarting = false;
+                long launchStarted=android.os.SystemClock.elapsedRealtime();
                 Process proc = CoreLauncher.launch(runtime, appContext.getFilesDir());
+                Log.i(TAG,"Core process launched ms="+(android.os.SystemClock.elapsedRealtime()-launchStarted));
                 process = proc;
 
                 final Writer streamWriter = log;
@@ -133,10 +135,10 @@ public final class CoreProcessSupervisor {
     }
 
     private boolean waitForReady(Process proc, Writer log) {
-        long start = System.currentTimeMillis();
+        long start = android.os.SystemClock.elapsedRealtime();
         String csrf = runtime.getCsrfToken();
         int port = CoreRuntimeState.httpsPort;
-        while (System.currentTimeMillis() - start < CoreReadyProbe.READY_TIMEOUT_MS) {
+        while (android.os.SystemClock.elapsedRealtime() - start < CoreReadyProbe.READY_TIMEOUT_MS) {
             if (stopping) {
                 return false;
             }
@@ -151,6 +153,7 @@ public final class CoreProcessSupervisor {
                 return false;
             }
             if (CoreReadyProbe.probeOnce(port, csrf)) {
+                Log.i(TAG,"Core readiness probe succeeded ms="+(android.os.SystemClock.elapsedRealtime()-start));
                 CoreReadyProbe.warmDefaultWorkspace(runtime.getDefaultWorkspaceDir());
                 CoreRuntimeState.sessionToken = csrf;
                 CoreRuntimeState.lastError = null;

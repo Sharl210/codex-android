@@ -20,7 +20,11 @@ public final class WebViewFactory {
         view.setBackgroundColor(theme.getBackgroundColor());
         view.setFocusable(true);
         view.setFocusableInTouchMode(true);
-        view.requestFocus(View.FOCUS_DOWN);
+        // Do not request focus during construction.  Android WebView otherwise
+        // promotes the first HTML button into a visible focus ring before the
+        // page has finished its first layout.  Touch and keyboard interaction
+        // still request focus when the user enters an editable surface.
+        view.clearFocus();
         com.ce.ide.core.BackgroundProtection.applyLayer(view);
         view.addJavascriptInterface(bridge, bridge.getRawInterfaceName());
 

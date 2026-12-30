@@ -246,7 +246,9 @@ public class MainActivity extends Activity
 
         rootLayout = new FrameLayout(this);
         rootLayout.setBackgroundColor(themeManager.getBackgroundColor());
+        rootLayout.setFocusableInTouchMode(true);
         setContentView(rootLayout);
+        rootLayout.requestFocus();
 
         splash = new SplashController(this, themeManager);
         splash.setRetryListener(this::retryCore);
@@ -280,10 +282,21 @@ public class MainActivity extends Activity
 
         splashDeadline = System.currentTimeMillis() + SPLASH_TIMEOUT_MS;
         startCoreService();
-        requestStoragePermissions();
-        // Before attachment, View.post queues work for the end of the first traversal.
-        if (recentHome != null) rootLayout.postOnAnimation(() -> rootLayout.post(this::attachWorkbench));
-        else rootLayout.post(this::attachWorkbench);
+        // Schedule renderer setup after the first traversal. Removing an
+        // OnDrawListener during dispatch is forbidden on Android.
+        rootLayout.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                rootLayout.getViewTreeObserver().removeOnPreDrawListener(this);
+                rootLayout.post(() -> {
+                    if (isDestroyed() || isFinishing()) return;
+                    Log.i(TAG, "Startup surface first traversal ms="
+                            + (android.os.SystemClock.elapsedRealtime() - startup));
+                    requestStoragePermissions();
+                    attachWorkbench();
+                });
+                return true;
+            }
+        });
         handleUpdateNotificationIntent(getIntent());
     }
 
@@ -350,6 +363,7 @@ public class MainActivity extends Activity
     @Override
     public void onPageFinished(String url) {
         Log.i(TAG, "onPageFinished " + com.ce.ide.util.CoreUrl.stripUrlSecrets(url));
+        Log.i(TAG,"WebView page finished ms="+(android.os.SystemClock.elapsedRealtime()-startup));
         WebView wv = getWebView();
         syncDisplayRate();
         com.ce.ide.update.AppUpdateManager.getInstance(this).onWebViewPageFinished(wv);

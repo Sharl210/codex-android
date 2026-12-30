@@ -31,7 +31,7 @@ public final class FileBridge {
                     if(input.has(key))data.put(key,input.get(key));
                 return new JSONObject().put("op",op).put("data",data);
             case "transfers":case "hosts": return new JSONObject().put("op",op);
-            case "home":case "files":case "file":case "save":case "create":case "mkdir":
+            case "home":case "files":case "stat":case "file":case "save":case "create":case "mkdir":
             case "delete":case "copy":case "rename":case "download":case "upload":break;
             default:throw new SecurityException();
         }

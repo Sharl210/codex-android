@@ -15,6 +15,7 @@ import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.util.*;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
@@ -250,15 +251,23 @@ public final class LinuxService extends Service {
         String op=req.getString("op"),name=req.optString("path","/");
         if(op.equals("home"))return result.put("path",initialDirectory());
         Path p=path(name);
+        if(op.equals("stat")){
+            BasicFileAttributes attr=Files.readAttributes(p,BasicFileAttributes.class,NOFOLLOW_LINKS);
+            if(!attr.isDirectory()&&!attr.isRegularFile())throw new IOException("不支持链接或特殊文件");
+            return result.put("path",root.relativize(p).toString()).put("type",attr.isDirectory()?"directory":"file");
+        }
         if(op.equals("files")){
             JSONArray rows=new JSONArray();
             try(DirectoryStream<Path> ds=Files.newDirectoryStream(p)){
-                ArrayList<Path> list=new ArrayList<>();for(Path f:ds)list.add(f);
-                list.sort(Comparator.comparing((Path f)->!Files.isDirectory(f,NOFOLLOW_LINKS)).thenComparing(Path::toString));
-                for(Path f:list){
-                    boolean dir=Files.isDirectory(f,NOFOLLOW_LINKS),regular=Files.isRegularFile(f,NOFOLLOW_LINKS);
+                for(Path f:ds){
+                    BasicFileAttributes attr;
+                    try{attr=Files.readAttributes(f,BasicFileAttributes.class,NOFOLLOW_LINKS);}
+                    catch(NoSuchFileException removed){continue;}
+                    catch(AccessDeniedException denied){continue;}
+                    boolean dir=attr.isDirectory(),regular=attr.isRegularFile();
                     rows.put(new JSONObject().put("name",f.getFileName().toString()).put("path",root.relativize(f).toString())
-                        .put("type",dir?"directory":"file").put("special",!dir&&!regular).put("size",regular?Files.size(f):0));
+                        .put("type",dir?"directory":"file").put("special",!dir&&!regular)
+                        .put("size",regular?attr.size():0).put("mtimeMs",attr.lastModifiedTime().toMillis()));
                 }
             }
             return result.put("entries",rows);

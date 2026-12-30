@@ -7,9 +7,9 @@ const {JSDOM} = require("jsdom");
 const tick=()=>new Promise(r=>setImmediate(r));
 const hosts=["one","two"].map(id=>({id,name:"Builder",user:id,address:"test",identity:"key-"+id}));
 function view(t,extra,projects,targets=hosts) {
-  const {window:w}=new JSDOM('<main class="ce-wb"></main>', {runScripts:"outside-only", pretendToBeVisual:true});
+  const {window:w}=new JSDOM('<main class="ce-wb"></main>', {runScripts:"outside-only", pretendToBeVisual:true,url:"http://localhost/"});
   t.after(()=>w.close());
-  w.HTMLElement.prototype.scrollIntoView=()=>{};
+  w.HTMLElement.prototype.scrollIntoView=function(options){this.dataset.scrollBlock=options?.block||"";};
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event("close"));};
   w.eval(fs.readFileSync(path.join(__dirname,"..","web","__ce_file_explorer.js"),"utf8"));
@@ -20,7 +20,9 @@ function view(t,extra,projects,targets=hosts) {
     if(r.host)assert.equal(r.identity,"key-"+r.host);
     if(extra){const v=extra(r);if(v)return v;}
     if(r.op==="home")return {path:"/srv"};
-    if(r.op==="files")return {entries:[{name:"app.js",type:"file",path:"srv/app.js"}]};
+    if(r.op==="stat")return r.path.endsWith("app.js")
+      ? {path:"srv/app.js",type:"file"} : {path:r.path.replace(/^\/+|\/+$/g,""),type:"directory"};
+    if(r.op==="files")return {entries:[{name:"app.js",type:"file",path:"srv/app.js",mtimeMs:1700000000000}]};
     if(r.op==="file")return {text:r.host+"\nremote",revision:"v1"};
     if(r.op==="save")return {revision:"v2"};
     throw Error("unexpected file operation");
@@ -29,8 +31,17 @@ function view(t,extra,projects,targets=hosts) {
     traces.push([url,body]);
     if(/workspace=%2F(?:&|$)/.test(url)&&url.startsWith("files?"))return {entries:[{name:"system.txt",path:"system.txt",type:"file"},{name:"etc",path:"etc",type:"directory"}]};
     if(/workspace=%2F(?:&|$)/.test(url)&&url.startsWith("file?"))return {text:"root preview",revision:null,workspace:"/"};
-    if(url.startsWith("files?"))return {entries:url.endsWith("=srv")?
-        [{name:"app.js",path:"srv/app.js",type:"file"}]:[{name:"srv",path:"srv",type:"directory"}]};
+    if(url.startsWith("file-location?")){
+      const target=new URLSearchParams(url.split("?")[1]).get("path");
+      if(target==="/other/README")return {workspace:"/other",path:"README",type:"file"};
+      if(target==="/denied")throw Error("HTTP 403");
+      const relative=target.replace(/^\/local\/?/,"");
+      return {path:relative,type:relative==="srv"||relative==="child"?"directory":"file",workspace:"/local"};
+    }
+    if(url.startsWith("files?")&&url.includes("workspace=%2Fother"))return {entries:[{type:"file",name:"README",path:"README"}]};
+    if(url.startsWith("files?"))return {entries:url.includes("path=srv")?
+        [{name:"app.js",path:"srv/app.js",type:"file",mtimeMs:1700000000000}]:
+        [{name:"srv",path:"srv",type:"directory",mtimeMs:1700000000000},{name:"child",path:"child",type:"directory"}]};
     if(url.startsWith("file?"))return {text:"local",revision:"local",workspace:"/local"};
     throw Error("unwanted local write");
   },workspace:"/local",projects,locale:"zh",remoteFiles:fake,notify:m=>traces.push(m)});
@@ -65,11 +76,15 @@ test("device locations expose shared storage and a read-only root with preview o
   await api.refresh();
   ui.querySelector(".ce-fx-crumb").click();await tick();
   const menu=[...ui.querySelectorAll(".ce-fx-menu button")];
-  assert.deepEqual(menu.map(row=>row.firstChild.textContent),["跳转到目录…","内部存储","根目录","应用内部数据"]);
+  assert.deepEqual(menu.map(row=>row.firstChild.textContent),["跳转到路径…","内部存储","根目录","应用内部数据"]);
   assert.match(menu[2].textContent,/只读/);
   menu[2].click();await tick();
   assert.equal(ui.querySelector(".ce-fx-crumb bdi").textContent,"根目录");
-  const file=ui.querySelector(".ce-fx-row");
+  ui.querySelector(".ce-fx-location button:last-child").click();
+  assert.match(ui.querySelector("dialog").textContent,/排列方式/);
+  assert.doesNotMatch(ui.querySelector("dialog").textContent,/新建|删除|导入/);
+  ui.querySelector("dialog").close();
+  const file=ui.querySelector('.ce-fx-item[data-path="system.txt"] .ce-fx-row');
   assert.ok(file);
   file.dispatchEvent(new ui.defaultView.MouseEvent("contextmenu",{bubbles:true}));
   const actions=ui.querySelector("dialog");
@@ -88,7 +103,7 @@ test("device folder picker supports absolute and relative path jumps",async t=>{
   await api.refresh();
   ui.querySelector(".ce-fx-crumb").click();await tick();
   const menu=[...ui.querySelectorAll(".ce-fx-menu button")];
-  assert.equal(menu[0].textContent,"跳转到目录…");
+  assert.equal(menu[0].textContent,"跳转到路径…");
   menu[0].click();await tick();
   const dialog=ui.querySelector(".ce-fx-menu");
   const input=dialog.querySelector("input[type=text]");
@@ -97,7 +112,96 @@ test("device folder picker supports absolute and relative path jumps",async t=>{
   input.value="child";relative.checked=true;
   [...dialog.querySelectorAll("button")].find(b=>b.textContent==="跳转").click();
   await tick();await tick();
-  assert.ok(traces.some(([url])=>url.includes("workspace=%2Flocal%2Fchild")));
+  assert.ok(traces.some(([url])=>url.includes("path=child")&&url.includes("workspace=%2Flocal")));
+  ui.querySelector(".ce-fx-crumb").click();await tick();
+  const reopen=[...ui.querySelectorAll(".ce-fx-menu button")].find(b=>b.textContent==="跳转到路径…");
+  reopen.click();await tick();
+  const jump=ui.querySelector(".ce-fx-menu input[type=text]");
+  jump.value="/local/srv/app.js";
+  [...ui.querySelectorAll(".ce-fx-menu button")].find(b=>b.textContent==="跳转").click();
+  await tick();await tick();await tick();
+  assert.equal(ui.querySelector(".ce-fx-preview").hidden,true);
+  assert.equal(ui.querySelector(".ce-fx-current").textContent,"srv");
+  await frame(ui);
+  const target=ui.querySelector('.ce-fx-item[data-path="srv/app.js"] .ce-fx-target');
+  assert.equal(target.closest(".ce-fx-item").dataset.path,"srv/app.js");
+  assert.ok(target);
+  const css=fs.readFileSync(path.join(__dirname,"..","web","__ce_file_explorer.css"),"utf8");
+  assert.match(css,/\.ce-fx-relative input\s*\{[^}]*appearance:auto !important/s);
+  assert.match(css,/\.ce-fx-menu \.ce-fx-actions button\s*\{[^}]*width:auto/s);
+});
+const frame=ui=>new Promise(done=>ui.defaultView.requestAnimationFrame(done));
+async function choose(ui,label){
+  const row=[...ui.querySelectorAll("dialog button")].find(b=>b.textContent.includes(label));
+  assert.ok(row,label);
+  row.click();await tick();
+}
+async function locate(ui,path,relative=false){
+  ui.querySelector(".ce-fx-location button:last-child").click();
+  await choose(ui,"跳转到路径");
+  ui.querySelector("dialog input[type=text]").value=path;
+  ui.querySelector("dialog input[type=checkbox]").checked=relative;
+  await choose(ui,"跳转");
+  await frame(ui);
+}
+test("file menu keeps folders first in all four orders and remembers each host independently",async t=>{
+  const {api,ui}=view(t,r=>r.op==="files"?{entries:[
+    {name:"zeta",type:"file",path:"srv/zeta",mtimeMs:200},
+    {name:"notes",type:"directory",path:"srv/notes",mtimeMs:150},
+    {name:"alpha",type:"file",path:"srv/alpha",mtimeMs:100},
+    {name:"middle",type:"file",path:"srv/middle",mtimeMs:300}
+  ]}:null);
+  const rows=()=>[...ui.querySelectorAll(".ce-fx-row")].map(row=>row.title);
+  const byName=["notes","alpha","middle","zeta"];
+  await api.remote(hosts[0]);
+  assert.deepEqual(rows(),byName);
+  for(const [name,expected] of [
+    ["最新优先",["notes","middle","zeta","alpha"]],
+    ["最早优先",["notes","alpha","zeta","middle"]],
+    ["A–Z",byName],["Z–A",["notes","zeta","middle","alpha"]]
+  ]){
+    ui.querySelector(".ce-fx-location button:last-child").click();
+    await choose(ui,"排列方式");await choose(ui,name);
+    assert.deepEqual(rows(),expected);
+    await api.refresh();assert.deepEqual(rows(),expected);
+  }
+  await api.remote(hosts[1]);assert.deepEqual(rows(),byName);
+  await api.remote(hosts[0]);assert.equal(rows()[1],"zeta");
+  assert.equal(ui.defaultView.localStorage.getItem("ce.fileExplorer.sort.ssh://one/key-one"),"name-desc");
+});
+
+test("SSH and Linux jump from a preview using its parent and do not reopen the file",async t=>{
+  const linux={id:"linux",name:"Linux 沙盒",identity:"key-linux",sandbox:true};
+  const {ui,api,calls}=view(t,null,null,[linux,...hosts]);
+  for(const h of [linux,hosts[0]]){
+    await api.remote(h);ui.querySelector(".ce-fx-row").click();await tick();
+    await locate(ui,"./app.js",true);
+    assert.equal(calls.at(-2).op,"stat");
+    assert.equal(calls.at(-2).path,"/srv/app.js");
+    assert.equal(calls.at(-1).path,"/srv");
+    assert.equal(ui.querySelector(".ce-fx-target").title,"app.js");
+    assert.equal(ui.querySelector(".ce-fx-preview").hidden,true);
+  }
+});
+test("delayed path lookup never switches back to the previous host",async t=>{
+  let release;
+  const {api,ui,calls}=view(t,r=>r.op==="stat"?new Promise(done=>{release=done;}):null);
+  await api.remote(hosts[0]);
+  await locate(ui,"/srv/app.js");
+  await api.remote(hosts[1]);release({type:"file",path:"srv/app.js"});await frame(ui);
+  assert.equal(calls.at(-1).host,"two");
+  assert.equal(ui.querySelector(".ce-fx-target"),null);
+});
+test("a cross-workspace jump targets an extensionless file, failures preserve the listing",async t=>{
+  const {api,ui,traces}=view(t,null,async()=>({items:[]}));
+  await api.refresh();
+  await locate(ui,"/other/README");
+  const row=ui.querySelector(".ce-fx-target");
+  assert.equal(row.title,"README");
+  assert.equal(ui.querySelector(".ce-fx-crumb").title,"/other");
+  await locate(ui,"/denied");assert.match(traces.at(-1),/权限/);
+  await locate(ui,"/local/missing");assert.match(traces.at(-1),/找不到/);
+  assert.equal(ui.querySelector(".ce-fx-target"),row);
 });
 
 test("same path on two hosts: preserve separate drafts and never use a local viewer or save route",async t=>{
@@ -160,7 +264,7 @@ test("local and SSH menus use the selected directory or the file parent, without
     await press("导入");await press("导入文件夹");
     return calls.filter(r=>r.op==="upload").at(-1);
   }
-  const local=await start(0,true);
+  const local=await start([...ui.querySelectorAll(".ce-fx-row")].findIndex(row=>row.title==="srv"),true);
   assert.equal(local.workspace,"/Documents");assert.equal(local.path,"/srv");assert.equal(local.folder,true);
   await api.remote(hosts[0]);
   const dir=await start(0,true);

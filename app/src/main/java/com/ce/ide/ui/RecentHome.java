@@ -7,7 +7,9 @@ import android.graphics.Path;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -15,6 +17,7 @@ import android.widget.BaseAdapter;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -46,6 +49,7 @@ final class RecentHome extends LinearLayout {
     private final View nav;
     private final LinearLayout header;
     private final FrameLayout body;
+    private final long createdAt=SystemClock.elapsedRealtime();
     private List<LocalThreads.Row> rows;
     private LocalThreads.Row selected;
     private boolean all, ready, closed, down, reported, expanding, settling;
@@ -107,6 +111,19 @@ final class RecentHome extends LinearLayout {
         header.addView(action,-2,dp(48));
         addView(header,-1,dp(48));
         body = new FrameLayout(context);
+        FrameLayout loading=new FrameLayout(context);
+        ProgressBar spinner=new ProgressBar(context);
+        spinner.getIndeterminateDrawable().setTint(muted);
+        int spinnerSize=dp(26);
+        FrameLayout.LayoutParams spinnerParams=new FrameLayout.LayoutParams(spinnerSize,spinnerSize,Gravity.CENTER);
+        spinnerParams.topMargin=-dp(24);
+        loading.addView(spinner,spinnerParams);
+        TextView hint=label(zh?"正在载入最近会话…":"Loading recent chats…",13,muted);
+        hint.setGravity(Gravity.CENTER);
+        FrameLayout.LayoutParams hintParams=new FrameLayout.LayoutParams(-1,dp(40),Gravity.CENTER);
+        hintParams.topMargin=dp(50);
+        loading.addView(hint,hintParams);
+        body.addView(loading);
         list = new ListView(context) {
             @Override protected void dispatchDraw(Canvas c) {
                 super.dispatchDraw(c);
@@ -121,7 +138,6 @@ final class RecentHome extends LinearLayout {
             if (index == rows.size()) expand();
             else preview(rows.get(index));
         });
-        body.addView(list);
         addView(body,new LayoutParams(-1,0,1));
         load(false);
     }
@@ -148,6 +164,8 @@ final class RecentHome extends LinearLayout {
             List<LocalThreads.Row> result = LocalThreads.read(directory, full);
             main.post(() -> {
                 if (closed || request != generation) return;
+                Log.i("RecentHome","Session index loaded ms="+(SystemClock.elapsedRealtime()-createdAt)
+                        +" rows="+result.size()+" all="+full);
                 expanding = false;
                 if (result.isEmpty()) {
                     if (full) request("list");
@@ -310,6 +328,7 @@ final class RecentHome extends LinearLayout {
         }
         if (ready && !all) close();
         else if (rows != null) render();
+        else load(false);
         return true;
     }
 
