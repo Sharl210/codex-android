@@ -408,8 +408,12 @@
       const previous=threadInfo.get(id);
       const source=session.source?.subAgent ?? session.source?.subagent;
       const spawn=source?.threadSpawn ?? source?.thread_spawn;
-      const parent=session.parentThreadId || session.parent_thread_id || spawn?.parentThreadId ||
-        spawn?.parent_thread_id || previous?.parent || ((session.isSubagent || source) && from);
+      const direct=session.parentThreadId || session.parent_thread_id || spawn?.parentThreadId || spawn?.parent_thread_id;
+      if ((session.isSubagent===false && !direct) || previous?.main) {
+        threadInfo.set(id,{main:true,parent:null,name:session.title || session.name || previous?.name});
+        return;
+      }
+      const parent=direct || previous?.parent || ((session.isSubagent || source) && from);
       const name=session.agentNickname || spawn?.agentNickname || spawn?.agent_nickname ||
         (parent && previous?.name) || session.title || session.name || previous?.name || session.agentRole;
       threadInfo.set(id,{name,parent:UUID.test(parent)&&parent!==id?parent.toLowerCase():null});
@@ -420,6 +424,7 @@
       const seen=new Set();
       while(id && !seen.has(id)) {
         seen.add(id);
+        if(threadInfo.get(id)?.main) break;
         const entry=window.__ceCodexMenu?.ancestry?.(id);
         if(!entry?.parentThreadId || entry.hostId!=="local") break;
         rememberThread({id,...entry});
@@ -687,7 +692,7 @@
           titleSlot?.classList.add("ce-native-title");
           header.classList.toggle("ce-native-more",!!more);
           if (!title) {
-            const text=threadId?(titleSlot?.textContent?.trim()||sessions.find(e=>e.id===threadId)?.title||untitled):
+            const text=threadId?(threadInfo.get(threadId)?.name||titleSlot?.textContent?.trim()||sessions.find(e=>e.id===threadId)?.title||untitled):
               (locale==="zh"?"最近会话":"Recent chats");
             if (homeTitle.firstChild.textContent!==text) homeTitle.firstChild.textContent=text;
             if (homeTitle.parentElement!==header) header.insertBefore(homeTitle,titleSlot||null);

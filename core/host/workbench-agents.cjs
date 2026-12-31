@@ -112,14 +112,25 @@ function createWorkbenchAgents({ listHistory } = {}) {
       return;
     }
     if (item?.type !== "subAgentActivity" || !owner) return;
+    const id = threadId(item.agentThreadId);
+    const path = typeof item.agentPath === "string" ? item.agentPath.trim() : "";
+    if (!id || id === owner || /^\/root\/?$/.test(path)) return;
+    // Replies and completions can target a parent or a sibling.
+    const parent = threads.get(id)?.parentThreadId;
+    if (parent ? parent !== owner : item.kind !== "started") return;
+    const seen = new Set([id]);
+    for (let cursor = owner; cursor; cursor = threads.get(cursor)?.parentThreadId) {
+      if (seen.has(cursor)) return;
+      seen.add(cursor);
+    }
     const status = {
       started: "running",
       completed: "completed",
       interrupted: "stopped",
     }[item.kind];
-    const title = typeof item.agentPath === "string" ? label(item.agentPath.split(".").at(-1)) : "";
+    const title = label(path.split(/[./]/).at(-1));
     const receivedAt=item.kind==="started"||item.kind==="interacted"?inputAt:0;
-    update(item.agentThreadId, { parentThreadId: owner, title, status, receivedAt }, live, at);
+    update(id, { parentThreadId: owner, title, status, receivedAt }, live, at);
   }
 
   function recordThread(thread, live, at) {
@@ -246,6 +257,7 @@ function createWorkbenchAgents({ listHistory } = {}) {
 
   // Newly spawned agents can be navigated to before their rollout has been written.
   function withParent(session,id) {
+    if (session?.isSubagent === false && !session.parentThreadId) return session;
     const current=threads.get(threadId(id));
     const parentThreadId=threadId(session?.parentThreadId)||current?.parentThreadId;
     if(!parentThreadId||parentThreadId===id)return session;

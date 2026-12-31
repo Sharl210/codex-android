@@ -179,6 +179,22 @@ test("path dialog, sort menu and centered target work at phone and desktop width
   t.diagnostic("rows, scroll and visible item offset "+JSON.stringify(before));
   await snapshot("download-return");
   await run('rowAt(1714).click()');
+  await waitFor('tree.hidden && !!q(".ce-fx-info")');
+  await run(`
+    downloads.push(...Array.from({length:85},(_,i)=>({type:"file",name:"first-"+i,path:"Download/first-"+i})));
+    big.back();
+  `);
+  await waitFor('tree.scrollTop>'+before[0]+' && !!rowAt(1714)');
+  await pause(150);
+  assert.equal(await run('rowAt(1714).getBoundingClientRect().top'),before[1]);
+  await snapshot("download-inserted");
+  await run('rowAt(1714).click()');
+  await waitFor('tree.hidden && !!q(".ce-fx-info")');
+  await run('downloads.splice(-85);q(".ce-fx-close").click()');
+  await waitFor('tree.scrollTop==='+before[0]+' && !!rowAt(1714)');
+  assert.equal(await run('rowAt(1714).getBoundingClientRect().top'),before[1]);
+
+  await run('rowAt(1714).click()');
   await waitFor('!!q(".ce-fx-info .ce-fx-commit")');
   await pause(190);
   assert.equal(await run('q(".ce-fx-info small").textContent'),"APK · 12 MB");

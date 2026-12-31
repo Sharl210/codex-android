@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.67.md">本次更新</a>
+    <a href="docs/releases/v26.51215.68.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -60,7 +60,13 @@
 
 </details>
 
-## ✨ v26.51215.67
+## ✨ v26.51215.68
+
+- **文件列表**　逐级进出目录、切换文件标签页和开关文件预览时读取最新目录。SSH 空闲时不会定时刷新。
+- **预览返回**　关闭预览后，刚看过的文件仍在视野里。前面增删了文件，也会尽量保留它在屏幕上的位置。
+- **主对话标题**　子代理回信后，主对话仍只显示原来的标题。子代理保留上级路径和逐级返回。
+
+## v26.51215.67
 
 - **子代理路径**　标题上方显示从主对话到当前代理的上级路径。点上级名称可直接回去，点当前标题仍能查找提问和书签。
 - **逐级返回**　从聊天正文或侧栏进入子代理，按返回都回到上一级。连续进入多个子代理时，每次只退一层。

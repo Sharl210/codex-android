@@ -1114,3 +1114,27 @@ test("live agent ancestry is available before a rollout and respects stored pare
   assert.deepEqual(agents.withParent({id:leaf,title:"A",workspace:"/demo",parentThreadId:root},leaf),
     {id:leaf,title:"A",workspace:"/demo",isSubagent:true,parentThreadId:root,agentNickname:"csv",agentRole:""});
 });
+
+test("agent replies cannot turn the main chat into a child", async()=>{
+  const agents=require("../core/host/workbench-agents.cjs").createWorkbenchAgents();
+  const [root,child,leaf,peer]=[1,2,3,4].map(i=>"77777777-0000-0000-0000-00000000000"+i);
+  const main={id:root,title:"解析别名",workspace:"/root",isSubagent:false,parentThreadId:null};
+  agents.observeThread({id:child,parentThreadId:root,agentNickname:"Pasteur"});
+  const activity=(kind,agentThreadId,agentPath)=>agents.observePanelMessage({
+    type:"mcp-notification",hostId:"local",method:"item/completed",
+    params:{threadId:child,item:{type:"subAgentActivity",kind,agentThreadId,agentPath}}
+  });
+  activity("interacted",root,"/root");
+  assert.deepEqual(agents.withParent(main,root),main);
+  activity("completed",root,"/root");
+  activity("started",root,"/root");
+  activity("started",root,"unexpected");
+  activity("interacted",peer,"/root/other");
+  activity("completed",peer,"/root/other");
+  activity("started",leaf,"/root/Pasteur/worker");
+  activity("completed",leaf,"/root/Pasteur/worker");
+  assert.equal(agents.withParent(null,root),null);
+  assert.deepEqual((await agents.list(root)).agents.map(a=>a.id),[child]);
+  assert.deepEqual((await agents.list(child)).agents.map(a=>[a.id,a.title,a.status]),[[leaf,"worker","completed"]]);
+  assert.equal(agents.withParent({...main,id:leaf},leaf).isSubagent,false);
+});

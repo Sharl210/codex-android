@@ -381,3 +381,128 @@ test("independent device, Debian and SSH tabs, draft-aware close and disposable 
   chips[0].querySelector(".ce-fx-pick").click();
   assert.ok(active().querySelector(".ce-fx-row"));
 });
+
+test("device branches refresh on re-entry, collapse, Back and tab return",async t=>{
+  const {api,ui,traces}=view(t,null,null,hosts,true);
+  const row=()=>ui.querySelector('[data-path="srv"] .ce-fx-row');
+  const reads=()=>traces.map(([url])=>url).filter(url=>url.startsWith("files?"));
+  await api.refresh();
+  row().click();await tick();
+  row().click();await tick();
+  assert.deepEqual(reads(),["files?path=","files?path=srv","files?path="]);
+  row().click();await tick();
+  assert.equal(reads().at(-1),"files?path=srv");
+  api.back();await tick();
+  assert.equal(reads().at(-1),"files?path=");
+  const same=row();
+  await api.open().refresh();
+  const before=reads().length;
+  ui.querySelector(".ce-fx-pick").click();await tick();
+  assert.equal(reads().length,before+1);
+  assert.equal(row(),same);
+});
+
+test("SSH and Debian navigation refreshes listings without reopening files or polling",async t=>{
+  const linux={id:"linux",name:"Linux 沙盒",identity:"key-linux",sandbox:true};
+  const targets=[linux,...hosts];
+  let version=0;
+  const {api,ui,calls,type,edit}=view(t,r=>{
+    if(r.op!=="files")return;
+    const dir=r.path.slice(1);
+    return {entries:[{name:"sub",path:dir+"/sub",type:"directory"},
+      {name:"list-"+version,path:dir+"/list-"+version,type:"file"}]};
+  },null,targets,true);
+  const row=name=>ui.querySelector('.ce-fx-pane:not([hidden]) .ce-fx-row[title="'+name+'"]');
+  const pick=i=>ui.querySelectorAll(".ce-fx-pick")[i].click();
+  for(const h of [linux,hosts[0]]){
+    await api.remote(h);
+    for(let i=0;i<2;i++){
+      ++version;
+      row("sub").click();await tick();
+      assert.ok(row("list-"+version));
+      ++version;
+      api.back();await tick();
+      assert.ok(row("list-"+version));
+    }
+    const before=calls.length;
+    row("list-"+version).click();await tick();
+    assert.ok(calls.slice(before).some(c=>c.op==="files"&&c.path==="/srv"));
+    ++version;
+    api.back();await tick();
+    assert.ok(row("list-"+version));
+    assert.equal(calls.slice(before).filter(c=>c.op==="file").length,1);
+  }
+  row("list-"+version).click();await tick();
+  type("draft");
+  const draft=edit();
+  await api.open().refresh();
+  const start=calls.length;
+  pick(0);await tick();
+  assert.equal(edit(),draft);
+  assert.equal(edit().value,"draft");
+  assert.deepEqual(calls.slice(start).map(c=>c.op),["files"]);
+  type("one\nremote");
+  api.back();await tick();
+  pick(1);await tick();
+  ++version;
+  pick(0);await tick();
+  assert.ok(row("list-"+version));
+  const idle=calls.length;
+  await new Promise(resolve=>setTimeout(resolve,3250));
+  assert.equal(calls.length,idle);
+});
+
+test("slow SSH responses cannot overwrite a return or a different folder",async t=>{
+  let release,block=false,version=0;
+  const {api,ui,calls}=view(t,r=>{
+    if(r.op!=="files")return;
+    const dir=r.path.slice(1);
+    const entries=[{name:"sub",path:dir+"/sub",type:"directory"},
+      {name:"v"+version,path:dir+"/v"+version,type:"file"}];
+    if(block)return new Promise(resolve=>{release=()=>resolve({entries})});
+    return {entries};
+  },null,hosts,true);
+  await api.remote(hosts[0]);
+  const row=name=>ui.querySelector('.ce-fx-pane:not([hidden]) .ce-fx-row[title="'+name+'"]');
+  block=true;
+  row("v0").click();await tick();
+  assert.equal(typeof release,"function");
+  ++version;
+  api.back();await tick();
+  assert.equal(calls.filter(r=>r.op==="files").length,2);
+  block=false;
+  release();await tick();
+  assert.ok(row("v1"));
+  assert.equal(calls.filter(r=>r.op==="files").length,3);
+  block=true;
+  row("sub").click();await tick();
+  ++version;
+  block=false;
+  api.back();await tick();
+  const current=row("v2");
+  assert.ok(current);
+  release();await tick();
+  assert.equal(row("v2"),current);
+});
+
+test("a directory response received with the panel hidden is applied when it reopens",async t=>{
+  let version=1;
+  const {api,ui,calls}=view(t,r=>r.op==="files"?{
+    entries:[{name:"report"+version,path:"srv/report"+version,type:"file"}]
+  }:null);
+  const panel=ui.querySelector("main");
+  await api.remote(hosts[0]);
+  const previous=ui.querySelector(".ce-fx-row");
+  version=2;
+  const pending=api.refresh();
+  panel.hidden=true;
+  await pending;
+  assert.equal(ui.querySelector(".ce-fx-row"),previous);
+  const count=calls.length;
+  ui.defaultView.dispatchEvent(new ui.defaultView.Event("ce:transfer-complete"));
+  await tick();
+  assert.equal(calls.length,count);
+  panel.hidden=false;
+  await api.refresh();
+  assert.equal(ui.querySelector(".ce-fx-row").title,"report2");
+});

@@ -571,7 +571,10 @@
         row.classList.add("ce-fx-target");
       });
     }
-    const transferred=()=>{if(initialized&&container.isConnected)refresh().catch(report);};
+    const transferred=()=>{
+      if(initialized && !selected && container.isConnected && !explorer.closest("[hidden],[inert]"))
+        refreshListing().catch(report);
+    };
     if(!temporary)window.addEventListener("ce:transfer-complete",transferred);
     function renameDialog(path,folder,submit){
       const original=nameOf(path),title=lang("重命名","Rename");
@@ -926,6 +929,7 @@
     const directories = new Map();
     const visibleItems = new Map();
     const loadingDirectories = new Map();
+    let listingDirty=false;
     let initialized = false;
     let previewRequest = 0;
     let focused = null;
@@ -993,6 +997,7 @@
       if(scroller&&!suspended)suspended={scroller,x:scroller.scrollLeft,y:scroller.scrollTop};
     }
     function resume(){
+      if(initialized && !temporary && (!selected || listReturn))void refreshListing();
       const saved=suspended;
       suspended=null;
       richEditor?.resume();
@@ -1178,9 +1183,11 @@
     let pendingPress;
     function sameDirectory(old,next){
       if(!old?.entries||old.truncated!==next.truncated||old.entries.length!==next.entries.length)return false;
-      return old.entries.every((a,i)=>{
-        const b=next.entries[i];
-        return a.path===b.path&&a.name===b.name&&a.type===b.type&&a.mtimeMs===b.mtimeMs;
+      const entries=new Map(next.entries.map(entry=>[entry.path,entry]));
+      return old.entries.every(a=>{
+        const b=entries.get(a.path);
+        return b && a.name===b.name && a.type===b.type && a.mtimeMs===b.mtimeMs &&
+          a.size===b.size && a.special===b.special;
       });
     }
     async function waitForList(){
@@ -1316,7 +1323,31 @@
       pages.observe(page);
     }
 
-    function renderTree() {
+    function listPosition(path,row){
+      return {path,breadcrumbPath,top:tree.scrollTop,
+        offset:row.getBoundingClientRect().top-tree.getBoundingClientRect().top,
+        paddingTop:tree.firstElementChild.style.paddingTop,
+        paddingBottom:tree.firstElementChild.style.paddingBottom,
+        keyboard:row.parentElement.matches(":focus-visible")};
+    }
+
+    function restorePosition(origin){
+      const content=tree.firstElementChild;
+      content.style.paddingTop=origin.paddingTop;
+      content.style.paddingBottom=origin.paddingBottom;
+      const next=mountItem(origin.path);
+      tree.scrollTop=origin.top;
+      if(!next)return;
+      const offset=next.row.getBoundingClientRect().top-tree.getBoundingClientRect().top;
+      tree.scrollTop+=offset-origin.offset;
+      if(origin.keyboard)next.item.focus({preventScroll:true});
+    }
+
+    function renderTree(preserve=false) {
+      listingDirty=false;
+      const row=preserve && visibleItems.get(focused)?.row;
+      const anchor=row && listPosition(focused,row);
+      const rowHeight=row && row.offsetHeight;
       pages?.disconnect();clearNames();
       const offset=tree.scrollTop;
       const hadFocus = tree.contains(document.activeElement);
@@ -1330,6 +1361,7 @@
         active.item.tabIndex = 0;
         if (hadFocus) active.item.focus({ preventScroll: true });
       }
+      if(anchor && anchor.offset<tree.clientHeight && anchor.offset+rowHeight>0)restorePosition(anchor);
       enteringBranch = null;
     }
 
@@ -1343,7 +1375,7 @@
         return group;
       }
       if (directory.failed) {
-        group.append(status(directory.reason||copy.failed, () => loadDirectory(path, true)));
+        group.append(status(directory.reason||copy.failed, () => loadDirectory(path)));
         return group;
       }
       const order=sortOrder();
@@ -1445,48 +1477,69 @@
       }
       const focusedType = visibleItems.get(focused)?.entry.type;
       if (focusedType && invalid(focused, focusedType)) focused = path || null;
-      if (selected && invalid(selected, "file") && !editorInput) {
-        listReturn=null;
-        selected = null;
-        file = null;
-        previewRequest++;
-        breadcrumbPath = path;
-        renderBreadcrumb();
-        renderPreview();
-      } else if (!selected && invalid(breadcrumbPath, "directory")) {
+      if (!selected && invalid(breadcrumbPath, "directory")) {
         breadcrumbPath = path;
         renderBreadcrumb();
       }
     }
 
-    async function loadDirectory(path, force = false) {
-      if (loadingDirectories.has(path) || (!force && directories.has(path))) return;
-      const requestToken = {};
-      loadingDirectories.set(path, requestToken);
-      const owner=host,base=workspace;
-      const isCurrent = () => owner===host&&base===workspace&&loadingDirectories.get(path)===requestToken;
-      try {
-        const result = await request(route("files", path));
-        await waitForList();
-        if (!isCurrent()) return;
-        const directory = {
-          entries: result.entries.filter(entry => entry.path && parentOf(entry.path) === path),
-          truncated: result.truncated
-        };
-        if(force&&sameDirectory(directories.get(path),directory))return;
-        directories.set(path, directory);
-        reconcileDirectory(path, directory);
-      } catch (_) {
-        if (!isCurrent()) return;
-        await waitForList();
-        if(!isCurrent())return;
-        if(force&&directories.get(path)?.entries){report(_);return;}
-        directories.set(path, { failed: true,reason:readError(_) });
-      } finally {
-        if (isCurrent()) loadingDirectories.delete(path);
+    function showingDirectory(path) {
+      if(host)return path===(selected?parentOf(selected):breadcrumbPath);
+      for(let dir=path;dir;dir=parentOf(dir))if(!expanded.has(dir))return false;
+      return true;
+    }
+
+    function loadDirectory(path) {
+      const pending=loadingDirectories.get(path);
+      if(pending){
+        pending.again=true;
+        return pending.promise;
       }
-      if (!force&&expanded.has(path)) enteringBranch = path;
-      renderTree();
+      const token={};
+      loadingDirectories.set(path,token);
+      token.promise=readDirectory(path,token);
+      return token.promise;
+    }
+
+    async function readDirectory(path,token) {
+      const owner=host,base=workspace;
+      const current=()=>owner===host && base===workspace && loadingDirectories.get(path)===token;
+      try {
+        do {
+          token.again=false;
+          let result, failure;
+          try {
+            result=await request(route("files",path));
+            if(!Array.isArray(result?.entries))throw Error(copy.failed);
+          }catch(error){failure=error;}
+          await waitForList();
+          if(!current() || !showingDirectory(path))return;
+          // A navigation that arrived during this read needs one newer snapshot.
+          if(token.again)continue;
+          if(failure){
+            if(directories.get(path)?.entries){report(failure);return;}
+            directories.set(path,{failed:true,reason:readError(failure)});
+          }else{
+            const directory={
+              entries:result.entries.filter(entry=>entry.path && parentOf(entry.path)===path),
+              truncated:result.truncated
+            };
+            if(sameDirectory(directories.get(path),directory))return;
+            directories.set(path,directory);
+            reconcileDirectory(path,directory);
+          }
+          if(selected || explorer.closest("[hidden],[inert]"))listingDirty=true;
+          else renderTree(true);
+        }while(token.again);
+      } finally {
+        if(current())loadingDirectories.delete(path);
+      }
+    }
+
+    function refreshListing(){
+      if(listingDirty && !selected && !explorer.closest("[hidden],[inert]"))renderTree(true);
+      if(host)return loadDirectory(selected?parentOf(selected):breadcrumbPath);
+      return Promise.all(["",...expanded].filter(showingDirectory).map(loadDirectory));
     }
 
     function toggleDirectory(path) {
@@ -1494,6 +1547,7 @@
       if(host)return leavePreview(path);
       if (expanded.has(path)) {
         expanded.delete(path);
+        void loadDirectory(parentOf(path));
         if (!selected && (breadcrumbPath === path || breadcrumbPath.startsWith(path + "/"))) {
           breadcrumbPath = parentOf(path);
         }
@@ -1501,7 +1555,9 @@
         expanded.add(path);
         enteringBranch = path;
         if (!selected) breadcrumbPath = path;
-        void loadDirectory(path);
+        for(const dir of expanded){
+          if((dir===path || dir.startsWith(path+"/")) && showingDirectory(dir))void loadDirectory(dir);
+        }
       }
       renderBreadcrumb();
       renderTree();
@@ -1512,11 +1568,7 @@
       ++navigation;
       if(sourceRow){
         tree.querySelectorAll(".ce-fx-enter").forEach(group=>group.classList.remove("ce-fx-enter"));
-        listReturn={path,breadcrumbPath,top:tree.scrollTop,
-          offset:sourceRow.getBoundingClientRect().top-tree.getBoundingClientRect().top,
-          paddingTop:tree.firstElementChild.style.paddingTop,
-          paddingBottom:tree.firstElementChild.style.paddingBottom,
-          keyboard:sourceRow.parentElement.matches(":focus-visible")};
+        listReturn=listPosition(path,sourceRow);
       }else if(selected!==path)listReturn=null;
       selected = path;
       file = null;
@@ -1526,7 +1578,9 @@
       const stamp = ++previewRequest;
       let result;
       try {
-        result = drafts.get(workspace + "/" + path)?.file || await request(route("file", path)+(forceText?"&asText=1":""));
+        const reading=drafts.get(workspace + "/" + path)?.file || request(route("file", path)+(forceText?"&asText=1":""));
+        if(sourceRow)void loadDirectory(parentOf(path));
+        result=await reading;
         if(forceText&&(result.tooLarge||result.size>50*1024*1024))result={size:result.size,tooLarge:"text"};
         if(!result.tooLarge&&(!result.binary||result.image)){
           if(result.size>(result.image?100:50)*1024*1024)result={size:result.size,tooLarge:result.image?"image":"text"};
@@ -1608,27 +1662,20 @@
         breadcrumbPath=origin.breadcrumbPath;
         renderBreadcrumb();
         renderPreview();
-        const content=tree.firstElementChild;
-        content.style.paddingTop=origin.paddingTop;
-        content.style.paddingBottom=origin.paddingBottom;
-        const next=mountItem(origin.path);
-        tree.scrollTop=origin.top;
-        if(next){
-          const rowOffset=next.row.getBoundingClientRect().top-tree.getBoundingClientRect().top;
-          tree.scrollTop+=rowOffset-origin.offset;
-          if(origin.keyboard)next.item.focus({preventScroll:true});
-        }
+        if(listingDirty)renderTree();
+        restorePosition(origin);
+        void loadDirectory(path);
         return;
       }
       breadcrumbPath = path;
       if (host)void loadDirectory(path);
       else {
-        void loadDirectory("");
+        if(!path || !directories.has(""))void loadDirectory("");
         const segments = path?path.split("/"):[];
         for (let index = 1; index <= segments.length; index++) {
           const ancestor = segments.slice(0, index).join("/");
           expanded.add(ancestor);
-          void loadDirectory(ancestor);
+          if(ancestor===path || !directories.has(ancestor))void loadDirectory(ancestor);
         }
       }
       renderBreadcrumb();
@@ -1665,19 +1712,7 @@
 
     function refresh() {
       initialized = true;
-      if(host){
-        const dir=selected?parentOf(selected):breadcrumbPath;
-        loadingDirectories.clear();
-        return Promise.all([loadDirectory(dir,true),selected&&!editorInput?openFile(selected):null]);
-      }
-      const paths = new Set(["", ...expanded]);
-      for (let parent = selected && parentOf(selected); parent; parent = parentOf(parent)) {
-        paths.add(parent);
-      }
-      loadingDirectories.clear();
-      const requests = Array.from(paths, path => loadDirectory(path, true));
-      if (selected && !editorInput) requests.push(openFile(selected));
-      return Promise.all(requests);
+      return Promise.all([refreshListing(),selected&&!editorInput?openFile(selected):null]);
     }
 
     function setWorkspace(path) {
@@ -1694,6 +1729,7 @@
       listReturn=null;
       pendingPress?.cancel();
       pages?.disconnect();clearNames();
+      listingDirty=false;
       tree.replaceChildren(status(copy.loading));visibleItems.clear();
       loadingDirectories.clear();
       menu?.close();

@@ -694,7 +694,7 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     window.__ceToggleOutline=()=>{toggleCount++};
     const [mainId,workerId,leafId,slowId,otherId,sideId]=[1,2,3,4,5,6].map(i=>"77777777-0000-0000-0000-00000000000"+i);
     const records=new Map([
-      [mainId,{title:"解析别名"}],
+      [mainId,{title:"解析别名",isSubagent:false}],
       [workerId,{parentThreadId:mainId,agentNickname:"Read txt aliases"}],
       [leafId,{parentThreadId:workerId,agentNickname:"Read csv aliases"}],
       [slowId,{parentThreadId:workerId,agentNickname:"读取历史"}],
@@ -764,6 +764,22 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   await run("workbench.systemBack()");
   await waitFor('routed.at(-1)==="/local/"+mainId && !pathNames().length');
   await run(`
+    holder.querySelector("button").textContent="解析别名";
+    window.__ceCodexMenu={ancestry:id=>id===mainId?{hostId:"local",parentThreadId:workerId,agentNickname:"/root"}:null};
+    enterThread(workerId);
+    enterThread(mainId);
+    true
+  `);
+  await pause(150);
+  assert.equal(await run('!pathNames().length && holder.offsetWidth>0 && holder.innerText==="解析别名"'),true);
+  if(process.env.CE_LAYOUT_SHOTS){
+    const shot=await call("Page.captureScreenshot",{format:"png"});
+    fs.writeFileSync(path.join(process.env.CE_LAYOUT_SHOTS,"root-title.png"),Buffer.from(shot.data,"base64"));
+  }
+  await run('workbench.systemBack()');
+  await waitFor('routed.at(-1)==="/"');
+  await run(`
+    window.__ceCodexMenu=originalBridge;
     enterThread("");
     window.fetch=savedRouteFetch;
     window.__ceToggleOutline=savedToggle;
