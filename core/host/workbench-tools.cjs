@@ -8,6 +8,37 @@ const crypto = require("node:crypto");
 const MAX_PREVIEW_BYTES = 50 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 100 * 1024 * 1024;
 
+function imageType(data) {
+  if (data.length < 12) return null;
+  if (data.subarray(0,8).equals(Buffer.from("89504e470d0a1a0a","hex"))) return "image/png";
+  if (data[0] === 255 && data[1] === 216 && data[2] === 255) return "image/jpeg";
+  if (/^GIF8[79]a$/.test(data.toString("latin1",0,6))) return "image/gif";
+  if (data.toString("latin1",0,4) === "RIFF" && data.toString("latin1",8,12) === "WEBP") return "image/webp";
+  if (data.toString("latin1",0,2) === "BM" && data.readUInt32LE(6) === 0) return "image/bmp";
+  return null;
+}
+
+// A file name alone is not evidence: users can open text saved as .apk or .bin.
+function binaryHeader(data){
+  const magic=data.toString("hex",0,8);
+  return /^(?:504b(?:0304|0506|0708)|7f454c46|1f8b08|377abcaf271c|526172211a07|fd377a585a00|255044462d|6465780a|53514c6974652066|0061736d)/.test(magic);
+}
+
+function disposition(filename){
+  const name=path.basename(filename);
+  const ascii=name.replace(/[^a-zA-Z0-9_. -]/g,"_");
+  const utf=encodeURIComponent(name).replace(/['()*]/g,c=>"%"+c.charCodeAt(0).toString(16).toUpperCase());
+  return 'attachment; filename="'+ascii+'"; filename*=UTF-8\'\''+utf;
+}
+
+async function sendRawFile(handle,size,res,headers){
+  if(!size){res.writeHead(200,headers);res.end();return;}
+  const {pipeline}=require("node:stream/promises");
+  const stream=handle.createReadStream({start:0,end:size-1,highWaterMark:65536,autoClose:false});
+  res.writeHead(200,headers);
+  await pipeline(stream,res);
+}
+
 function textEncoding(bytes){
   if(bytes[0]===255 && bytes[1]===254)return "utf-16le";
   if(bytes[0]===254 && bytes[1]===255)return "utf-16be";
@@ -230,16 +261,6 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace, readOnly = fal
     return crypto.createHash("sha256").update(data).digest("hex");
   }
 
-  function imageType(data) {
-    if (data.length < 12) return null;
-    if (data.subarray(0,8).equals(Buffer.from("89504e470d0a1a0a","hex"))) return "image/png";
-    if (data[0] === 255 && data[1] === 216 && data[2] === 255) return "image/jpeg";
-    if (/^GIF8[79]a$/.test(data.toString("latin1",0,6))) return "image/gif";
-    if (data.toString("latin1",0,4) === "RIFF" && data.toString("latin1",8,12) === "WEBP") return "image/webp";
-    if (data.toString("latin1",0,2) === "BM" && data.readUInt32LE(6) === 0) return "image/bmp";
-    return null;
-  }
-
   async function streamImage(relativePath, expected, res) {
     return withEntry(relativePath, "file", async (_, handle) => {
       const header = Buffer.alloc(12);
@@ -264,7 +285,10 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace, readOnly = fal
       // Probe before allocating a text buffer. Image bytes travel on the streaming route.
       const header=Buffer.allocUnsafe(12);
       const probe=await handle.read(header,0,header.length,0);
-      const image=forceText?null:imageType(header.subarray(0,probe.bytesRead));
+      const signature=header.subarray(0,probe.bytesRead);
+      if(!forceText&&binaryHeader(signature))
+        return {path:displayPath,binary:true,size:stat.size,workspace:getWorkspace(),revision:null};
+      const image=forceText?null:imageType(signature);
       if(stat.size>(image?MAX_IMAGE_BYTES:MAX_PREVIEW_BYTES)){
         return {path:displayPath,size:stat.size,workspace:getWorkspace(),revision:null,tooLarge:image?"image":"text"};
       }
@@ -319,4 +343,4 @@ function createWorkbenchTools({ getWorkspace, isAllowedWorkspace, readOnly = fal
   return { listFiles, entryInfo, readFile, saveFile, streamImage };
 }
 
-module.exports = { createWorkbenchTools };
+module.exports = { createWorkbenchTools, binaryHeader, imageType, disposition, sendRawFile };

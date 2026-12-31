@@ -1212,12 +1212,17 @@ function createVSCodeShim(hostOpts) {
     },
 
     async showTextDocument(docOrUri) {
-      const doc = docOrUri && docOrUri.getText ? docOrUri : await workspace.openTextDocument(docOrUri);
+      // Local previews travel by path. The file explorer selects the correct
+      // reader, so a click never copies a large document into a WebSocket message.
+      const uri=docOrUri?.uri||docOrUri;
+      const local=uri?.scheme==="file"&&uri.fsPath&&!contentProviders.has("file")&&!fsProviders.has("file");
+      const doc=docOrUri?.getText?docOrUri:local?
+        (openDocuments.get(uri.toString())||createTextDocument(uri,"")):await workspace.openTextDocument(docOrUri);
       onOpenPreview({
         kind: "file",
         title: path.basename(doc.uri.path || "File"),
         filePath: doc.uri.fsPath || doc.uri.path || "",
-        content: doc.getText(),
+        ...(local?{byPath:true}:{content:doc.getText()}),
         languageId: doc.languageId,
       });
       return {

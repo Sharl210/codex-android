@@ -91,6 +91,15 @@ final class FileStore implements AutoCloseable {
         link.out.writeInt(data.length);link.out.write(data);link.out.flush();
         if(link.next()!=4)throw new IOException();
     }
+    void rename(String from,String to,boolean folder)throws Exception{
+        Path source=resolve(from),target=resolve(to);
+        if(source==null||!source.getParent().equals(target.getParent()))throw new IOException("只能在原目录内重命名");
+        if(!Files.exists(source,LinkOption.NOFOLLOW_LINKS))throw new IOException("原文件或文件夹已不存在");
+        if(folder!=Files.isDirectory(source,LinkOption.NOFOLLOW_LINKS))throw new IOException("目标类型已变化");
+        if(source.equals(target))return;
+        try{Files.move(source,target);}
+        catch(FileAlreadyExistsException e){throw new IOException("已存在同名文件或文件夹",e);}
+    }
     void create(String path,boolean folder)throws Exception{
         Path p=resolve(path);
         if(p==null)send(folder?"mkdir":"create",path,folder,4);

@@ -2490,7 +2490,11 @@
       } else if (pkt.kind === "reload") {
         window.location.reload();
       } else if (pkt.kind === "file" && pkt.filePath) {
-        openFileEditorDialog(pkt.filePath, pkt.content, pkt.title);
+        if (pkt.byPath && typeof window.__ceOpenReadFile === "function") {
+          window.__ceOpenReadFile({path:pkt.filePath});
+        } else if (!pkt.byPath || !window.__CE_IS_SUBPANEL__) {
+          openFileEditorDialog(pkt.filePath, pkt.content, pkt.title);
+        }
       } else if (pkt.kind === "diff") {
         openDialog(pkt.title || t("changesTitle"), function (container) {
           var pre = document.createElement("pre");

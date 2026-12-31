@@ -27,7 +27,7 @@ const gunzipAsync = promisify(zlib.gunzip);
 const { createVSCodeShim } = require("./vscode-shim.cjs");
 const { createWorkbenchSessions } = require("./workbench-sessions.cjs");
 const { createWorkbenchAgents } = require("./workbench-agents.cjs");
-const { createWorkbenchTools } = require("./workbench-tools.cjs");
+const { createWorkbenchTools, binaryHeader, imageType, disposition, sendRawFile } = require("./workbench-tools.cjs");
 
 // -----------------------------------------------------------------------------
 // CLI Arguments, Per-Boot Secret & Core Paths
@@ -2043,41 +2043,51 @@ const server = http.createServer(async (req, res) => {
     }
 
     // 6. Sandboxed File Preview, Editor & Attachment API
-    if (pathname === "/api/fs/raw" && req.method === "GET") {
+    if (["/api/fs/raw","/api/fs/read","/api/fs/stat"].includes(pathname) && req.method === "GET") {
       const target = canonicalizeExplicitPath(parsed.searchParams.get("path") || "");
-      if (!target || isProtectedSecretPath(target)) {
-        res.writeHead(403);
-        res.end("Forbidden");
-        return;
-      }
-      const ext = path.extname(target).toLowerCase();
-      const extraHeaders = {
-        "Content-Security-Policy": "sandbox",
-      };
-      if (!SAFE_INLINE_RAW_EXTS.has(ext)) {
-        const safeBase = path.basename(target).replace(/["\r\n]/g, "_");
-        extraHeaders["Content-Disposition"] = `attachment; filename="${safeBase}"`;
-      }
-      if (await serveStaticFileAsync(res, target, false, extraHeaders)) return;
-      res.writeHead(404);
-      res.end("Not found");
-      return;
-    }
-
-    if (pathname === "/api/fs/read" && req.method === "GET") {
-      const target = canonicalizeExplicitPath(parsed.searchParams.get("path") || "");
-      if (!target) return sendJson(res, 400, { ok: false, error: "Missing path" });
-      if (isProtectedSecretPath(target)) return sendJson(res, 403, { ok: false, error: "Forbidden path" });
-      let st;
+      if (!target || !isBrowsableSystemEntry(target)) return sendJson(res,403,{ok:false,error:"Forbidden path"});
+      let handle;
       try {
-        st = await fsp.stat(target);
-      } catch (_) {
-        return sendJson(res, 404, { ok: false, error: "File not found" });
-      }
-      if (!st.isFile()) return sendJson(res, 404, { ok: false, error: "Not a file" });
-      if (st.size > 2 * 1024 * 1024) return sendJson(res, 413, { ok: false, error: "File larger than 2 MB" });
-      const content = await fsp.readFile(target, "utf8");
-      return sendJson(res, 200, { ok: true, path: target, content });
+        handle=await fsp.open(target,fs.constants.O_RDONLY|fs.constants.O_NONBLOCK|fs.constants.O_NOFOLLOW);
+        const stat=await handle.stat();
+        if(!stat.isFile())return sendJson(res,404,{ok:false,error:"Not a file"});
+        const ext=path.extname(target).toLowerCase(),size=stat.size;
+        if(pathname==="/api/fs/raw"){
+          const headers={
+            "Content-Type":MIME_TYPES[ext]||"application/octet-stream",
+            "Content-Length":size,"Cache-Control":"no-store",
+            "X-Content-Type-Options":"nosniff","Content-Security-Policy":"sandbox",
+            "Cross-Origin-Resource-Policy":"same-origin"
+          };
+          if(!SAFE_INLINE_RAW_EXTS.has(ext)||parsed.searchParams.get("download")==="1")
+            headers["Content-Disposition"]=disposition(target);
+          await sendRawFile(handle,size,res,headers);
+          return;
+        }
+        const head=Buffer.alloc(Math.min(8192,size));
+        const {bytesRead}=await handle.read(head,0,head.length,0);
+        const bytes=head.subarray(0,bytesRead);
+        const binary=binaryHeader(bytes)||!!imageType(bytes)||bytes.includes(0);
+        if(pathname==="/api/fs/stat")return sendJson(res,200,{ok:true,size,ext,binary});
+        // Only the legacy textarea uses this route. Workbench has its own
+        // encoding-aware reader and save conflict detection.
+        if(size>2*1024*1024)return sendJson(res,413,{ok:false,error:"File larger than 2 MB"});
+        if(binary)return sendJson(res,415,{ok:false,error:"Binary file"});
+        const data=Buffer.alloc(size);
+        bytes.copy(data);
+        let pos=bytesRead;
+        while(pos<size){
+          const part=await handle.read(data,pos,size-pos,pos);
+          if(!part.bytesRead)return sendJson(res,409,{ok:false,error:"File changed"});
+          pos+=part.bytesRead;
+        }
+        if(data.includes(0)||!require("node:buffer").isUtf8(data))return sendJson(res,415,{ok:false,error:"Not UTF-8 text"});
+        return sendJson(res,200,{ok:true,path:target,content:data.toString("utf8")});
+      }catch(e){
+        if(res.headersSent||res.destroyed){res.destroy();return;}
+        if(e.code==="ENOENT")return sendJson(res,404,{ok:false,error:"File not found"});
+        throw e;
+      }finally{await handle?.close();}
     }
 
     if (pathname === "/api/fs/write" && req.method === "POST") {

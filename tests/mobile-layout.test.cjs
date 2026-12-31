@@ -250,6 +250,7 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     const touch=(type,x,y)=>{
       const event=new Event("touch"+type,{bubbles:true,cancelable:true});
       Object.defineProperty(event,"touches",{value:type==="cancel"?[]:[{clientX:x,clientY:y}]});
+      if(type==="end"&&Number.isFinite(x))Object.defineProperty(event,"changedTouches",{value:[{clientX:x,clientY:y}]});
       document.querySelector("#root").dispatchEvent(event);
       return event.defaultPrevented;
     };
@@ -428,6 +429,46 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
       })
     `);
     for(const result of drags)assert.deepEqual(result,[true,true,Math.round(width*.8),false],"drawer "+width);
+  }
+  // Observe the actual compositor handoff before any list refresh or layout change.
+  await run(`
+    const panelFor=edge=>document.querySelector(".ce-wb-"+edge);
+    const slide=(edge,open,reverse=false)=>{
+      const direction=(edge==="left"?1:-1)*(open?1:-1);
+      const panel=panelFor(edge),start=innerWidth/2;
+      touch("start",start,270);
+      touch("move",start+direction*panel.offsetWidth*.43,268);
+      touch("end",start+direction*panel.offsetWidth*.5,268);
+      const slide=panel.getAnimations().find(a=>a.id==="ce-drawer-settle");
+      if(!slide)return [];
+      const distance=()=>Math.abs(panel.getBoundingClientRect().left-(edge==="left"?0:innerWidth-panel.getBoundingClientRect().width));
+      const initial=distance();
+      slide.currentTime=slide.effect.getTiming().duration*.4;
+      const middle=distance(),before=panel.classList.contains("ce-wb-visible");
+      if(reverse){
+        touch("start",start,270);
+        touch("move",start-direction*32,269);
+        const delta=Math.abs(distance()-middle);
+        touch("move",start-direction*185,269);
+        touch("end",start-direction*185,269);
+        return [initial,middle,before,delta];
+      }
+      return [initial,middle,before];
+    };
+    true
+  `);
+  for(const edge of ["left","right"]){
+    const [a,b,before,delta]=await run('slide("'+edge+'",true,true)');
+    assert.ok(a>b&&before===false&&Math.abs(delta-32)<2,JSON.stringify({edge,a,b,before,delta}));
+    await waitFor('!document.querySelector(".ce-tracking")');
+    assert.equal(await run('!!document.querySelector(".ce-wb-panel.ce-wb-visible")'),false);
+    for(const open of [true,false]){
+      const [initial,middle,visible]=await run('slide("'+edge+'",'+open+')');
+      assert.equal(visible,!open);
+      assert.ok(Math.abs(initial-172)<2&&(open?initial>middle:initial<middle),JSON.stringify({edge,open,initial,middle}));
+      await waitFor('!document.querySelector(".ce-tracking")&&panelFor("'+edge+'").classList.contains("ce-wb-visible")==='+open);
+      assert.equal(await run('panelFor("'+edge+'").getAnimations().some(a=>a.transitionProperty==="transform")'),false);
+    }
   }
   assert.equal(await run('touch("start",160,200);touch("move",170,350)'),false);
   await run(read("__ce_selection.js")+"\n;true");

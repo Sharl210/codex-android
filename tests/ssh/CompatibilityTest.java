@@ -19,6 +19,18 @@ public final class CompatibilityTest {
         for(String p:new String[]{"/../a","/","/.ssh/x","/test/./a"}){
             try{store.create(p,false);throw new AssertionError();}catch(IOException ok){}
         }
+        var rename=FileBridge.parse(new org.json.JSONObject().put("workspace",root.toString())
+            .put("op","rename").put("path","/test/data").put("dest","/test/新 名.bin").toString());
+        store.rename(rename.getString("path"),rename.getString("dest"),rename.getBoolean("folder"));
+        store.rename("/test","/新目录",true);
+        Path kept=root.resolve("新目录/新 名.bin");
+        if(!Arrays.equals(bytes,Files.readAllBytes(kept))||Files.exists(root.resolve("test")))throw new AssertionError();
+        for(String dest:new String[]{"/新目录/空","/other","/新目录/../a","/新目录/.git","/新目录/."}){
+            try{store.rename("/新目录/新 名.bin",dest,false);throw new AssertionError(dest);}catch(IOException expected){}
+            if(!Arrays.equals(bytes,Files.readAllBytes(kept)))throw new AssertionError();
+        }
+        store.rename("/新目录","/test",true);
+        System.out.println("PASS native rename: file, directory, contents, no replacement, same parent");
         List<FileStore.Entry> items=store.scan("/test",true);
         ByteArrayOutputStream data=new ByteArrayOutputStream();
         try(ZipOutputStream zip=new ZipOutputStream(data)){store.zip(items,zip,n->{});}

@@ -89,6 +89,12 @@
   white-space: nowrap;
 }
 
+.ce-wb .ce-fx-name { display:flex; overflow:clip; pointer-events:none; }
+.ce-wb .ce-fx-name > bdi { flex:none; inline-size:max-content; }
+@media (prefers-reduced-motion:reduce) {
+  .ce-wb .ce-fx-name > bdi { max-width:100%; overflow:hidden; text-overflow:ellipsis; }
+}
+
 .ce-wb .ce-fx svg {
   flex: none;
   inline-size: 15px;
@@ -248,6 +254,16 @@
   color: var(--ce-fg-primary);
 }
 
+.ce-wb .ce-fx-info {
+  box-sizing:border-box; inline-size:min(100%,420px); margin-inline:auto; padding:24px 16px;
+  overflow:auto; overflow-wrap:anywhere; display:flex; flex-direction:column; gap:10px;
+}
+.ce-wb .ce-fx-info small { font-size:12px; color:var(--ce-fg-secondary); font-weight:550; }
+.ce-wb .ce-fx-info strong { font-size:14px; font-weight:550; line-height:1.55; }
+.ce-wb .ce-fx-info bdi { font:12px/1.55 monospace; color:var(--ce-fg-secondary); user-select:text; }
+.ce-wb .ce-fx-info .ce-fx-actions { margin-top:6px; }
+.ce-wb .ce-fx-info .ce-fx-actions button { flex:1; min-height:42px; font-size:14px; background:var(--ce-bg-secondary); color:var(--ce-fg-primary); }
+.ce-wb .ce-fx-info .ce-fx-actions .ce-fx-commit { background:var(--ce-fg-primary); color:var(--ce-bg-primary); }
 .ce-wb .ce-fx-status {
   display: flex;
   align-items: center;
@@ -377,6 +393,10 @@ dialog.ce-fx-menu { padding:8px; border-radius:18px; width:min(300px,calc(100vw 
 .ce-fx-menu .ce-fx-comparison { margin:0; max-height:26dvh; white-space:pre-wrap; overflow:auto; }
 
 dialog.ce-fx-menu { max-height: min(78dvh,640px); overflow:auto; overscroll-behavior:contain; }
+dialog.ce-fx-rename { padding:18px; width:min(340px,calc(100vw - 32px)); }
+.ce-fx-rename > bdi { padding:0 0 14px; font-size:16px; font-weight:600; color:inherit; }
+.ce-fx-rename .ce-fx-destination { font:inherit; }
+.ce-fx-rename small:not(:empty) { margin-top:8px; color:var(--vscode-errorForeground,#d33); }
 .ce-fx-menu button.ce-fx-delete { color:var(--vscode-errorForeground,#d33); }
 
 .ce-fx.ce-connecting > :not(.ce-fx-location) {visibility:hidden;pointer-events:none}

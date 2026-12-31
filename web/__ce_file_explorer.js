@@ -162,7 +162,7 @@
     return stage;
   }
 
-  function createFileExplorer({ container, request:localRequest, workspace, locale, chooseViewer, attachFile, notify, remoteFiles, manage, projects, describe, temporary }) {
+  function createFileExplorer({ container, request:localRequest, workspace, locale, chooseViewer, attachFile, notify, remoteFiles, manage, projects, describe, temporary, peers }) {
     const language = String(locale || "").split(/[-_]/)[0].toLowerCase();
     const copy = COPY[language] || COPY.en;
     const explorer = element("div", "ce-fx");
@@ -573,6 +573,81 @@
     }
     const transferred=()=>{if(initialized&&container.isConnected)refresh().catch(report);};
     if(!temporary)window.addEventListener("ce:transfer-complete",transferred);
+    function renameDialog(path,folder,submit){
+      const original=nameOf(path),title=lang("重命名","Rename");
+      const box=popup(title);
+      box.classList.add("ce-fx-rename");
+      const field=element("input","ce-fx-destination");
+      field.setAttribute("aria-label",title);
+      field.value=original;
+      field.autocomplete="off";field.autocapitalize="off";field.spellcheck=false;
+      const error=element("small");
+      error.setAttribute("role","alert");
+      const actions=element("div","ce-fx-actions");
+      const cancel=button("",lang("取消","Cancel"),()=>box.close());
+      const ok=button("",lang("确定","OK"),async()=>{
+        const next=field.value;
+        if(next===original)return box.close();
+        if(!next.trim()||next==="."||next===".."||/[\\/\x00-\x1f\x7f]/.test(next)){
+          error.textContent=lang("请输入有效的名称，不含路径","Enter a name without a path");
+          field.focus();return;
+        }
+        const dest=path.slice(0,path.length-original.length)+next;
+        if(directories.get(parentOf(path))?.entries?.some(entry=>entry.path===dest)){
+          error.textContent=lang("已存在同名文件或文件夹","That name is already in use");
+          field.focus();return;
+        }
+        ok.disabled=cancel.disabled=field.readOnly=true;
+        try{
+          await submit("/"+dest);
+          box.close();
+        }catch(e){
+          error.textContent=e.message||copy.failed;
+          ok.disabled=cancel.disabled=field.readOnly=false;
+          field.focus();
+        }
+      });
+      field.oninput=()=>{error.textContent="";};
+      field.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing&&e.keyCode!==229){e.preventDefault();ok.click();}};
+      actions.append(cancel,ok);
+      box.append(field,error,actions);
+      field.focus();
+      const dot=original.lastIndexOf(".");
+      field.setSelectionRange(0,!folder&&dot>0?dot:original.length);
+    }
+
+    function hasDraft(key){
+      return [...drafts.keys()].some(s=>s===key||s.startsWith(key+"/"));
+    }
+    function renamed(base,from,to){
+      const remap=p=>p===from||p?.startsWith(from+"/")?to+p.slice(from.length):p;
+      const prior=positions.get(base);
+      if(prior){prior.path=remap(prior.path);prior.selected=remap(prior.selected);}
+      if(workspace!==base)return;
+      for(const path of [...loadingDirectories.keys()]){
+        if(path===parentOf(from)||remap(path)!==path)loadingDirectories.delete(path);
+      }
+      for(const path of [...expanded])if(remap(path)!==path){
+        expanded.delete(path);expanded.add(remap(path));
+      }
+      for(const [path,dir] of [...directories]){
+        if(path!==parentOf(from)&&remap(path)===path)continue;
+        if(dir.entries)dir.entries=dir.entries.map(entry=>({...entry,
+          name:entry.path===from?nameOf(to):entry.name,path:remap(entry.path)}));
+        if(remap(path)!==path){directories.delete(path);directories.set(remap(path),dir);}
+      }
+      focused=remap(focused);
+      breadcrumbPath=remap(breadcrumbPath);
+      if(listReturn){
+        listReturn.path=remap(listReturn.path);
+        listReturn.breadcrumbPath=remap(listReturn.breadcrumbPath);
+      }
+      const reopen=remap(selected)!==selected;
+      selected=remap(selected);
+      renderTree();
+      if(reopen)void openFile(selected);
+      else renderBreadcrumb();
+    }
     function fileOps(box,h,path,folder,context=true){
       const at=switching,base=workspace, absolute="/"+path;
       const container=folder?path:parentOf(path);
@@ -583,16 +658,28 @@
         check();
         if(["rename","delete"].includes(op)){
           const key=base+absolute;
-          if([...drafts.keys()].some(s=>s===key||s.startsWith(key+"/")))throw Error(lang("请先处理未保存的草稿","Resolve drafts first"));
+          if(hasDraft(key)||peers?.().some(api=>api.hasDraft(key)))throw Error(lang("请先处理未保存的草稿","Resolve drafts first"));
         }
         const result=await remoteFiles({op,path:file,...(h?{host:h.id,identity:h.identity}:{workspace:base}),...extra});
+        if(op==="rename"){
+          const dest=extra.dest.slice(1);
+          if(peers)for(const api of peers())api.renamed(base,path,dest);
+          else renamed(base,path,dest);
+          if(host===h&&workspace===base){
+            notify(lang("已重命名","Renamed"));
+            const next=mountItem(dest);
+            next?.row?.scrollIntoView({block:"nearest"});
+          }
+          return;
+        }
         if(host!==h||workspace!==base)return;
         if(result?.queued){notify(lang("已加入传输队列","Queued"));return;}
         notify(lang("操作完成","Done"));
         if(op==="download")return;
-        if((op==="delete"||op==="rename")&&selected===path)leavePreview(parentOf(path));
+        if(op==="delete"&&selected===path)leavePreview(parentOf(path));
         await refresh();
       };
+      if(path&&context)add("重命名","Rename",()=>renameDialog(path,folder,dest=>apply("rename",absolute,{dest,folder})));
       add("新建  ›","New  ›",()=>{
         const next=popup(lang("新建","New")+" · "+(container||nameOf(base)||"/"));
         for(const [op,title] of [["create",lang("新建文件","New file")],["mkdir",lang("新建文件夹","New folder")]])
@@ -614,7 +701,6 @@
       if(folder)add("导出文件夹为 ZIP","Export folder as ZIP",()=>apply("download",absolute,{folder:true}));
       else add("导出文件","Export file",()=>apply("download",absolute));
       if(h&&!folder)add("复制文件","Copy file",()=>ask(lang("复制到","Copy to"),absolute,dest=>apply("copy",absolute,{dest})));
-      if(h)add("重命名","Rename",()=>ask(lang("重命名","Rename"),absolute,dest=>apply("rename",absolute,{dest})));
       add("删除","Delete",()=>apply("delete",absolute,{folder})).classList.add("ce-fx-delete");
     }
     function folderActions(path){
@@ -915,6 +1001,38 @@
         saved.scroller.scrollTop=saved.y;
       }
     }
+    function fileInfo(message){
+      const card=element("section","ce-fx-info");
+      const name=nameOf(selected),path="/"+selected,origin=host,base=workspace;
+      const absolute=origin?path:base.replace(/\/+$/,"")+path;
+      const size=file.size??file.bytes;
+      const type=name.lastIndexOf(".")>0&& !name.endsWith(".")?
+        name.slice(name.lastIndexOf(".")+1).toUpperCase():lang("文件","File");
+      const meta=element("small");
+      const unit=Number.isFinite(size)?Math.min(4,Math.floor(Math.log(Math.max(1,size))/Math.log(1024))):0;
+      meta.textContent=type+(Number.isFinite(size)?" · "+Number((size/1024**unit).toFixed(2))+" "+["B","KB","MB","GB","TB"][unit]:"");
+      const location=element("bdi",null,absolute);
+      location.dir="ltr";
+      const actions=element("div","ce-fx-actions");
+      actions.append(button("",lang("复制路径","Copy path"),async()=>{
+        try{await navigator.clipboard.writeText(absolute);notify(lang("已复制路径","Path copied"));}
+        catch{notify(lang("无法复制路径","Could not copy path"));}
+      }));
+      if(remoteFiles&&!systemRoot()){
+        const save=button("ce-fx-commit",lang("导出文件","Export file"),async()=>{
+          save.disabled=true;
+          try{
+            const result=await remoteFiles({op:"download",path,...(origin?{host:origin.id,identity:origin.identity}:{workspace:base})});
+            notify(result?.queued?lang("已加入传输队列","Queued"):lang("操作完成","Done"));
+          }catch(e){report(e);}
+          finally{save.disabled=false;}
+        });
+        actions.append(save);
+      }
+      card.append(meta,element("strong",null,message),location,actions);
+      return card;
+    }
+
     function renderPreview() {
       suspended=null;
       if(menu?.classList.contains("ce-fx-display"))menu.close();
@@ -947,7 +1065,7 @@
         return;
       }
       if(file.tooLarge){
-        preview.append(status(file.tooLarge==="image"?
+        preview.append(fileInfo(file.tooLarge==="image"?
           lang("图片超过 100 MB，无法预览","Image exceeds the 100 MB preview limit"):
           lang("文本文件超过 50 MB，无法预览或编辑","Text exceeds the 50 MB preview and edit limit")));
         return;
@@ -963,7 +1081,7 @@
         return;
       }
       if (file.binary) {
-        preview.append(status(copy.binary));
+        preview.append(fileInfo(copy.binary));
         return;
       }
       const text = (file.text || "").replace(/\r\n?/g, "\n");
@@ -1088,6 +1206,52 @@
       },true);
     }
 
+    // Only visible rows need motion. Keep the hit target and row geometry fixed.
+    const motion=window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const runningNames=new Map();
+    function stopName(label){
+      runningNames.get(label)?.cancel();
+      runningNames.delete(label);
+    }
+    function measureName(label){
+      stopName(label);
+      if(motion?.matches||!label.clientWidth)return;
+      const text=label.firstElementChild;
+      const distance=text.offsetWidth-label.clientWidth;
+      if(distance<1||!text.animate)return;
+      const travel=Math.max(850,distance*1000/32),duration=2*travel+2200;
+      const end="translate3d("+(getComputedStyle(label).direction==="rtl"?distance:-distance)+"px,0,0)";
+      const start="translate3d(0,0,0)";
+      runningNames.set(label,text.animate([
+        {transform:start},{transform:start,offset:1300/duration},
+        {transform:end,offset:(1300+travel)/duration},
+        {transform:end,offset:(2200+travel)/duration},{transform:start}
+      ],{duration,iterations:Infinity}));
+    }
+    const nameSize=window.ResizeObserver?new ResizeObserver(changes=>{
+      for(const {target} of changes)if(tree.contains(target))measureName(target);
+    }):null;
+    const names=window.IntersectionObserver?new IntersectionObserver(changes=>{
+      for(const {target,isIntersecting} of changes){
+        if(isIntersecting&&tree.contains(target)){
+          if(nameSize)nameSize.observe(target);
+          else measureName(target);
+        }else{
+          nameSize?.unobserve(target);
+          stopName(target);
+        }
+      }
+    }):null;
+    function clearNames(){
+      names?.disconnect();nameSize?.disconnect();
+      for(const label of runningNames.keys())stopName(label);
+    }
+    const remeasure=()=>{
+      clearNames();
+      for(const label of tree.querySelectorAll(".ce-fx-name"))names?.observe(label);
+    };
+    motion?.addEventListener?.("change",remeasure);
+
     // Pages of collapsed rows have a fixed height. Expanded branches retain their own layout.
     const pages=window.IntersectionObserver ? new IntersectionObserver(changes=>{
       for(const {target,isIntersecting} of changes){
@@ -1120,6 +1284,9 @@
       };
       page.releaseRows=()=>{
         if(!page.firstChild||records.some(r=>r.entry.path===focused))return;
+        for(const label of page.querySelectorAll(".ce-fx-name")){
+          names?.unobserve(label);nameSize?.unobserve(label);stopName(label);
+        }
         page.replaceChildren();
         for(const record of records)record.item=record.row=null;
       };
@@ -1128,7 +1295,7 @@
     }
 
     function renderTree() {
-      pages?.disconnect();
+      pages?.disconnect();clearNames();
       const offset=tree.scrollTop;
       const hadFocus = tree.contains(document.activeElement);
       visibleItems.clear();
@@ -1217,7 +1384,11 @@
       arrow.classList.add("ce-fx-chevron");
       const glyph = icon(isDirectory ? (isOpen ? "open" : "folder") : "file");
       glyph.classList.add(isDirectory ? "ce-fx-folder-icon" : "ce-fx-file-icon");
-      row.append(arrow, glyph, element("bdi", "ce-fx-name", entry.name));
+      const label=element("span","ce-fx-name");
+      label.dir="auto";
+      label.append(element("bdi",null,entry.name));
+      row.append(arrow,glyph,label);
+      names?.observe(label);
       Object.assign(record,{item,row});
       item.append(row);
       if (isOpen) item.append(renderDirectory(entry.path));
@@ -1329,11 +1500,10 @@
       const stamp = ++previewRequest;
       let result;
       try {
-        const available=loadEditor().then(()=>true,()=>false);
         result = drafts.get(workspace + "/" + path)?.file || await request(route("file", path)+(forceText?"&asText=1":""));
-        if(forceText&&(result.tooLarge||result.size>50*1024*1024))result={tooLarge:"text"};
+        if(forceText&&(result.tooLarge||result.size>50*1024*1024))result={size:result.size,tooLarge:"text"};
         if(!result.tooLarge&&(!result.binary||result.image)){
-          if(result.size>(result.image?100:50)*1024*1024)result={tooLarge:result.image?"image":"text"};
+          if(result.size>(result.image?100:50)*1024*1024)result={size:result.size,tooLarge:result.image?"image":"text"};
         }
         if(!result.tooLarge){
           if(result.stream)result=await readStream(result,path,forceText);
@@ -1341,7 +1511,7 @@
             if(result.binary||result.image)throw Error(copy.failed);
             result={...result,choice,forced:true,revision:null};
           }
-          if(!result.image&&!result.binary&&!await available)throw Error(copy.failed);
+          if(!result.image&&!result.binary)await loadEditor();
         }
       } catch (_) {
         result = { failed: true,reason:readError(_) };
@@ -1496,7 +1666,7 @@
       location.textContent=locationLabel();
       location.title=location.textContent;
       listReturn=null;
-      pages?.disconnect();
+      pages?.disconnect();clearNames();
       tree.replaceChildren(status(copy.loading));visibleItems.clear();
       loadingDirectories.clear();
       menu?.close();
@@ -1579,7 +1749,8 @@
       ++previewRequest;
       selected=null;
       loadingDirectories.clear();
-      pages?.disconnect();
+      pages?.disconnect();clearNames();
+      motion?.removeEventListener?.("change",remeasure);
       window.removeEventListener("ce:transfer-complete",transferred);
       richEditor?.destroy();
       menu?.close();
@@ -1587,7 +1758,7 @@
       drafts.clear();
       file=richEditor=editorInput=null;
     }
-    return {destroy,confirmExit,pristine:()=>!initialized&&!host&&!selected&&!drafts.size, setWorkspace, refresh, reveal, revealDevice, suspend, resume, hasPreview:()=>selected!==null, hasDevicePreview:()=>!host&&!!selected, local, remote, busyHosts, cancelExit, closePanel(next) {
+    return {destroy,confirmExit,hasDraft,renamed,pristine:()=>!initialized&&!host&&!selected&&!drafts.size, setWorkspace, refresh, reveal, revealDevice, suspend, resume, hasPreview:()=>selected!==null, hasDevicePreview:()=>!host&&!!selected, local, remote, busyHosts, cancelExit, closePanel(next) {
       ++navigation;
       if (selected === null) return next();
       confirmExit(() => {
@@ -1616,6 +1787,7 @@
     container.append(strip);
     let active,workspace=options.workspace,serial=0,temporary;
     const tabs=[];
+    const peers=()=>[...tabs,temporary].filter(Boolean).map(tab=>tab.api);
     function select(tab){
       if(active===tab)return;
       if(active){
@@ -1658,7 +1830,7 @@
       chip.append(pick,close);
       list.append(chip);
       container.append(body);
-      tab.api=createFileExplorer({...options,container:body,workspace,
+      tab.api=createFileExplorer({...options,container:body,workspace,peers,
         describe(name,path,dirty,preview){
           if(chip.dataset.kind!==(preview?"file":"folder")){
             chip.dataset.kind=preview?"file":"folder";

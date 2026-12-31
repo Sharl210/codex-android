@@ -429,9 +429,9 @@ dialog.ce-edit-page::backdrop { background:#0005; }
   background:var(--ce-bg-primary); color:var(--ce-fg-primary); box-shadow:0 4px 18px #0003; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .ce-drop { box-shadow:inset 0 0 0 2px var(--ce-fg-secondary); border-radius:10px; }
 .ce-mark { flex:none; width:18px; height:18px; margin-inline:10px; border:1px solid currentColor; border-radius:50%; text-align:center; line-height:16px; }
-.ce-wb-panel.ce-tracking, .ce-wb-scrim.ce-tracking { visibility:visible; transition:none; will-change:transform,opacity; }
-.ce-wb-panel.ce-tracking { z-index:8601!important; }
-.ce-wb-scrim.ce-tracking { z-index:8600!important; }
+.ce-wb-panel.ce-tracking, .ce-wb-scrim.ce-tracking { visibility:visible; transition:none; pointer-events:none; }
+.ce-wb-panel.ce-tracking { will-change:transform; z-index:8601!important; }
+.ce-wb-scrim.ce-tracking { will-change:opacity; pointer-events:auto; z-index:8600!important; }
 .ce-wb .ce-wb-row, .ce-wb .ce-wb-action, .ce-wb .ce-wb-icon { min-height:44px; }
 .ce-wb .ce-wb-icon { width:44px; }
 .ce-wb-head { gap:0; flex:none; }

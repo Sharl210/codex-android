@@ -98,10 +98,53 @@ test("path dialog, sort menu and centered target work at phone and desktop width
   await resize(375);
   await run(`
     document.documentElement.className="light";
+    const longName="2026-12-31-Android-功能预览与发布归档-0123456789-abcdef.apk";
+    const byName=name=>[...document.querySelectorAll(".ce-fx-row")].find(row=>row.title===name);
+    const renameRequests=[],renameRows=[longName,"short.txt","folder.v1"].map((name,i)=>({name,path:name,type:i===2?"directory":"file"}));
+    const renameApi=window.__ceCreateFileExplorer({container:q("main"),workspace:"/work",locale:"zh",
+      request:async url=>({entries:url.includes("folder.v1")?[{name:"child.txt",path:"folder.v1/child.txt",type:"file"}]:renameRows}),
+      remoteFiles:async req=>{renameRequests.push(req);return {};},notify:()=>{}});
+    q("main").firstElementChild.remove();
+    const chooseRename=()=>[...document.querySelectorAll("dialog[open] button")].find(b=>b.textContent==="重命名").click();
+    const editName=value=>{q("dialog[open] input").value=value;q("dialog[open] input").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter"}));};
+    const movingName=()=>byName(longName)?.querySelector("bdi")?.getAnimations()[0];
+    renameApi.refresh()
+  `);
+  await waitFor('!!movingName()');
+  assert.equal(await run('byName("short.txt").querySelector("bdi").getAnimations().length'),0);
+  assert.equal(await run(`(()=>{
+    const motion=movingName(),label=byName(longName).querySelector("bdi");
+    motion.pause();motion.currentTime=motion.effect.getTiming().duration*.55;
+    return motion.effect.getTiming().iterations===Infinity&&Math.abs(label.getBoundingClientRect().right-label.parentElement.getBoundingClientRect().right)<2;
+  })()`),true);
+  await run('byName(longName).dispatchEvent(new PointerEvent("pointerdown",{isPrimary:true,button:0}))');
+  await waitFor('!!q("dialog[open]")');
+  await snapshot("rename-actions");
+  await run('chooseRename()');
+  await waitFor('!!q(".ce-fx-rename input")');
+  assert.equal(await run('q("dialog[open] input").selectionEnd===longName.length-4'),true);
+  await snapshot("rename-light");
+  await run('editName("short.txt")');
+  assert.equal(await run('q("dialog[open] [role=alert]").textContent.includes("同名")&&renameRequests.length===0'),true);
+  await run('editName("发布.apk")');
+  await waitFor('!!byName("发布.apk")');
+  assert.equal(await run('renameRequests[0].dest==="/发布.apk"&&renameRequests[0].path==="/"+longName&&!renameRequests[0].folder'),true);
+  await run('byName("folder.v1").click()');
+  await waitFor('!!byName("child.txt")');
+  await run('document.documentElement.className="dark";byName("folder.v1").dispatchEvent(new Event("contextmenu"));chooseRename()');
+  await waitFor('!!q("dialog[open] input")');
+  assert.equal(await run('q("dialog[open] input").selectionEnd'),9);
+  await snapshot("rename-dark");
+  await run('editName("项目")');
+  await waitFor('!!byName("项目")');
+  assert.equal(await run('renameRequests[1].folder&&byName("child.txt").closest("[data-path]").dataset.path==="项目/child.txt"'),true);
+  await run(`
+    document.documentElement.className="light";
     const downloads=Array.from({length:2151},(_,i)=>({type:"file",name:"sample-"+i+".apk",path:"Download/sample-"+i+".apk",mtimeMs:i}));
+    let lastTransfer;
     const big=window.__ceCreateFileExplorer({container:q("main"),workspace:"/device",locale:"zh",
-      projects:async()=>({items:[]}),remoteFiles:async()=>({hosts:[]}),
-      request:async url=>url.startsWith("file?")?{binary:true}:url.includes("path=Download")?{entries:downloads}:
+      projects:async()=>({items:[]}),remoteFiles:async req=>{lastTransfer=req;return {queued:true};},notify:()=>{},
+      request:async url=>url.startsWith("file?")?{binary:true,size:12*1024*1024}:url.includes("path=Download")?{entries:downloads}:
         {entries:[{name:"Download",path:"Download",type:"directory"}]}});
     q("main").firstElementChild.remove();
     big.refresh();
@@ -129,4 +172,13 @@ test("path dialog, sort menu and centered target work at phone and desktop width
   }
   t.diagnostic("rows, scroll and visible item offset "+JSON.stringify(before));
   await snapshot("download-return");
+  await run('rowAt(1714).click()');
+  await waitFor('!!q(".ce-fx-info .ce-fx-commit")');
+  await pause(190);
+  assert.equal(await run('q(".ce-fx-info small").textContent'),"APK · 12 MB");
+  assert.equal(await run('q(".ce-fx-info bdi").textContent'),"/device/Download/sample-1714.apk");
+  await snapshot("binary-info");
+  await run('q(".ce-fx-info .ce-fx-commit").click()');
+  assert.deepEqual(await run('lastTransfer'),{op:"download",workspace:"/device",path:"/Download/sample-1714.apk"});
+  await run('big.back()');
 });

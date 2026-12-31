@@ -257,7 +257,7 @@
       untitled, unavailable] = COPY[locale] || COPY.en;
     const statuses = { running, idle, completed: done, failed, stopped, unknown };
     const wide = matchMedia("(min-width: 840px)");
-    let drawer = null;
+    let drawer = null, cancelDrawerMotion;
     let backEntry = false;
     let rightView = null;
     let tool = null;
@@ -512,7 +512,9 @@
     }
     new ResizeObserver(layoutTerminal).observe(terminalBody);
     window.addEventListener("resize", layoutTerminal);
-    right.outer.addEventListener("transitionend", layoutTerminal);
+    right.outer.addEventListener("transitionend", event=>{
+      if(event.target===right.outer&&event.propertyName==="transform")layoutTerminal();
+    });
     const terminalFull=value=>{
       right.outer.classList.toggle("ce-terminal-full",value);
       layoutTerminal();
@@ -678,6 +680,7 @@
     }
 
     function activate(kind, refresh = true) {
+      cancelDrawerMotion?.();
       const edge = kind === "left" ? "left" : "right";
       if ((edge === "left" && !left.outer.inert) || (edge === "right" && !right.outer.inert && rightView === kind)) {
         closeDrawer(edge);
@@ -712,6 +715,7 @@
     }
 
     function closeDrawer(edge, fromBack) {
+      cancelDrawerMotion?.();
       if(edge!=="left")window.__ceClearSelection?.(right.outer);
       if(edge!=="left" && rightView==="tools" && tool==="files") explorer.suspend();
       if (edge!=="right") { locate=null; chatActions.cancel(); }
@@ -1342,32 +1346,72 @@
 
     function bindEdges() {
       const selecting=origin=>window.__ceSelectionBlocksGesture?.(origin) ?? window.getSelection()?.isCollapsed===false;
-      let drag;
-      const end = cancel => {
-        const state=drag;
-        drag=null;
-        if (!state?.panel) return;
-        const {panel,edge,opening,offset,samples}=state;
-        const last=samples.at(-1), first=samples[0];
-        const speed=performance.now()-last.t<90 ? (last.x-first.x)/Math.max(16,last.t-first.t) : 0;
-        const open=Math.abs(speed)>.46 ? speed>0 :
-          offset>=state.width*(opening ? .32 : .68);
-        panel.classList.remove("ce-tracking");
-        scrim.classList.remove("ce-tracking");
+      let drag,settling;
+      const transform=(d,value)=>"translate3d("+d.sign*(value-d.width)+"px,0,0)";
+      const sample=(d,x)=>{
+        const now=performance.now();
+        d.offset=Math.min(d.width,Math.max(0,d.start+d.sign*(x-d.x)));
+        d.samples.push({x:d.offset,t:now});
+        while(d.samples.length>2&&now-d.samples[0].t>80)d.samples.shift();
+      };
+      function release(d,commit=false){
+        if(settling===d)settling=null;
+        d.slide?.cancel();
+        d.fade?.cancel();
+        const {panel,edge}=d;
+        // Keep CSS transitions disabled until the underlying position matches
+        // the final frame. Expensive lists, history and focus can now change.
         panel.style.removeProperty("transform");
         scrim.style.removeProperty("opacity");
-        if (!cancel && open===opening) {
-          if (opening) activate(edge==="left"?"left":"tools");
-          else closeDrawer(edge);
+        try{
+          if(commit&&d.open===d.opening){
+            if(d.open)activate(edge==="left"?"left":"tools");
+            else closeDrawer(edge);
+          }
+        }finally{
+          void panel.offsetWidth;
+          panel.classList.remove("ce-tracking");
+          scrim.classList.remove("ce-tracking");
+          if(edge==="right")browser?.reposition?.();
+          layoutTerminal();
         }
-        if(edge==="right")browser?.reposition?.();
-        layoutTerminal();
+      }
+      const end=(cancel,point)=>{
+        const d=drag;
+        drag=null;
+        if(!d?.panel)return;
+        if(cancel)return release(d);
+        if(Number.isFinite(point?.clientX))sample(d,point.clientX);
+        const last=d.samples.at(-1),first=d.samples[0];
+        const speed=performance.now()-last.t<90&&last.t-first.t<130?
+          (last.x-first.x)/Math.max(16,last.t-first.t):0;
+        d.open=Math.abs(speed)>.46?speed>0:d.offset>=d.width*(d.opening ? .32 : .68);
+        const goal=d.open?d.width:0,remaining=Math.abs(goal-d.offset);
+        if(remaining<1||!d.panel.animate||matchMedia("(prefers-reduced-motion: reduce)").matches)
+          return release(d,true);
+        const toward=Math.max(0,(d.open?1:-1)*speed);
+        const duration=Math.max(75,Math.min(178,92+105*remaining/d.width-toward*16));
+        const timing={duration,easing:"cubic-bezier(.2,.68,.32,1)",fill:"forwards"};
+        settling=d;
+        d.slide=d.panel.animate({transform:[transform(d,d.offset),transform(d,goal)]},
+          {...timing,id:"ce-drawer-settle"});
+        d.fade=scrim.animate({opacity:[d.offset/d.width,goal/d.width]},timing);
+        if(d.edge==="right")browser?.reposition?.();
+        d.slide.onfinish=()=>{if(settling===d)release(d,true);};
+        d.slide.oncancel=()=>{if(settling===d)release(d);};
       };
-      for(const type of ["resize","blur","pagehide"])window.addEventListener(type,()=>end(true));
-      document.addEventListener("visibilitychange", () => { end(true); watchRunning(); });
+      cancelDrawerMotion=()=>{
+        const active=!!(drag?.panel||settling);
+        end(true);
+        if(settling)release(settling);
+        return active;
+      };
+      for(const type of ["resize","blur","pagehide"])window.addEventListener(type,cancelDrawerMotion);
+      document.addEventListener("visibilitychange", () => { cancelDrawerMotion(); watchRunning(); });
       document.addEventListener("touchstart", e => {
         end(true);
-        if (wide.matches || e.touches.length!==1 || modalOpen() ||
+        if(e.touches.length!==1)return cancelDrawerMotion();
+        if (wide.matches || modalOpen() ||
           (window.visualViewport?.scale ?? 1)>1.01 || selecting(e.target) ||
           e.target.closest('[contenteditable=true]')&&!e.target.closest(".ce-fx-preview .cm-content") ||
           e.target.closest('.ce-fx-tabs,.ce-fx-pan[data-zoomed],input,textarea,select,[role=slider],canvas,video,.ce-grip,.ce-outline-pop,.ce-terminal-slot,.ce-browser')) return;
@@ -1395,11 +1439,13 @@
           if (ax<dy*1.08 && ax<13) return;
           if (ax<dy*.93) return end(true);
           const rtl=getComputedStyle(root).direction==="rtl";
-          // A closing drawer on the opposite side can still be animating.
+          // A second swipe can take over at the current presentation position.
+          d.opening=!drawer;
+          d.edge=settling?.edge||drawer;
           if (!d.edge) d.edge=(dx>0)!==rtl?"left":"right";
           d.sign=(d.edge==="left")!==rtl?1:-1;
           const panel=d.edge==="left"?left.outer:right.outer;
-          const moving=panel.getAnimations?.().some(a=>a.transitionProperty==="transform");
+          const moving=settling||panel.getAnimations?.().some(a=>a.transitionProperty==="transform");
           if (!d.opening && dx*d.sign>0 && !moving) return end(true);
           d.panel=panel;
           d.width=panel.offsetWidth || 1;
@@ -1407,6 +1453,11 @@
           if (moving) {
             const bounds=panel.getBoundingClientRect();
             d.start=Math.max(0,Math.min(d.width,d.sign>0?bounds.right:innerWidth-bounds.left));
+          }
+          if(settling){
+            const prior=settling;
+            settling=null;
+            prior.slide.cancel();prior.fade.cancel();
           }
           d.samples=[{x:d.start,t:d.time}];
           chatActions.cancelPress();
@@ -1423,15 +1474,12 @@
           window.__ceOutlineBack?.();
         }
         e.preventDefault();
-        const now=performance.now();
-        d.offset=Math.min(d.width,Math.max(0,d.start+d.sign*dx));
-        d.samples.push({x:d.offset,t:now});
-        while (d.samples.length>2 && now-d.samples[0].t>85) d.samples.shift();
-        d.panel.style.transform="translate3d("+d.sign*(d.offset-d.width)+"px,0,0)";
+        sample(d,clientX);
+        d.panel.style.transform=transform(d,d.offset);
         if(d.edge==="right"&&tool==="browser")browser?.reposition?.();
         scrim.style.opacity=String(d.offset/d.width);
       },{capture:true,passive:false});
-      document.addEventListener("touchend",()=>end(false),true);
+      document.addEventListener("touchend",e=>end(false,e.changedTouches?.[0]),true);
       document.addEventListener("touchcancel",()=>end(true),true);
       window.__ceShowChats = () => {
         if (left.outer.inert && !modalOpen()) activate("left");
@@ -2117,6 +2165,7 @@
         return true;
       },
       closeIfOpen() {
+        if(cancelDrawerMotion()&&!drawer)return true;
         if(explorer.dismiss())return true;
         if(taskDialog?.open){taskDialog.close();return true;}
         if (!drawer) return false;
@@ -2126,6 +2175,7 @@
       onRoute,
       cancelExit:explorer.cancelExit,
       systemBack() {
+        if(cancelDrawerMotion()&&!drawer)return;
         if(explorer.dismiss())return true;
         if(taskDialog?.open){taskDialog.close();return true;}
         if (chatActions.cancel()) return;

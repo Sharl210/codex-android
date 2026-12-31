@@ -42,7 +42,8 @@ public final class FileBridge {
         JSONObject req=new JSONObject();
         req.put("op",op).put("path",input.getString("path")).put("folder",input.optBoolean("folder"));
         if(input.has("workspace")){
-            if(!Arrays.asList("create","mkdir","delete","upload","download").contains(op)||input.has("host"))throw new SecurityException();
+            if(!Arrays.asList("create","mkdir","delete","rename","upload","download").contains(op)||input.has("host")||input.has("identity"))throw new SecurityException();
+            if(op.equals("rename"))req.put("dest",input.getString("dest"));
             return req.put("workspace",input.getString("workspace"));
         }
         for(String field:new String[]{"host","identity"})req.put(field,input.getString(field));
@@ -188,7 +189,11 @@ public final class FileBridge {
                             })).show();
                     });
                 }else if(req.has("workspace")){
-                    try(FileStore store=FileStore.open(host,req,n->{})){store.create(req.getString("path"),"mkdir".equals(op));}
+                    try(FileStore store=FileStore.open(host,req,n->{})){
+                        String path=req.getString("path");
+                        if("rename".equals(op))store.rename(path,req.getString("dest"),req.getBoolean("folder"));
+                        else store.create(path,"mkdir".equals(op));
+                    }
                     reply.accept("{}");
                 }else reply.accept(Ssh.call(host,req).toString());
             }catch(Exception e){reply.accept(error(e));}

@@ -598,7 +598,7 @@
       if(!positionBrowser)return;
       const p=current(),rect=screen.getBoundingClientRect();
       const tracking=panel.classList.contains("ce-tracking");
-      const moving=panel.getAnimations?.().some(a=>a.transitionProperty==="transform"&&a.playState==="running");
+      const moving=panel.getAnimations?.().some(a=>(a.transitionProperty==="transform"||a.id==="ce-drawer-settle")&&a.playState==="running");
       const sliding=!host.hidden&&!document.hidden&&(tracking||moving);
       const show=(active()&&!panel.inert||sliding)&&popup.hidden&&hint.hidden&&p?.surface&&!p.sleeping&&rect.width&&rect.height;
       const fraction=(v,n)=>Math.round(10000*Math.min(1,Math.max(0,v/n)));

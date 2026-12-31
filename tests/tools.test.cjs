@@ -677,3 +677,46 @@ test("text and image limits include the last byte and preserve encoded Markdown"
   fs.truncateSync(file,limit+1);
   assert.equal((await tools.readFile(name,true)).tooLarge,"text");
 });
+
+test("archives open by path and stream with bounded chunks and Unicode names",async t=>{
+  const {disposition,sendRawFile}=require("../core/host/workbench-tools.cjs");
+  const {createVSCodeShim}=require("../core/host/vscode-shim.cjs");
+  const dir=fs.mkdtempSync(path.join(require("node:os").tmpdir(),"ce-export-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const name="实测 '资源包' (1).apk",target=path.join(dir,name);
+  const data=Buffer.alloc(2*1024*1024+9,65);
+  data.write("PK\x03\x04");
+  fs.writeFileSync(target,data);
+  const files=createWorkbenchTools({getWorkspace:()=>dir,isAllowedWorkspace:p=>p===dir});
+  const info=await files.readFile(name);
+  assert.equal(info.binary,true);
+  assert.equal(info.size,data.length);
+  assert.equal(info.text,undefined);
+  assert.equal((await files.readFile(name,true)).binary,false);
+  const events=[];
+  const {vscodeApi:vscode}=createVSCodeShim({extensionPath:dir,storageDir:dir,initialWorkspace:dir,onOpenPreview:p=>events.push(p)});
+  await vscode.commands.executeCommand("vscode.open",vscode.Uri.file(target));
+  assert.equal(events.length,1);
+  assert.equal(events[0].byPath,true);
+  assert.equal(events[0].filePath,target);
+  assert.equal(events[0].content,undefined);
+  const header=disposition(target);
+  assert.match(header,/^attachment; filename="[ -~]+"; filename\*=UTF-8''/);
+  assert.equal(decodeURIComponent(header.split("''")[1]),name);
+  assert.doesNotMatch(disposition("x\r\n\".zip"),/[\r\n]/);
+  for(const size of [data.length,0]){
+    const handle=await fs.promises.open(target);
+    let total=0,status;
+    const sink=new (require("node:stream").Writable)({write(chunk,enc,done){
+      assert.ok(chunk.length<=65536);
+      assert.deepEqual(chunk,data.subarray(total,total+chunk.length));
+      total+=chunk.length;setImmediate(done);
+    }});
+    sink.writeHead=code=>{status=code;};
+    try{await sendRawFile(handle,size,sink,{});}finally{await handle.close();}
+    assert.equal(status,200);
+    assert.equal(total,size);
+  }
+  fs.writeFileSync(target,"text, despite the extension");
+  assert.equal((await files.readFile(name)).binary,false);
+});
