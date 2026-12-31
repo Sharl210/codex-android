@@ -1341,6 +1341,7 @@
     }
 
     function bindEdges() {
+      const selecting=origin=>window.__ceSelectionBlocksGesture?.(origin) ?? window.getSelection()?.isCollapsed===false;
       let drag;
       const end = cancel => {
         const state=drag;
@@ -1362,12 +1363,12 @@
         if(edge==="right")browser?.reposition?.();
         layoutTerminal();
       };
-      window.addEventListener("resize",()=>end(true));
+      for(const type of ["resize","blur","pagehide"])window.addEventListener(type,()=>end(true));
       document.addEventListener("visibilitychange", () => { end(true); watchRunning(); });
       document.addEventListener("touchstart", e => {
         end(true);
         if (wide.matches || e.touches.length!==1 || modalOpen() ||
-          (window.visualViewport?.scale ?? 1)>1.01 || !window.getSelection()?.isCollapsed ||
+          (window.visualViewport?.scale ?? 1)>1.01 || selecting(e.target) ||
           e.target.closest('[contenteditable=true]')&&!e.target.closest(".ce-fx-preview .cm-content") ||
           e.target.closest('.ce-fx-tabs,.ce-fx-pan[data-zoomed],input,textarea,select,[role=slider],canvas,video,.ce-grip,.ce-outline-pop,.ce-terminal-slot,.ce-browser')) return;
         const {clientX:x,clientY:y}=e.touches[0];
@@ -1390,7 +1391,7 @@
         if (!d.panel) {
           if (Math.max(ax,dy)<(chatActions.pressing()?22:5)) return;
           if (dy>ax*1.25 || (d.target.closest(".ce-rail") && dy>=ax) ||
-            modalOpen() || !window.getSelection()?.isCollapsed) return end(true);
+            modalOpen() || selecting(d.target)) return end(true);
           if (ax<dy*1.08 && ax<13) return;
           if (ax<dy*.93) return end(true);
           const rtl=getComputedStyle(root).direction==="rtl";

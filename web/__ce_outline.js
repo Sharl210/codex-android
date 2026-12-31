@@ -455,20 +455,20 @@ function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealIte
     for(const el of panel.current?.querySelectorAll("[data-preview]")||[])observer.observe(el);
     return ()=>observer.disconnect();
   },[view,onPreviewItem,index,retry,term,localMarks]);
-  // The overlay never takes the touch target. Yield the whole gesture to
-  // selectable glyphs, even if it starts directly below a painted tick.
+  // The overlay never takes the touch target. Yield to selectable glyphs under the ticks.
   const gesture=c.useRef(null);
   gesture.current={beginWheel,move,stopWheel};
   c.useEffect(()=>{
     if(!active)return;
+    const selecting=origin=>window.__ceSelectionBlocksGesture?.(origin) ?? window.getSelection()?.isCollapsed===false;
     const down=e=>{
-      if(e.isPrimary===false||finger.current){gesture.current.stopWheel(true);return;}
-      if(e.button!==0||e.clientX>16||!rail.current)return;
+      if(finger.current)gesture.current.stopWheel(true);
+      if(e.isPrimary===false||e.button!==0||e.clientX>16||!rail.current)return;
       const rect=rail.current.getBoundingClientRect();
       if(e.clientY<rect.top||e.clientY>rect.bottom||e.clientX<rect.left||e.clientX>rect.right)return;
       if(e.target.closest?.("button,a,input,textarea,select,[contenteditable=true],.ce-wb,dialog,.ce-outline-pop"))return;
       const root=scroll();
-      if(!root?.contains(e.target))return;
+      if(!root?.contains(e.target)||selecting(e.target))return;
       const range=document.caretRangeFromPoint?.(e.clientX,e.clientY);
       const node=range?.startContainer;
       if(node?.nodeType===3&&root.contains(node)){
@@ -490,14 +490,19 @@ function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealIte
     const cancel=()=>{if(finger.current)gesture.current.stopWheel(true);};
     const touch=e=>{
       if(!finger.current)return;
-      if(e.touches.length!==1||window.getSelection()?.isCollapsed===false)return cancel();
+      if(e.touches.length!==1)return cancel();
       if(e.cancelable&&finger.current.scrolling)e.preventDefault();
     };
-    const change=()=>{if(window.getSelection()?.isCollapsed===false)cancel();};
+    const change=()=>{if(finger.current&&selecting(rail.current))cancel();};
     const hooks={pointerdown:down,pointermove:moving,pointerup:up,pointercancel:cancel,
-      selectionchange:change,touchcancel:cancel};
+      selectionchange:change,touchcancel:cancel,touchend:()=>gesture.current.stopWheel()};
+    window.addEventListener("blur",cancel);
+    window.addEventListener("pagehide",cancel);
     for(const [key,fn] of Object.entries(hooks))document.addEventListener(key,fn,{capture:true,passive:true});
     return ()=>{
+      window.removeEventListener("blur",cancel);
+      window.removeEventListener("pagehide",cancel);
+      cancel();
       for(const [key,fn] of Object.entries(hooks))document.removeEventListener(key,fn,true);
       document.removeEventListener("touchmove",touch,true);
     };
@@ -620,7 +625,7 @@ function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealIte
     if(edge!==d.edge){d.edge=edge;repeat(d);}
   }
   function beginWheel(e){
-    if(e.isPrimary===false||finger.current||pending||list||window.getSelection()?.isCollapsed===false)return;
+    if(finger.current||pending||list)return;
     const target=rail.current;
     if(!target)return;
     cancelAnimationFrame(snap.current);

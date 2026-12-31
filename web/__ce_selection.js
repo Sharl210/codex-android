@@ -8,6 +8,34 @@
   bar.style.cssText = "display:none;position:fixed;z-index:2147483646;align-items:center;padding:3px 4px;border:1px solid #8884;border-radius:12px;box-shadow:0 4px 20px #0003;user-select:none;-webkit-user-select:none;touch-action:manipulation";
   const editable = el => el?.isContentEditable || el?.closest('textarea,input,[contenteditable]:not([contenteditable="false"])');
   const node = n => n?.nodeType === 1 ? n : n?.parentElement;
+  // A WebView selection can outlive the visible message or the panel it belongs to.
+  window.__ceSelectionBlocksGesture = origin => {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed) return false;
+    const range = selection.getRangeAt(0);
+    const target = node(range.commonAncestorContainer);
+    const pane = ".ce-wb-panel,dialog,.ce-outline-pop";
+    if (!target?.isConnected || target.closest(pane) !== origin?.closest(pane) ||
+        target.closest('[hidden],[inert],[aria-hidden=true],[data-state=closed]') ||
+        target.checkVisibility?.({visibilityProperty:true,opacityProperty:true}) === false) return false;
+    const editor = target.closest('textarea,input,[contenteditable=true]');
+    if (editor && !editor.contains(document.activeElement)) return false;
+    const viewport = window.visualViewport;
+    let left = viewport?.offsetLeft || 0, top = viewport?.offsetTop || 0;
+    let right = left + (viewport?.width || innerWidth), bottom = top + (viewport?.height || innerHeight);
+    for (let el=target; el && el!==document.body; el=el.parentElement) {
+      const style = getComputedStyle(el);
+      const clipsX=style.overflowX && style.overflowX!=="visible";
+      const clipsY=style.overflowY && style.overflowY!=="visible";
+      if (style.display==="contents" || !clipsX && !clipsY) continue;
+      const box = el.getBoundingClientRect();
+      if (clipsX) {left=Math.max(left,box.left);right=Math.min(right,box.right);}
+      if (clipsY) {top=Math.max(top,box.top);bottom=Math.min(bottom,box.bottom);}
+    }
+    if (right<=left || bottom<=top) return false;
+    const rect = range.getBoundingClientRect();
+    return rect.width>0 && rect.height>0 && rect.right>left && rect.left<right && rect.bottom>top && rect.top<bottom;
+  };
   function control(label, fn) {
     const button = document.createElement("button");
     button.type = "button";

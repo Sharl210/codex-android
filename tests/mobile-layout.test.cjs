@@ -414,6 +414,41 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     for(const result of drags)assert.deepEqual(result,[true,true,Math.round(width*.8),false],"drawer "+width);
   }
   assert.equal(await run('touch("start",160,200);touch("move",170,350)'),false);
+  await run(read("__ce_selection.js")+"\n;true");
+  const claimed=await run(`
+    (()=>{
+      const clip=document.createElement("div");
+      clip.style.cssText="position:fixed;left:32px;top:100px;width:130px;height:40px;overflow:auto";
+      clip.innerHTML="<p style='margin:0'>Selected words</p><div style='height:220px'></div>";
+      document.getElementById("root").append(clip);
+      const sel=getSelection(),range=document.createRange();
+      range.selectNodeContents(clip.firstChild);
+      sel.removeAllRanges();sel.addRange(range);
+      const test=delta=>{
+        touch("start",165,300);
+        const claimed=touch("move",165+delta,302);
+        touch("cancel");
+        return claimed;
+      };
+      const visible=test(86);
+      clip.scrollTop=95;
+      const clipped=[test(86),test(-86)];
+      clip.scrollTop=0;
+      const visibleAgain=test(-86);
+      clip.style.top="-400px";
+      const outside=test(80);
+      clip.style.top="100px";
+      clip.setAttribute("inert","");
+      const inactive=test(-80);
+      clip.removeAttribute("inert");
+      sel.removeAllRanges();clip.remove();
+      touch("start",160,300);touch("move",250,300);
+      window.dispatchEvent(new Event("blur"));
+      const stuck=!!document.querySelector(".ce-tracking");
+      return [visible,...clipped,visibleAgain,outside,inactive,stuck,test(85)];
+    })()
+  `);
+  assert.deepEqual(claimed,[false,true,true,false,true,true,false,true]);
   await resize(320);
   await run(read("__ce_editor.js")+"\n;true");
   await run(`

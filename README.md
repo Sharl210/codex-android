@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.63.md">本次更新</a>
+    <a href="docs/releases/v26.51215.64.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -60,7 +60,11 @@
 
 </details>
 
-## ✨ v26.51215.63
+## ✨ v26.51215.64
+
+- **对话手势**　修复文字选区滚出屏幕后左右侧滑和时间轮可能同时失灵的问题。手势被打断后，再次触摸即可继续操作。
+
+## v26.51215.63
 
 - **提问目录**　修复长对话里部分提问只显示序号、点击无法定位的问题。AI 回复期间旧位置失效时，目录会重新查找原文。
 - **书签**　重开对话后可以直接查看旧书签，同一轮里的多条提问分别定位。

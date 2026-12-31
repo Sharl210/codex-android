@@ -1011,3 +1011,41 @@ test("a saved prompt survives a cold outline and one failed navigation",async t=
   assert.equal(document.querySelector(".ce-revealed").textContent,"two");
   assert.equal(document.querySelector(".ce-outline-pop"),null);
 });
+
+test("the wheel ignores clipped selections and recovers on the next touch after interruption",async t=>{
+  const w=page('<div id="root" data-ce-active-thread="chat"></div><main><p>select me</p></main>');
+  global.window=w;global.document=w.document;
+  const dom=require("react-dom"),root=require("react-dom/client").createRoot(document.getElementById("root"));
+  t.after(async()=>{root.unmount();await new Promise(resolve=>setImmediate(resolve));w.close();});
+  w.c=require("react");w.n=()=>dom;w.rf={ceReady:true};w.T={y:v=>v};
+  w.eval(read("web/__ce_selection.js"));
+  const main=document.querySelector("main"),Outline=w.eval(read("web/__ce_outline.js")+"\nCeOutline");
+  const items=Array.from({length:15},(_,i)=>({id:"m"+i,turnKey:"t"+i,getLabel:()=>"Q"+i}));
+  dom.flushSync(()=>root.render(w.c.createElement(Outline,{thread:"chat",items,scroll:()=>main})));
+  const rail=document.querySelector(".ce-rail");
+  rail.getBoundingClientRect=()=>({left:0,right:16,width:16,top:200,bottom:400,height:200});
+  const selection=w.getSelection(),range=document.createRange();
+  range.selectNodeContents(main.firstChild);
+  let y=220;
+  range.getBoundingClientRect=()=>({top:y,bottom:y+16,left:25,right:132,width:107,height:16});
+  selection.addRange(range);
+  const preview=()=>document.querySelector(".ce-wheel-preview")?.textContent;
+  const gesture=async()=>{
+    pointer(main,"down",310,9);pointer(main,"move",274,9);pointer(main,"up",274,9);await wait(25);
+  };
+  await gesture();
+  assert.equal(preview(),undefined);
+  y=-220;
+  await gesture();
+  assert.match(preview(),/Q2$/);
+  assert.equal(selection.toString(),"select me");
+  pointer(main,"down",310,7);w.dispatchEvent(new w.Event("blur"));await wait(25);
+  assert.equal(preview(),undefined);
+  pointer(main,"down",310,7);
+  pointer(main,"down",310,7);pointer(main,"up",310,7);await wait(25);
+  assert.ok(preview());
+  pointer(main,"down",310,7);pointer(main,"cancel",310,7);await wait(25);
+  assert.equal(preview(),undefined);
+  await gesture();
+  assert.ok(preview());
+});
