@@ -236,6 +236,7 @@ function CeMenuPortal() {
     const manager = () => n("Dgwo").V(scope,"local");
     const bridge = {
       open:set,
+      ancestry:id=>manager().getConversationAncestry(id),
       hydrate:id=>manager().ensureConversationHistoryLoaded(id,[],{force:true,includeDeferredItems:true}),
       read:id => actions.markThreadAsRead({conversationId:id,hostId:"local"}),
       async markdown(id) {

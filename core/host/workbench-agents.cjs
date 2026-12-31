@@ -125,9 +125,10 @@ function createWorkbenchAgents({ listHistory } = {}) {
   function recordThread(thread, live, at) {
     const id = threadId(thread?.id);
     if (!id) return;
-    const spawn = thread.source?.subAgent?.thread_spawn ?? thread.source?.subagent?.thread_spawn;
-    const parentThreadId = threadId(thread.parentThreadId ?? spawn?.parent_thread_id);
-    const title = label(thread.agentNickname ?? spawn?.agent_nickname ?? thread.name);
+    const source = thread.source?.subAgent ?? thread.source?.subagent;
+    const spawn = source?.thread_spawn ?? source?.threadSpawn;
+    const parentThreadId = threadId(thread.parentThreadId ?? thread.parent_thread_id ?? spawn?.parent_thread_id ?? spawn?.parentThreadId);
+    const title = label(thread.agentNickname ?? spawn?.agent_nickname ?? spawn?.agentNickname ?? thread.name);
     const role = label(thread.agentRole ?? spawn?.agent_role ?? spawn?.agent_type);
     const status = threadStatus(thread.status);
     if (parentThreadId || status) {
@@ -243,7 +244,17 @@ function createWorkbenchAgents({ listHistory } = {}) {
     };
   }
 
-  return { observePanelMessage, observeThread, list, lookup:id=>threads.get(id) };
+  // Newly spawned agents can be navigated to before their rollout has been written.
+  function withParent(session,id) {
+    const current=threads.get(threadId(id));
+    const parentThreadId=threadId(session?.parentThreadId)||current?.parentThreadId;
+    if(!parentThreadId||parentThreadId===id)return session;
+    return {...session,id,isSubagent:true,parentThreadId,
+      agentNickname:session?.agentNickname||current?.title||"",
+      agentRole:session?.agentRole||current?.role||""};
+  }
+
+  return { observePanelMessage, observeThread, list, withParent, lookup:id=>threads.get(id) };
 }
 
 module.exports = { createWorkbenchAgents };

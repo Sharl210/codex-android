@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.66.md">本次更新</a>
+    <a href="docs/releases/v26.51215.67.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -60,7 +60,13 @@
 
 </details>
 
-## ✨ v26.51215.66
+## ✨ v26.51215.67
+
+- **子代理路径**　标题上方显示从主对话到当前代理的上级路径。点上级名称可直接回去，点当前标题仍能查找提问和书签。
+- **逐级返回**　从聊天正文或侧栏进入子代理，按返回都回到上一级。连续进入多个子代理时，每次只退一层。
+- **侧栏和文件列表**　拖动侧栏或长按文件时，迟到的刷新会等手势结束再更新列表。
+
+## v26.51215.66
 
 - **文件管理**　长按文件或文件夹即可重命名，超宽名称自动来回滚动，方便查看后缀。
 - **左右侧栏**　松手后继续滑动，中途可以反向拖动。列表刷新延后到滑动结束。

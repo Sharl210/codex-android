@@ -2718,7 +2718,7 @@
       requestAnimationFrame(() => {
         pending = false;
         if (finished || document.hidden) return;
-        const title = root.querySelector(".ce-home-title, [data-ce-outline-title]");
+        const title = root.querySelector(".ce-agent-path .ce-wb-current, .ce-home-title, [data-ce-outline-title]");
         if (!title?.getClientRects().length) return;
         if ([...root.querySelectorAll("[data-thread-title]")].some(node =>
               node.getClientRects().length && !node.closest("[inert]") &&

@@ -117,7 +117,13 @@ test("path dialog, sort menu and centered target work at phone and desktop width
     motion.pause();motion.currentTime=motion.effect.getTiming().duration*.55;
     return motion.effect.getTiming().iterations===Infinity&&Math.abs(label.getBoundingClientRect().right-label.parentElement.getBoundingClientRect().right)<2;
   })()`),true);
-  await run('byName(longName).dispatchEvent(new PointerEvent("pointerdown",{isPrimary:true,button:0}))');
+  const holdRefresh=await run(`(async()=>{
+    const row=byName(longName),motion=movingName();
+    row.dispatchEvent(new PointerEvent("pointerdown",{isPrimary:true,button:0}));
+    await renameApi.refresh();
+    return [row.isConnected,movingName()===motion];
+  })()`);
+  assert.deepEqual(holdRefresh,[true,true],"refresh replaced the held row or restarted the marquee");
   await waitFor('!!q("dialog[open]")');
   await snapshot("rename-actions");
   await run('chooseRename()');

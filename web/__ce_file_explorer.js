@@ -162,7 +162,7 @@
     return stage;
   }
 
-  function createFileExplorer({ container, request:localRequest, workspace, locale, chooseViewer, attachFile, notify, remoteFiles, manage, projects, describe, temporary, peers }) {
+  function createFileExplorer({ container, request:localRequest, workspace, locale, chooseViewer, attachFile, notify, remoteFiles, manage, projects, describe, temporary, peers, waitForMotion }) {
     const language = String(locale || "").split(/[-_]/)[0].toLowerCase();
     const copy = COPY[language] || COPY.en;
     const explorer = element("div", "ce-fx");
@@ -1175,10 +1175,28 @@
       dialog.showModal();
     }
 
+    let pendingPress;
+    function sameDirectory(old,next){
+      if(!old?.entries||old.truncated!==next.truncated||old.entries.length!==next.entries.length)return false;
+      return old.entries.every((a,i)=>{
+        const b=next.entries[i];
+        return a.path===b.path&&a.name===b.name&&a.type===b.type&&a.mtimeMs===b.mtimeMs;
+      });
+    }
+    async function waitForList(){
+      while(true){
+        const pending=pendingPress?.done||waitForMotion?.();
+        if(!pending)return;
+        await pending;
+      }
+    }
     function bindFileActions(row,entry) {
       row.setAttribute("aria-haspopup","dialog");
       let timer, held = false;
-      function cancel() { clearTimeout(timer); }
+      function cancel() {
+        clearTimeout(timer);
+        if(pendingPress?.row===row){pendingPress.resolve();pendingPress=null;}
+      }
       function open() {
         cancel();
         if (!row.isConnected || explorer.closest("[inert],[hidden]")) return;
@@ -1193,6 +1211,10 @@
         row.onpointermove = move => {
           if (Math.hypot(move.clientX-x,move.clientY-y) > 9) cancel();
         };
+        pendingPress?.cancel();
+        let resolve;
+        const done=new Promise(finish=>{resolve=finish;});
+        pendingPress={row,done,resolve,cancel};
         timer = setTimeout(open,500);
       };
       row.onpointercancel = row.onpointerup = row.onpointerleave = cancel;
@@ -1445,15 +1467,19 @@
       const isCurrent = () => owner===host&&base===workspace&&loadingDirectories.get(path)===requestToken;
       try {
         const result = await request(route("files", path));
+        await waitForList();
         if (!isCurrent()) return;
         const directory = {
           entries: result.entries.filter(entry => entry.path && parentOf(entry.path) === path),
           truncated: result.truncated
         };
+        if(force&&sameDirectory(directories.get(path),directory))return;
         directories.set(path, directory);
         reconcileDirectory(path, directory);
       } catch (_) {
         if (!isCurrent()) return;
+        await waitForList();
+        if(!isCurrent())return;
         if(force&&directories.get(path)?.entries){report(_);return;}
         directories.set(path, { failed: true,reason:readError(_) });
       } finally {
@@ -1666,6 +1692,7 @@
       location.textContent=locationLabel();
       location.title=location.textContent;
       listReturn=null;
+      pendingPress?.cancel();
       pages?.disconnect();clearNames();
       tree.replaceChildren(status(copy.loading));visibleItems.clear();
       loadingDirectories.clear();
@@ -1749,6 +1776,7 @@
       ++previewRequest;
       selected=null;
       loadingDirectories.clear();
+      pendingPress?.cancel();
       pages?.disconnect();clearNames();
       motion?.removeEventListener?.("change",remeasure);
       window.removeEventListener("ce:transfer-complete",transferred);

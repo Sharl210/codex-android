@@ -470,6 +470,41 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
       assert.equal(await run('panelFor("'+edge+'").getAnimations().some(a=>a.transitionProperty==="transform")'),false);
     }
   }
+  // Deliver an older list request halfway through a second gesture, then cancel.
+  await run(`
+    const fetchBeforeDelay=window.fetch;
+    let deliverList;
+    const delayList=edge=>{
+      deliverList=null;
+      window.fetch=(url,req)=>{
+        const match=edge==="left"?"sessions?all=1":"files?";
+        if(!String(url).includes("/api/workbench/"+match))return fetchBeforeDelay(url,req);
+        return new Promise(resolve=>{
+          deliverList=()=>resolve(Response.json({
+            sessions:[{id:"11111111-1111-4111-8111-111111111111",title:"delayed-thread",updatedAt:1000,pinned:true}],
+            entries:[{type:"file",name:"delayed.txt",path:"delayed.txt"}]
+          }));
+        });
+      };
+      slide(edge,true);
+    };
+    true
+  `);
+  const replaced=[];
+  for(const edge of ["left","right"]){
+    const target=edge==="left"?"[title=delayed-thread]":"[title='delayed.txt']";
+    await run('delayList("'+edge+'")');
+    await waitFor('!!deliverList&&!document.querySelector(".ce-tracking")');
+    await run('touch("start",215,255);touch("move",'+(edge==="left"?43:387)+',254);deliverList();true');
+    await pause(100);
+    replaced.push(await run('!!panelFor("'+edge+'").querySelector("'+target+'")'));
+    assert.equal(await run('panelFor("'+edge+'").classList.contains("ce-tracking")'),true);
+    await run('touch("cancel");window.fetch=fetchBeforeDelay;true');
+    await waitFor('!!panelFor("'+edge+'").querySelector("'+target+'")');
+    await run('slide("'+edge+'",false)');
+    await waitFor('!document.querySelector(".ce-tracking,.ce-wb-panel.ce-wb-visible")');
+  }
+  assert.deepEqual(replaced,[false,false],"lists changed while held halfway");
   assert.equal(await run('touch("start",160,200);touch("move",170,350)'),false);
   await run(read("__ce_selection.js")+"\n;true");
   const claimed=await run(`
@@ -653,6 +688,88 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   `);
   assert.deepEqual(longTitle.map(b=>b[0]),["会话","测试标题","原生更多","子代理","工具"]);
   assert.ok(longTitle.slice(2).every(b=>b[1]>=44&&b[3]<=321));
+  await run(`
+    const savedRouteFetch=window.fetch, savedToggle=window.__ceToggleOutline;
+    let toggleCount=0, releaseChild;
+    window.__ceToggleOutline=()=>{toggleCount++};
+    const [mainId,workerId,leafId,slowId,otherId,sideId]=[1,2,3,4,5,6].map(i=>"77777777-0000-0000-0000-00000000000"+i);
+    const records=new Map([
+      [mainId,{title:"解析别名"}],
+      [workerId,{parentThreadId:mainId,agentNickname:"Read txt aliases"}],
+      [leafId,{parentThreadId:workerId,agentNickname:"Read csv aliases"}],
+      [slowId,{parentThreadId:workerId,agentNickname:"读取历史"}],
+      [otherId,{title:"独立对话"}],
+    ]);
+    const routed=[];
+    const enterThread=id=>{
+      const app=document.querySelector("#root");
+      app.dataset.ceActiveThread=id;
+      app.dataset.ceRoute=id?"/local/"+id:"/";
+      window.dispatchEvent(new Event("ce:route-ready"));
+      workbench.sync();
+    };
+    window.__ceNavigate=url=>{routed.push(url);enterThread(url.split("/")[2]||"")};
+    const pathNames=()=>Array.from(header.querySelectorAll(".ce-agent-path button"),b=>b.textContent);
+    window.fetch=async (url,req)=>{
+      if(url.includes("/session?id=")){
+        const id=url.split("=")[1];
+        if(id===slowId) await new Promise(resolve=>{releaseChild=resolve});
+        if(id===sideId)return new Response(null,{status:404});
+        return Response.json({id,workspace:"/demo",...records.get(id)});
+      }
+      if(url.includes("/agents?"))return Response.json({agents:[{id:sideId,title:"侧栏代理",status:"running"}]});
+      if(url.endsWith("/open")){
+        enterThread(JSON.parse(req.body).id);
+        return Response.json({workspace:"/demo"});
+      }
+      if(url.endsWith("/select"))return Response.json({activeWorkspace:"/demo"});
+      return savedRouteFetch(url,req);
+    };
+    enterThread(leafId); // Open a deep link with no prior navigation.
+  `);
+  await waitFor('pathNames()[0]==="解析别名"');
+  assert.deepEqual(await run("pathNames()"),["解析别名","Read txt aliases","Read csv aliases"]);
+  assert.equal(await run('holder.offsetWidth===0 && header.querySelector(".ce-agent-path").offsetWidth>100 && header.scrollWidth<=innerWidth'),true);
+  await run('header.querySelector("[aria-current=page]").click()');
+  assert.equal(await run('toggleCount'),1);
+  if(process.env.CE_LAYOUT_SHOTS){
+    const shot=await call("Page.captureScreenshot",{format:"png"});
+    fs.writeFileSync(path.join(process.env.CE_LAYOUT_SHOTS,"agent-path.png"),Buffer.from(shot.data,"base64"));
+  }
+  await run('workbench.systemBack();workbench.systemBack()');
+  assert.equal(await run('routed.join()===["/local/"+workerId,"/local/"+mainId].join() && !pathNames().length'),true);
+  await run('enterThread(workerId);enterThread(leafId);header.querySelector(".ce-wb-ancestor").click()');
+  assert.equal(await run('routed.at(-1)==="/local/"+mainId && holder.offsetWidth>0'),true);
+  await run(`
+    const originalBridge=window.__ceCodexMenu;
+    window.__ceCodexMenu={ancestry:id=>id===sideId?{hostId:"local",parentThreadId:workerId,agentNickname:"侧栏代理"}:null};
+    enterThread(sideId);
+    workbench.systemBack();
+    window.__ceCodexMenu=originalBridge;
+    true;
+  `);
+  assert.equal(await run('routed.at(-1)==="/local/"+workerId'),true);
+  await run('enterThread(workerId);enterThread(slowId);workbench.systemBack();releaseChild()');
+  await waitFor('routed.at(-1)==="/local/"+workerId && pathNames().length===2');
+  await run('enterThread(slowId);enterThread(otherId);releaseChild()');
+  await waitFor('!pathNames().length');
+  await run('workbench.systemBack()');
+  await waitFor('routed.at(-1)==="/"');
+  await run('enterThread(mainId);findTask(\'[aria-label="子代理"]\').click();findTask("#ce-tab-agents").click()');
+  await waitFor('findTask("#ce-pane-agents .ce-wb-row")?.textContent.includes("侧栏代理")');
+  await run('findTask("#ce-pane-agents .ce-wb-row").click()');
+  await waitFor('!drawerChanged()');
+  assert.deepEqual(await run("pathNames()"),["解析别名","侧栏代理"]);
+  await pause(300);
+  await run("workbench.systemBack()");
+  await waitFor('routed.at(-1)==="/local/"+mainId && !pathNames().length');
+  await run(`
+    enterThread("");
+    window.fetch=savedRouteFetch;
+    window.__ceToggleOutline=savedToggle;
+    delete window.__ceNavigate;
+    true
+  `);
   await run(`
     more.remove();
     holder.textContent="Codex";

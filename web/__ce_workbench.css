@@ -273,11 +273,32 @@ dialog.ce-wb-stop-confirm { width:min(350px,calc(100vw - 36px)); height:fit-cont
 .ce-native-title,.ce-home-title {flex:1; min-width:0; margin:0!important;}
 .ce-home-title {text-align:start; color:inherit; background:transparent; border:0; padding:0 4px;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:44px;font:inherit;}
-[data-ce-header].ce-wb-embedded > :not(.ce-native-title,.ce-wb-actions,.ce-home-title,:has([data-ce-thread-more])) {
+[data-ce-header].ce-wb-embedded > :not(.ce-native-title,.ce-wb-actions,.ce-home-title,.ce-agent-path,:has([data-ce-thread-more])) {
   display:none!important;
 }
 [data-ce-header].ce-wb-embedded > :has([data-ce-thread-more]) :not(:has([data-ce-thread-more]),[data-ce-thread-more],[data-ce-thread-more] *) {display:none!important}
 [data-ce-header] [data-ce-thread-more] {flex:none!important; width:44px!important;height:44px!important;}
+[data-ce-header]:has(> .ce-agent-path) > :is(.ce-native-title,.ce-home-title) {display:none!important}
+.ce-agent-path {
+  flex:1; display:grid; grid-template-rows:22px 26px; grid-template-columns:minmax(0,1fr);
+  text-align:start; overflow:hidden; color:inherit; font:inherit;
+}
+.ce-agent-ancestors {
+  display:flex; align-items:stretch; overflow-x:auto; scrollbar-width:none; overscroll-behavior-x:contain;
+}
+.ce-agent-path button {
+  display:flex; align-items:center; color:inherit; font:inherit; border:0; background:none;
+  padding:0 3px; text-align:start; min-width:0; overflow:hidden;
+}
+.ce-agent-path button:active {opacity:.5}
+.ce-agent-path button span {white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.ce-agent-path .ce-wb-ancestor {flex:none; max-width:100%; font-size:12px; opacity:.73; gap:7px; padding-top:3px}
+.ce-agent-path .ce-agent-pair .ce-wb-ancestor {flex-shrink:1; min-width:32%}
+.ce-agent-path .ce-wb-ancestor::after {
+  content:""; width:5px; height:5px; margin-inline-end:2px; border:solid currentColor;
+  border-width:1.25px 1.25px 0 0; transform:rotate(45deg); flex:none;
+}
+.ce-agent-path .ce-wb-current {font-size:15px; font-weight:600; padding-bottom:4px}
 .ce-wb-embedded .ce-wb-actions {gap:2px;}
 .ce-wb .ce-when {flex:none;font-variant-numeric:tabular-nums;}
 ::selection {background-color:rgba(64,145,242,.36)!important;color:inherit!important}

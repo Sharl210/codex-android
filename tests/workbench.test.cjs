@@ -1101,3 +1101,16 @@ test("reading a sparse prompt does not depend on its navigation page",async()=>{
   }),async()=>{throw Error("resuming")},null,true);
   assert.equal(fallback.result.response.backwardsCursor,"source");
 });
+
+test("live agent ancestry is available before a rollout and respects stored parentage",()=>{
+  const agents=require("../core/host/workbench-agents.cjs").createWorkbenchAgents();
+  const [root,agent,leaf]=[1,2,3].map(i=>"77777777-0000-0000-0000-00000000000"+i);
+  agents.observeThread({id:agent,source:{subAgent:{threadSpawn:{parentThreadId:root,agentNickname:"txt"}}}});
+  agents.observePanelMessage({type:"mcp-notification",hostId:"local",method:"thread/started",
+    params:{thread:{id:leaf,parent_thread_id:agent,agentNickname:"csv"}}});
+  assert.equal(agents.withParent(null,agent).parentThreadId,root);
+  assert.equal(agents.withParent(null,leaf).parentThreadId,agent);
+  assert.equal(agents.withParent(null,root),null);
+  assert.deepEqual(agents.withParent({id:leaf,title:"A",workspace:"/demo",parentThreadId:root},leaf),
+    {id:leaf,title:"A",workspace:"/demo",isSubagent:true,parentThreadId:root,agentNickname:"csv",agentRole:""});
+});

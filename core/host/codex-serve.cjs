@@ -1956,7 +1956,7 @@ const server = http.createServer(async (req, res) => {
         if (route === "session") {
           const id = parsed.searchParams.get("id") || "";
           if (!WORKBENCH_THREAD_ID.test(id)) return sendJson(res, 400, { error: "Invalid thread ID" });
-          const session = await workbenchSessions.get(id);
+          const session = workbenchAgents.withParent(await workbenchSessions.get(id),id);
           return session
             ? sendJson(res, 200, session)
             : sendJson(res, 404, { error: "Session not found" });

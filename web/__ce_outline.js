@@ -402,7 +402,7 @@ function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealIte
     const open=()=>{if(list) close();else {search("");setView("all");}return true;};
     const back=()=>{if (!view && !pending) return false;close();return true;};
     const outside=e=>{
-      if (!finger.current&&!e.target.closest(".ce-outline,[data-ce-outline-title]")) back();
+      if (!finger.current&&!e.target.closest(".ce-outline,[data-ce-outline-title],.ce-agent-path .ce-wb-current")) back();
     };
     const escape=e=>{if (e.key==="Escape" && back()) {e.preventDefault();e.stopPropagation();}};
     window.__ceOpenOutline=open;

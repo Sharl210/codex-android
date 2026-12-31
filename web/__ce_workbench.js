@@ -258,6 +258,21 @@
     const statuses = { running, idle, completed: done, failed, stopped, unknown };
     const wide = matchMedia("(min-width: 840px)");
     let drawer = null, cancelDrawerMotion;
+    // Hold completed list requests until the drawer reaches its resting position.
+    // A second swipe takes over the same gate instead of unblocking stale work.
+    let motionGate,finishMotion;
+    function beginMotion(){
+      if(!motionGate)motionGate=new Promise(done=>{finishMotion=done;});
+    }
+    function endMotion(){
+      const done=finishMotion;
+      motionGate=finishMotion=null;
+      done?.();
+    }
+    async function waitForDrawer(){
+      while(motionGate)await motionGate;
+    }
+
     let backEntry = false;
     let rightView = null;
     let tool = null;
@@ -347,7 +362,7 @@
     const fileBody = element("div", "ce-wb-file-body");
     window.__ceCloseFilePanel=()=>closeDrawer("right");
     const explorer = window.__ceFileTabs({
-      container: fileBody, request: api, workspace, locale, projects:()=>api("file-roots"),
+      container: fileBody, request: api, workspace, locale, waitForMotion:()=>motionGate, projects:()=>api("file-roots"),
       remoteFiles:options.remoteFiles, manage:()=>options.manageSsh(threadId||"",explorer.busyHosts?.()||""),
       notify,
       attachFile(file) {
@@ -382,6 +397,118 @@
       if (id) window.__ceCodexMenu?.hydrate?.(id).catch(showError);
     };
     const parents = [];
+    const threadInfo = new Map();
+    const agentPath = element("nav", "ce-agent-path");
+    agentPath.setAttribute("aria-label",locale==="zh"?"子代理路径":"Agent path");
+    let pathKey="", pendingThread=null, backRevision=null;
+
+    function rememberThread(session, from) {
+      const id=session?.id;
+      if (!UUID.test(id)) return;
+      const previous=threadInfo.get(id);
+      const source=session.source?.subAgent ?? session.source?.subagent;
+      const spawn=source?.threadSpawn ?? source?.thread_spawn;
+      const parent=session.parentThreadId || session.parent_thread_id || spawn?.parentThreadId ||
+        spawn?.parent_thread_id || previous?.parent || ((session.isSubagent || source) && from);
+      const name=session.agentNickname || spawn?.agentNickname || spawn?.agent_nickname ||
+        (parent && previous?.name) || session.title || session.name || previous?.name || session.agentRole;
+      threadInfo.set(id,{name,parent:UUID.test(parent)&&parent!==id?parent.toLowerCase():null});
+    }
+
+    function rememberAncestry(id) {
+      // The conversation manager already knows the parent when an inline agent opens.
+      const seen=new Set();
+      while(id && !seen.has(id)) {
+        seen.add(id);
+        const entry=window.__ceCodexMenu?.ancestry?.(id);
+        if(!entry?.parentThreadId || entry.hostId!=="local") break;
+        rememberThread({id,...entry});
+        id=threadInfo.get(id)?.parent;
+      }
+    }
+
+    function updatePath() {
+      parents.length=0;
+      const seen=new Set([threadId]);
+      for (let id=threadId; id;) {
+        const parentId=threadInfo.get(id)?.parent;
+        if(!parentId || seen.has(parentId)) break;
+        parents.unshift({id,parentId});
+        seen.add(parentId);
+        id=parentId;
+      }
+      renderPath(root.querySelector("[data-ce-header].ce-wb-embedded"));
+      return parents[0]?.parentId;
+    }
+
+    function renderPath(header) {
+      if(!parents.length) {
+        agentPath.remove();
+        return;
+      }
+      if(!header) return;
+      const steps=[...parents.map(entry=>entry.parentId),threadId].map((id,i)=>({
+        id, name:threadInfo.get(id)?.name || sessions.find(row=>row.id===id)?.title ||
+          (i ? (locale==="zh"?"子代理":"Agent")+" "+i : (locale==="zh"?"主对话":"Main chat"))
+      }));
+      const key=JSON.stringify(steps);
+      const attached=agentPath.parentElement===header;
+      if(key===pathKey && attached) return;
+      pathKey=key;
+      const trail=element("div","ce-agent-ancestors");
+      if(steps.length===3) trail.classList.add("ce-agent-pair");
+      for(const {id,name} of steps.slice(0,-1)) {
+        const link=button(name,()=>goUp(id),null,"ancestor");
+        link.title=name;
+        trail.append(link);
+      }
+      const current=button(steps.at(-1).name,()=>window.__ceToggleOutline(),null,"current");
+      current.setAttribute("aria-current","page");
+      current.title=steps.at(-1).name;
+      agentPath.replaceChildren(trail,current);
+      if(!attached) header.insertBefore(agentPath,header.querySelector(".ce-native-title,.ce-home-title"));
+      requestAnimationFrame(()=>{trail.scrollLeft=trail.scrollWidth;});
+    }
+
+    async function readThread(id) {
+      try {
+        return await api("session?id="+encodeURIComponent(id));
+      } catch(error) {
+        if(!window.__ceSideRequest) throw error;
+        const {thread}=await rpc("thread/read",{threadId:id,includeTurns:false});
+        if(thread?.id!==id) throw error;
+        return thread;
+      }
+    }
+
+    async function loadAncestors(revision) {
+      let parent=updatePath();
+      while(parent && !threadInfo.has(parent)) {
+        const session=await readThread(parent).catch(()=>null);
+        if(revision!==routeRevision || session?.id!==parent) return;
+        rememberThread(session);
+        parent=updatePath();
+      }
+    }
+
+    function goUp(id) {
+      if(!wide.matches) guardReading();
+      navigate(id?"/local/"+id:"/");
+    }
+
+    function backFromThread() {
+      const revision=routeRevision;
+      if(!parents.length && threadId) {
+        rememberAncestry(threadId);
+        updatePath();
+      }
+      if(parents.length || !pendingThread) return goUp(parents.at(-1)?.parentId);
+      if(backRevision===revision) return;
+      backRevision=revision;
+      pendingThread.then(()=>{
+        if(routeRevision===revision) goUp(parents.at(-1)?.parentId);
+      });
+    }
     const terminalBody = element("div", "ce-terminal-slot");
     let terminalFrame = 0;
     let placed = "", terminalRequest = "";
@@ -474,7 +601,6 @@
         }
         await window.__ceRemoveThread(id,permanent);
         if (id===threadId) {
-          parents.length = 0;
           setThread(null);
           navigate("/");
         }
@@ -557,7 +683,7 @@
         const native=header.hasAttribute("data-ce-header");
         headerMore.hidden=!!more;
         if (native) {
-          const titleSlot=Array.from(header.children).find(el=>!el.matches(".ce-wb-actions,.ce-home-title"));
+          const titleSlot=Array.from(header.children).find(el=>!el.matches(".ce-wb-actions,.ce-home-title,.ce-agent-path"));
           titleSlot?.classList.add("ce-native-title");
           header.classList.toggle("ce-native-more",!!more);
           if (!title) {
@@ -567,6 +693,7 @@
             if (homeTitle.parentElement!==header) header.insertBefore(homeTitle,titleSlot||null);
           } else homeTitle.remove();
           titleSlot?.classList.toggle("ce-replaced-title",!title);
+          renderPath(header);
         }
         const start = header.querySelector('[data-app-shell-header-slot="start"]') || header;
         const end = header.querySelector('[data-app-shell-header-slot="end"]') || header;
@@ -838,7 +965,11 @@
       idleChecks.delete(id);
       loadingOutline?.();
       if (threadId !== id) terminalRequest = "";
+      const from=threadId;
       threadId = id;
+      pendingThread=null;
+      rememberAncestry(id);
+      updatePath();
       if (id) chatActions.read(id);
       if (tool === "chat") {
         chatBody.replaceChildren();
@@ -850,22 +981,33 @@
       if (!left.outer.inert) renderSessions();
       if (rightView === "agents") refreshTasks();
       if (rightView==="agents") rightRefresh.hidden=agentPanelTab==="agents"&&!id;
-      if (id && followWorkspace) focusWorkspace(id);
+      if (id && followWorkspace) focusWorkspace(id,from);
       else {
         workspaceFailed = false;
         updateFileVisibility();
       }
     }
 
-    function focusWorkspace(id) {
+    function focusWorkspace(id,from) {
+      // Route metadata must not wait behind a previous workspace switch.
+      const revision=routeRevision;
+      const pending=pendingThread=readThread(id).then(session=>{
+        if(revision!==routeRevision) return null;
+        rememberThread(session,from);
+        loadAncestors(revision);
+        rememberMain(session);
+        return session;
+      }).catch(()=>null).finally(()=>{
+        if(pendingThread===pending) pendingThread=null;
+      });
       workspaceSwitching = true;
       workspaceFailed = false;
       const sync = workspaceSync.then(async () => {
         if (workspaceSync !== sync || threadId !== id) return;
-        const session = await api("session?id=" + encodeURIComponent(id));
+        const session = await pending;
         if (workspaceSync !== sync || threadId !== id) return;
-        rememberMain(session);
-        if (!session.workspace) throw new Error("Workspace unavailable");
+        if (!session?.workspace && parents.length) return;
+        if (!session?.workspace) throw new Error("Workspace unavailable");
         const result = await request("/api/workspaces/select", { workspace: session.workspace });
         updateWorkspace(result.activeWorkspace);
       }).catch(() => {
@@ -1067,12 +1209,15 @@
         await whenWorkspaceReady();
         if(expectedRevision!==undefined && expectedRevision!==routeRevision)return;
         if(!wide.matches)release=guardReading();
+        const revision=routeRevision;
+        if(parentId) rememberThread({id,parentThreadId:parentId});
         const result = await api("open", { id, parentId });
-        if (parentId) parents.push({id, parentId});
-        else parents.length = 0;
+        if(revision!==routeRevision && threadId!==id) return;
+        if(result.session) rememberThread(result.session,parentId);
         updateWorkspace(result.workspace);
         chatActions.read(id);
         setThread(id, false);
+        loadAncestors(routeRevision);
         if (!parentId) rememberMain(result.session);
         if (!wide.matches) closeDrawer();
       } catch (_) { release?.();showError(); }
@@ -1084,7 +1229,6 @@
         await whenWorkspaceReady();
         const result = await api("new", path ? { workspace: path } : {});
         updateWorkspace(result.workspace);
-        parents.length = 0;
         setThread(null);
         if (!wide.matches) closeDrawer();
       } catch (_) { showError(); }
@@ -1225,8 +1369,15 @@
     function openSsh(){
       if(!options.manageSsh(threadId||"",explorer.busyHosts?.()||""))showError();
     }
-    let pressRepaint;
+    let pressRepaint,sessionPaint;
     function renderSessions() {
+      if(motionGate){
+        if(!sessionPaint)sessionPaint=waitForDrawer().then(()=>{
+          sessionPaint=null;
+          if(!left.outer.inert)renderSessions();
+        });
+        return;
+      }
       if (chatActions.busyGesture()) {
         clearTimeout(pressRepaint);
         pressRepaint=setTimeout(()=>{if(!left.outer.inert)renderSessions();},120);
@@ -1312,6 +1463,7 @@
     }
 
     function paintRunning() {
+      if(motionGate)return;
       for (const ring of sessionBody.querySelectorAll(".ce-wb-running")) {
         const id = ring.dataset.session;
         ring.hidden = !live.has(id) && !scheduled.has(id);
@@ -1372,6 +1524,8 @@
           void panel.offsetWidth;
           panel.classList.remove("ce-tracking");
           scrim.classList.remove("ce-tracking");
+          endMotion();
+          if(edge==="left"&&!panel.inert)paintRunning();
           if(edge==="right")browser?.reposition?.();
           layoutTerminal();
         }
@@ -1468,6 +1622,7 @@
             toolBody.hidden=false;
             if (!tool || tool==="files") fileBody.hidden=workspaceFailed&&!explorer.hasPreview() || workspaceSwitching;
           }
+          beginMotion();
           panel.classList.add("ce-tracking");
           scrim.classList.add("ce-tracking");
           if (placed) { options.positionTerminal("",0,0,0,0); placed=""; }
@@ -1494,6 +1649,7 @@
       }
       try {
         const [history, registry] = await Promise.all([api("sessions?all=1"), request("/api/workspaces")]);
+        if(motionGate)await waitForDrawer();
         if (epoch !== sessionEpoch) return;
         sessions = (history.sessions || []).filter(entry => !entry.isSubagent);
         const directoryMap = new Map((registry.workspaces || []).map(item => [item.path, item]));
@@ -1508,6 +1664,7 @@
         projects = [...directoryMap.values()];
         renderSessions();
       } catch (_) {
+        if(motionGate)await waitForDrawer();
         if (epoch !== sessionEpoch) return;
         renderSessions();
         note(sessionBody, error);
@@ -1538,6 +1695,8 @@
         if (model.source === "unavailable") note(agentBody, unavailable);
         else if (!entries.length) note(agentBody, noAgents);
         for (const agent of entries) {
+          if(agent.id===id) continue;
+          rememberThread({id:agent.id,parentThreadId:id,title:agent.title,agentRole:agent.role});
           const row = button(agent.title || agent.role || untitled, () => openSession(agent.id, id), "agents");
           const state = element("span", "ce-wb-agent-state", statuses[agent.status] || unknown);
           state.dataset.status = agent.status;
@@ -2089,6 +2248,10 @@
       if (msg.type === "navigate-to-route") onRoute(msg.path);
       if (msg.type === "mcp-notification" && (!msg.hostId || msg.hostId === "local")) {
         const id = msg.params?.threadId || msg.params?.thread?.id;
+        if(msg.method==="thread/started" && msg.params?.thread) {
+          rememberThread(msg.params.thread);
+          if(id===threadId) loadAncestors(routeRevision);
+        }
         const state = msg.method === "thread/status/changed" ? msg.params?.status?.type : null;
         if (id) {
           const {item,turn}=msg.params;
@@ -2120,6 +2283,10 @@
     }).catch(()=>{});
     bindEdges();
     window.addEventListener("message", handleMessage);
+    window.addEventListener("ce:route-ready",()=>{
+      const active=root.dataset.ceActiveThread;
+      if(active!==undefined) setThread(UUID.test(active)?active.toLowerCase():null);
+    });
     onRoute(location.pathname + location.search + location.hash);
     const onWidthChange = () => {
       if (!wide.matches && drawer === "both") drawer = "right";
@@ -2189,14 +2356,7 @@
         const route = root.dataset.ceRoute || location.hash.slice(1).split("?")[0] || location.pathname;
         const home = ["/","/index.html","/extension/panel/new"].includes(route);
         if (threadId || !home) {
-          const source = parents.at(-1);
-          if (source && source.id === threadId) {
-            parents.pop();
-            navigate("/local/" + source.parentId);
-          } else {
-            parents.length = 0;
-            navigate("/");
-          }
+          backFromThread();
           return;
         }
         return "home";
