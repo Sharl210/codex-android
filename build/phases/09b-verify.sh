@@ -14,6 +14,13 @@ runtime_prefix = "assets/runtime/"
 runtime_manifest = runtime_prefix + "manifest.json"
 
 
+def check_skill_path(name):
+    parts = pathlib.PurePosixPath(name.lower()).parts
+    if any(parent in ("bundled-skills", "skills") and child == "credentials"
+           for parent, child in zip(parts, parts[1:])):
+        sys.exit("[verify] FAIL retired credentials skill in " + name)
+
+
 def sha256(stream):
     digest = hashlib.sha256()
     for block in iter(lambda: stream.read(1 << 20), b""):
@@ -80,6 +87,8 @@ required = [
 with zipfile.ZipFile(apk, "r") as z:
     entries = [entry.filename for entry in z.infolist() if not entry.is_dir()]
     names = set(entries)
+    for name in names:
+        check_skill_path(name)
     if len(names) != len(entries):
         sys.exit("[verify] FAIL duplicate file entries in APK")
     missing = [r for r in required if r not in names]
@@ -154,6 +163,7 @@ with zipfile.ZipFile(apk, "r") as z:
     with z.open("assets/core-archive/codex-core.tar.gz") as f:
         with tarfile.open(fileobj=f, mode="r|gz") as tf:
             for m in tf:
+                check_skill_path(m.name)
                 core_members.add(m.name)
                 if not m.isfile():
                     continue
@@ -243,6 +253,7 @@ with zipfile.ZipFile(apk, "r") as z:
     with z.open("assets/env/bootstrap/bootstrap.tar.gz") as bootstrap:
         with tarfile.open(fileobj=bootstrap, mode="r|gz") as tar:
             for member in tar:
+                check_skill_path(member.name)
                 name = member.name.removeprefix("./")
                 if name in terminal_programs and member.isfile() and (member.mode & 0o100):
                     terminal_programs.remove(name)

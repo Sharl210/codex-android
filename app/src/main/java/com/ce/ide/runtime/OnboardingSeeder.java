@@ -49,6 +49,11 @@ public final class OnboardingSeeder {
             } catch (Throwable ignored) {
             }
 
+            try {
+                SkillDistribution.retireScienceCopies(filesDir);
+            } catch (Exception e) {
+                Log.w(TAG, "Cannot archive legacy Science skill", e);
+            }
             seedBundledSkills(filesDir, new File(filesDir, ".agents/skills"));
             ensureGitSafeDirectory(filesDir);
         } catch (Exception e) {
@@ -97,7 +102,7 @@ public final class OnboardingSeeder {
         }
     }
 
-    private static void seedBundledSkills(File filesDir, File dstSkillsDir) {
+    static void seedBundledSkills(File filesDir, File dstSkillsDir) {
         try {
             File srcRoot = new File(filesDir, "runtime/bundled-skills");
             if (!srcRoot.isDirectory()) return;
@@ -105,7 +110,7 @@ public final class OnboardingSeeder {
             File[] children = srcRoot.listFiles();
             if (children == null) return;
             for (File child : children) {
-                if (!child.isDirectory()) continue;
+                if (!child.isDirectory() || SkillDistribution.excluded(child.getName())) continue;
                 File target = new File(dstSkillsDir, child.getName());
                 if (!target.exists()) {
                     copyTree(child, target);

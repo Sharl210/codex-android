@@ -1,5 +1,23 @@
 # Codex Android 维护说明
 
+## credentials Skill 分发决策
+
+从 v26.51215.69 起，本项目后续版本不再携带、补装或通过插件同步 `credentials` Skill。该决定只涉及应用分发的技能，不改变用户自己管理技能的方式，也不涉及浏览器保存的密码或 Cookie。
+
+v26.51215.68 的正式 APK 内置了 7 个技能，其中没有 `credentials`。旧插件目录记录的 Science `1.3.2-android` 包含 `skills/credentials/SKILL.md`。旧版安装或启用该插件时，会将技能复制到应用私有目录 `files/.codex/skills/` 和 `files/.agents/skills/`。单凭目录名无法判断一份文件的来源。
+
+### 旧版副本的识别与保留
+
+启动时，`SkillDistribution` 检查 `files/.codex/android-plugins.json`。只有 Science 的版本为 `1.3.2-android` 且已同步技能列表包含 `credentials`，才分别检查两个目录。每个目录必须只有一个普通文件 `SKILL.md`，大小为 4189 字节，SHA-256 为 `722e921277a5a4496eca90545125861a3b4174c0e4ff3de577c0a925db2b438d`。
+
+符合条件的目录移到 `files/retired-skills/` 下，分别保存为 `science-1.3.2-android.codex/` 和 `science-1.3.2-android.agents/`，不再随技能加载。已有备份不覆盖。缺少来源记录、内容变更、含额外文件或涉及符号链接时，保留原处的文件。停用或卸载旧插件也跳过同名技能。
+
+### 分发检查与回归
+
+- 构建时由 `build/phases/04-runtime.sh` 排除该技能。`09b-verify.sh` 检查签名 APK、核心归档和启动环境归档，发现该技能路径即终止发布。
+- 启动时由 `OnboardingSeeder` 和 `core/host/codex-serve.cjs` 排除旧运行时里的同名目录。`EngineBridge` 在解压、同步和重新启用插件时应用同一规则。匹配完整目录名，忽略大小写，保留 `credentials-helper` 等不同名称的技能。
+- 执行 `node --test tests/skill-distribution.test.cjs` 和 `bash tests/java.sh` 检查打包、启动和插件启停。将 `CE_LEGACY_SCIENCE_ZIP` 指向旧版 Science 原包再运行 Java 测试，可额外验证两处副本的迁移、重复启动和个人文件保护。测试不需要将旧插件提交到仓库。
+
 ## 浏览器归属与发布
 
 2026-12-21 决策，采用第三套方案。浏览器是主应用的原生能力。Android 直接显示 Chromium WebContents，用户的触摸、滚动、缩放和输入由原生视图处理。AI 通过同一标签的 DevTools 目标观察和操作页面。界面刷新不依赖截图频率。截图只用于用户引用和工具请求。

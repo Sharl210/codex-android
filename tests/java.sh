@@ -37,6 +37,8 @@ java -cp "$CE_TEST_CP" com.ce.ide.ssh.HostOrderTest
 java -cp "$CE_TEST_CP" com.ce.ide.ssh.CompatibilityTest
 java -cp "$CE_TEST_CP" com.ce.ide.ssh.TransferTarTest
 java -cp "$CE_TEST_CP" com.ce.ide.update.UpdateTest
+java -cp "$CE_TEST_CP" com.ce.ide.runtime.SkillDistributionTest
+java -cp "$CE_TEST_CP" com.ce.ide.bridge.PluginSkillsTest
 java -cp "$CE_TEST_CP" com.ce.ide.bridge.ChromiumPanelTest
 "$python" tests/ssh/fixture.py
 java -cp "$CE_TEST_CP" com.ce.ssh.SessionTest

@@ -21,7 +21,12 @@ if [ -n "${CE_RUNTIME_CANDIDATE:-}" ]; then
         fi
     done
 fi
-cp -r "$SKILLS_SRC_DIR/." "$RT/bundled-skills/"
+for skill in "$SKILLS_SRC_DIR"/*; do
+    [ -d "$skill" ] || continue
+    name="${skill##*/}"
+    [[ "${name,,}" != credentials ]] || continue
+    cp -r "$skill" "$RT/bundled-skills/"
+done
 cp -f "$CERTS_DIR"/* "$RT/certs/"
 cp -f "$SEED_DIR"/* "$RT/seed/"
 chmod 755 "$RT/bin"/* "$RT/host/codex-serve.cjs" 2>/dev/null || true

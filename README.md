@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.68.md">本次更新</a>
+    <a href="docs/releases/v26.51215.69.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -60,7 +60,11 @@
 
 </details>
 
-## ✨ v26.51215.68
+## ✨ v26.51215.69
+
+- **技能管理**　安装包、启动补装和插件同步均排除 `credentials`。升级后，确认来自旧版 Science 插件且未经修改的副本会移出技能目录并保留备份。个人修改和来源不明的同名文件留在原处。
+
+## v26.51215.68
 
 - **文件列表**　逐级进出目录、切换文件标签页和开关文件预览时读取最新目录。SSH 空闲时不会定时刷新。
 - **预览返回**　关闭预览后，刚看过的文件仍在视野里。前面增删了文件，也会尽量保留它在屏幕上的位置。
@@ -171,7 +175,7 @@ bash build.sh --help
 
 正式版包名为 `com.ce.ide`，开发版 `com.ce.dev` 可并行安装。正式流水线使用 Android Build Tools 34.0.0 和平台 37.0，固定 Codex CLI 0.180.0 和扩展 26.51218.102019，签名后校验 APK 内容。
 
-[构建与测试流程](.github/workflows/fork-apk.yml) · [真机工具链](env/README) · [Chromium 维护说明](docs/maintenance.md) · [签名证书指纹](config/fork-signing.sha256)
+[构建与测试流程](.github/workflows/fork-apk.yml) · [真机工具链](env/README) · [项目维护说明](docs/maintenance.md) · [签名证书指纹](config/fork-signing.sha256)
 
 </details>
 

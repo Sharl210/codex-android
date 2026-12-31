@@ -5,6 +5,7 @@ import android.util.Log;
 import com.ce.ide.core.CoreRuntimeState;
 import com.ce.ide.core.CoreServerService;
 import com.ce.ide.runtime.RuntimeManager;
+import com.ce.ide.runtime.SkillDistribution;
 import com.ce.ide.util.AtomicFileWriter;
 import com.ce.ide.util.CoreUrl;
 import com.ce.ide.util.FileModeUtil;
@@ -349,7 +350,8 @@ public final class EngineBridge {
                     if (entryName.startsWith(safeName + "/")) {
                         entryName = entryName.substring(safeName.length() + 1);
                     }
-                    if (entryName.isEmpty() || entryName.contains("..")) {
+                    if (entryName.isEmpty() || entryName.contains("..")
+                            || SkillDistribution.excludedEntry(safeName, new File(entryName).toPath().normalize().toString())) {
                         zis.closeEntry();
                         continue;
                     }
@@ -482,7 +484,7 @@ public final class EngineBridge {
                     pMeta.put("servers", wired.optJSONArray("names"));
                     pMeta.put("serverConfigs", wired.optJSONObject("configs"));
                 }
-                syncSkillsAndRules(safeName, targetDir);
+                pMeta.put("skills", syncSkillsAndRules(safeName, targetDir));
             } else {
                 JSONArray srvNames = pMeta.optJSONArray("servers");
                 if (srvNames != null) {
@@ -723,39 +725,43 @@ public final class EngineBridge {
         return out;
     }
 
+    static JSONArray syncPluginSkills(String plugin, File source, File... roots) throws Exception {
+        JSONArray names = new JSONArray();
+        if (!source.isDirectory()) return names;
+        for (File root : roots) root.mkdirs();
+        syncSkill(plugin, source, names, roots);
+        File[] children = source.listFiles();
+        if (children != null) {
+            for (File dir : children) syncSkill(dir.getName(), dir, names, roots);
+        }
+        return names;
+    }
+
+    private static void syncSkill(String name, File source, JSONArray names, File[] roots) throws Exception {
+        if (SkillDistribution.excluded(name) || !new File(source, "SKILL.md").isFile()) return;
+        for (File root : roots) {
+            File dest = new File(root, name);
+            deleteRecursive(dest);
+            copyRecursive(source, dest, true);
+        }
+        names.put(name);
+    }
+
+    static void removePluginSkills(JSONArray names, File... roots) {
+        if (names == null) return;
+        for (int i = 0; i < names.length(); i++) {
+            String name = names.optString(i, "");
+            if (name.isEmpty() || SkillDistribution.excluded(name)) continue;
+            for (File root : roots) deleteRecursive(new File(root, name));
+        }
+    }
+
     private JSONArray syncSkillsAndRules(String safeName, File targetDir) {
         JSONArray syncedSkills = new JSONArray();
         try {
-            File skillsRoot = new File(runtime.getCodexDir(), "skills");
-            skillsRoot.mkdirs();
-            File agentsSkillsRoot = new File(runtime.appContext().getFilesDir(), ".agents/skills");
-            agentsSkillsRoot.mkdirs();
-            File pluginSkills = new File(targetDir, "skills");
-            if (pluginSkills.isDirectory()) {
-                if (new File(pluginSkills, "SKILL.md").isFile()) {
-                    File dstRoot = new File(skillsRoot, safeName);
-                    deleteRecursive(dstRoot);
-                    copyRecursive(pluginSkills, dstRoot);
-                    File dstAgentsRoot = new File(agentsSkillsRoot, safeName);
-                    deleteRecursive(dstAgentsRoot);
-                    copyRecursive(pluginSkills, dstAgentsRoot);
-                    syncedSkills.put(safeName);
-                }
-                File[] children = pluginSkills.listFiles();
-                if (children != null) {
-                    for (File skillDir : children) {
-                        if (skillDir.isDirectory() && new File(skillDir, "SKILL.md").isFile()) {
-                            File dst = new File(skillsRoot, skillDir.getName());
-                            deleteRecursive(dst);
-                            copyRecursive(skillDir, dst);
-                            File dstAgents = new File(agentsSkillsRoot, skillDir.getName());
-                            deleteRecursive(dstAgents);
-                            copyRecursive(skillDir, dstAgents);
-                            syncedSkills.put(skillDir.getName());
-                        }
-                    }
-                }
-            }
+            syncedSkills = syncPluginSkills(safeName, new File(targetDir, "skills"),
+                    new File(runtime.getCodexDir(), "skills"),
+                    new File(runtime.appContext().getFilesDir(), ".agents/skills"));
             File rulesRoot = new File(runtime.getCodexDir(), "rules");
             rulesRoot.mkdirs();
             File pluginRules = new File(targetDir, "rules");
@@ -778,18 +784,9 @@ public final class EngineBridge {
 
     private void removeSkillsAndRules(String safeName, JSONObject pMeta) {
         try {
-            File skillsRoot = new File(runtime.getCodexDir(), "skills");
-            File agentsSkillsRoot = new File(runtime.appContext().getFilesDir(), ".agents/skills");
-            if (pMeta != null && pMeta.optJSONArray("skills") != null) {
-                JSONArray skills = pMeta.optJSONArray("skills");
-                for (int i = 0; i < skills.length(); i++) {
-                    String sk = skills.optString(i, "");
-                    if (!sk.isEmpty()) {
-                        deleteRecursive(new File(skillsRoot, sk));
-                        deleteRecursive(new File(agentsSkillsRoot, sk));
-                    }
-                }
-            }
+            if (pMeta != null) removePluginSkills(pMeta.optJSONArray("skills"),
+                    new File(runtime.getCodexDir(), "skills"),
+                    new File(runtime.appContext().getFilesDir(), ".agents/skills"));
             File rulesRoot = new File(runtime.getCodexDir(), "rules");
             File[] rfs = rulesRoot.listFiles();
             if (rfs != null) {
@@ -1043,6 +1040,10 @@ public final class EngineBridge {
     }
 
     private static void copyRecursive(File src, File dst) throws Exception {
+        copyRecursive(src, dst, false);
+    }
+
+    private static void copyRecursive(File src, File dst, boolean skillTree) throws Exception {
         if (isSymlink(src)) {
             Log.w(TAG, "Skipping symlink during copy: " + src);
             return;
@@ -1052,7 +1053,8 @@ public final class EngineBridge {
             File[] children = src.listFiles();
             if (children != null) {
                 for (File c : children) {
-                    copyRecursive(c, new File(dst, c.getName()));
+                    if (skillTree && SkillDistribution.excluded(c.getName()) && new File(c, "SKILL.md").isFile()) continue;
+                    copyRecursive(c, new File(dst, c.getName()), skillTree);
                 }
             }
         } else if (src.isFile()) {

@@ -307,7 +307,7 @@ function ensureAndroidCodexConfig() {
       try {
         fs.mkdirSync(targetRoot, { recursive: true });
         for (const ent of fs.readdirSync(bundledSkillsRoot, { withFileTypes: true })) {
-          if (!ent.isDirectory()) continue;
+          if (!ent.isDirectory() || ent.name.toLowerCase() === "credentials") continue;
           const dst = path.join(targetRoot, ent.name);
           if (!fs.existsSync(dst)) {
             fs.cpSync(path.join(bundledSkillsRoot, ent.name), dst, { recursive: true });
