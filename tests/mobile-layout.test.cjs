@@ -112,6 +112,20 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   assert.equal(await run('document.querySelector(".xterm-helper-textarea").readOnly'),true);
   await run('rows[1][2]=true;emit("tabs",rows)');
   await waitFor('document.querySelector("#workspace").textContent.includes("AI 操作中")');
+  await run(`
+    const surface=document.querySelector("#terminal"),initialWidth=surface.clientWidth;
+    const packetsBeforeZoom=packets.length;
+    const pinch=(type,d)=>surface.dispatchEvent(new TouchEvent(type,{bubbles:true,cancelable:true,
+      touches:d?[100-d,100+d].map((clientX,identifier)=>new Touch({target:surface,identifier,clientX,clientY:230})):[]}));
+    touch("touchstart",230);
+    pinch("touchstart",30);pinch("touchmove",60);pinch("touchend",0);
+  `);
+  await pause(180);
+  assert.equal(await run('surface.clientWidth===initialWidth&&Math.abs(surface.getBoundingClientRect().width-2*initialWidth)<1'),true);
+  assert.deepEqual(await run('packets.slice(packetsBeforeZoom).filter(p=>["input","resize","keyboard","take"].includes(p.type))'),[]);
+  assert.equal(await run('keyboardFocus'),0);
+  await run('pinch("touchstart",65);pinch("touchmove",25);pinch("touchend",0)');
+  assert.equal(await run('surface.style.transform'),"");
   await run('touch("touchstart",200);touch("touchend");document.querySelector("[data-key=up]").click()');
   assert.equal(await run('keyboardFocus===0&&document.querySelector(".xterm-helper-textarea").readOnly'),true);
   await run('touch("touchstart",200);touch("touchmove",207)');
@@ -165,8 +179,10 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   assert.equal(await run('keyboardFocus'),0);
   assert.equal(await run('getComputedStyle(paper.querySelector("span")).color'),"rgb(168, 40, 50)");
 
+  await run('pinch("touchstart",30);pinch("touchmove",60);pinch("touchend",0)');
   await run('document.querySelector("#take").click();rows[1][6]=true;rows[1][13]="user";rows[1][14]=2;emit("tabs",rows)');
   await waitFor('document.querySelector("#take").textContent==="交还 AI"');
+  assert.equal(await run('surface.style.transform'),"");
   assert.equal(await run('!document.querySelector(".xterm-helper-textarea").readOnly&&packets.some(p=>p.type==="take")'),true);
   await run('touch("touchstart",230);touch("touchend")');
   await waitFor('keyboardFocus===1&&packets.some(p=>p.type==="keyboard"&&p.handoff===2)&&paper.hidden');
@@ -722,10 +738,21 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   await waitFor('host.querySelector(".ce-b-state").innerText.includes("AI 操作中") && host.querySelector("form input").readOnly');
   await run('actions.length=0;surface.onpointerdown({pointerId:1,clientX:100,clientY:170});surface.onpointermove({pointerId:1,clientX:100,clientY:105});surface.onpointerup({pointerId:1});press("刷新")');
   assert.equal(await run('actions.some(a=>["scroll","click","reload","input"].includes(a))'),false);
+  await run(`
+    const viewWidth=surface.getBoundingClientRect().width;
+    actions.length=0;
+    surface.onpointerdown({pointerId:1,clientX:110,clientY:200});
+    surface.onpointerdown({pointerId:2,clientX:160,clientY:200});
+    surface.onpointermove({pointerId:2,clientX:210,clientY:200});
+    surface.onpointerup({pointerId:1});surface.onpointerup({pointerId:2});
+  `);
+  assert.equal(await run('Math.abs(surface.getBoundingClientRect().width-2*viewWidth)<1'),true);
+  assert.equal(await run('actions.some(a=>["scroll","click","zoom","input","take","resize"].includes(a))'),false);
   await run('press("选取");surface.onpointerdown({pointerId:1,clientX:100,clientY:170});surface.onpointerup({pointerId:1})');
   await waitFor('actions.includes("pick")');
   await run('press("接手")');
   await waitFor('host.querySelector(".ce-b-state").innerText.includes("交还 AI")&&!host.querySelector("form input").readOnly');
+  assert.equal(await run('Math.abs(surface.getBoundingClientRect().width-viewWidth)<1'),true);
   await run('press("交还 AI")');
   await waitFor('host.querySelector("form input").readOnly');
   assert.equal(await run('rail.children[3].lastChild.disabled'),true);

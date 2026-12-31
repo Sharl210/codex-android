@@ -1,6 +1,5 @@
 // Injected in QE2t next to rA. rC resolves a search unit inside a virtual turn.
-// A preview and its navigation cursor must refer to the same turn. Read only
-// user inputs when the ordinary preview cannot materialize a long turn.
+// Resolve labels and navigation independently, always by the same turn ID.
 async function ceTurnInputs(turnId,readItems){
   const users=new Map(),seen=new Set();
   let cursor=null;
@@ -18,6 +17,19 @@ async function ceTurnInputs(turnId,readItems){
     cursor=page.nextCursor;
   }while(cursor!=null);
   return [...users.values()];
+}
+// Directory labels don't need a pagination cursor. Resolve them by turn ID,
+// including all user inputs in multi-prompt turns, before loading navigation.
+async function ceReadPromptPage(item,fetchPage,readItems,readTurns,preview){
+  if(preview){
+    try{
+      const items=await ceTurnInputs(item.turnId,readItems);
+      if(items.length)return {result:{response:{data:[{id:item.turnId,items,itemsView:"full"}]}}};
+    }catch{
+      // A resumed thread may only expose turns until item paging is ready.
+    }
+  }
+  return ceSeekTurn(item,fetchPage,readItems,readTurns);
 }
 async function ceSeekTurn(item,fetchPage,readItems,readTurns){
   const page=async(cursor,limit,itemsView)=>{
@@ -95,12 +107,66 @@ function ceOutlineRows(source){
     return rows;
   });
 }
+// DOM order is not chronological when the transcript recycles turns. Use the
+// actual reading line, including when only a reply or a tool is mounted.
+function ceReadingMap(items){
+  const byKey=new Map(),byTurn=new Map(),missing=new Map();
+  for(const item of items){
+    byKey.set(item.id,item.id);
+    if(item.bookmarkId)byKey.set(item.bookmarkId,item.id);
+    if(!byTurn.has(item.turnKey))byTurn.set(item.turnKey,[]);
+    byTurn.get(item.turnKey).push(item.id);
+    if(item.isLoaded===false&&!item.bookmarkId&&item.id===item.turnKey+":0:user")
+      missing.set(item.turnKey,item.id);
+  }
+  const resolve=position=>{
+    if(!position)return;
+    const rows=byTurn.get(position.turnKey);
+    return byKey.get(position.bookmarkId)??byKey.get(position.id)??
+      (rows?.length===1||position.id===position.turnKey+":0:user"?rows?.[0]:undefined);
+  };
+  return {byKey,byTurn,missing,resolve};
+}
+function ceReadingAt(root,items,aliases,keyed,previous){
+  if(!items.length)return;
+  const {byTurn}=aliases;
+  const start=root.getBoundingClientRect().top,height=root.clientHeight;
+  const line=start+Math.min(64,height/3),bottom=start+height;
+  const tail=items.at(-1);
+  const atEnd=height>0&&root.scrollHeight-height-root.scrollTop<=2&&
+    !root.querySelector('[data-virtualized-turns-below="true"]');
+  let before,after,atTail=false;
+  const prompts=new Map();
+  for(const el of root.querySelectorAll("[data-content-search-unit-key],[data-turn-key],[data-content-search-turn-key]")){
+    const unit=el.dataset.contentSearchUnitKey;
+    const exact=keyed.get(unit);
+    const turn=el.dataset.contentSearchTurnKey??el.dataset.turnKey?.replace(/^history-content:turn:/,"")??
+      el.closest("[data-content-search-turn-key]")?.dataset.contentSearchTurnKey??unit?.split(":")[0];
+    if(!exact&&!byTurn.has(turn))continue;
+    const box=el.getBoundingClientRect();
+    if(height&&box.bottom<=box.top)continue;
+    if(exact&&box.top<=line&&(!prompts.has(turn)||box.top>prompts.get(turn).top))
+      prompts.set(turn,{top:box.top,id:exact});
+    if(height&&(box.bottom<=start||box.top>=bottom))continue;
+    if(exact===tail?.id||turn===tail?.turnKey)atTail=true;
+    const candidate={turn,exact,top:box.top};
+    if(box.top<=line){
+      if(!before||box.top>before.top||box.top===before.top&&exact)before=candidate;
+    }else if(!after||box.top<after.top||box.top===after.top&&exact)after=candidate;
+  }
+  if(atEnd&&atTail)return tail.id;
+  const hit=before??after;
+  if(!hit)return;
+  const rows=byTurn.get(hit.turn);
+  return hit.exact??prompts.get(hit.turn)?.id??
+    (previous?.turnKey===hit.turn?aliases.resolve(previous):undefined)??rows?.[0];
+}
 function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealItem,onPreviewItem}) {
   const items=c.useMemo(()=>ceOutlineRows(source),[source]);
   const h=c.createElement, portal=n("vuOj").createPortal;
   const zh=(window.__CE_HOST_LOCALE__ || document.documentElement.lang || navigator.language).startsWith("zh");
   const tr=(a,b)=>zh?a:b;
-  const [view,setView]=c.useState(null), [current,highlight]=c.useState(null);
+  const [view,setView]=c.useState(null), [position,highlight]=c.useState(null);
   const [pending,setPending]=c.useState(false), [notice,setNotice]=c.useState("");
   const [origin,setOrigin]=c.useState(null), operation=c.useRef(null);
   const [active,show]=c.useState(false);
@@ -187,17 +253,8 @@ function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealIte
     return ()=>clearTimeout(timer);
   },[items,saving]);
   const index=c.useMemo(()=>new Map(items.map((item,i)=>[item.id,i])),[items]);
-  // The first sparse row keeps its :0:user key even after its bookmark ID resolves.
-  const aliases=c.useMemo(()=>{
-    const byKey=new Map(),missing=new Map();
-    for(const item of items){
-      byKey.set(item.id,item.id);
-      if(item.bookmarkId)byKey.set(item.bookmarkId,item.id);
-      if(item.isLoaded===false&&!item.bookmarkId&&item.id===item.turnKey+":0:user")
-        missing.set(item.turnKey,item.id);
-    }
-    return {byKey,missing};
-  },[items]);
+  const aliases=c.useMemo(()=>ceReadingMap(items),[items]);
+  const current=aliases.resolve(position);
   const [visible,bindVisible]=c.useState(()=>new Map());
   function mounted(root){
     const found=new Map(),ambiguous=new Set();
@@ -205,7 +262,7 @@ function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealIte
       const key=bubble.closest("[data-content-search-unit-key]")?.dataset.contentSearchUnitKey;
       if(!key)continue;
       const exact=aliases.byKey.get(key);
-      const id=exact||aliases.missing.get(key.split(":")[0]);
+      const id=exact||aliases.missing.get(bubble.closest("[data-content-search-turn-key]")?.dataset.contentSearchTurnKey??key.split(":")[0]);
       if(!id)continue;
       if(!exact&&found.has(id)&&found.get(id).key!==key)ambiguous.add(id);
       found.set(id,{key,text:bubble.textContent.trim()});
@@ -228,17 +285,18 @@ function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealIte
   const sparse=c.useMemo(()=>items.some(item=>item.isLoaded===false),[items]);
   const scan=active && list && !!term && sparse;
   c.useEffect(()=>{
-    if (!scan) {receive(null);return;}
+    if (!scan||history?.complete&&items.every(i=>i.isLoaded!==false||history.turns.has(i.turnKey))) return;
     let cancelled=false;
     const timer=setTimeout(async()=>{
-      const turns=new Map(),seen=new Set();
+      const turns=new Map(history?.turns),seen=new Set();
       try {
         let cursor;
         do {
           if (seen.has(cursor)) throw Error();
           seen.add(cursor);
           const page=await window.__ceSideRequest("thread/turns/list",{
-            threadId:thread,limit:24,cursor,sortDirection:"desc",itemsView:"full"
+            threadId:thread,limit:12,cursor,sortDirection:"desc",itemsView:"full",
+            deferOutput:{commandExecution:true,mcpToolCall:true}
           });
           if (cancelled || !local()) return;
           for (const turn of page.data) {
@@ -247,14 +305,14 @@ function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealIte
             })));
           }
           cursor=page.nextCursor;
+          receive({turns:new Map(turns),complete:!cursor});
         } while(cursor);
-        receive({turns});
       } catch {
-        if (!cancelled) receive({failed:true});
+        if (!cancelled) receive({turns,failed:true});
       }
     },180);
     return ()=>{cancelled=true;clearTimeout(timer);};
-  },[scan,thread,retry]);
+  },[scan,thread,retry,items.at(-1)?.turnKey]);
   const full=c.useMemo(()=>{
     const map=new Map(),counts=new Map();
     for (const item of items) {
@@ -267,8 +325,8 @@ function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealIte
     }
     return map;
   },[items,history]);
-  const searching=scan && !history;
-  const incomplete=scan && history && (history.failed || items.some(i=>i.isLoaded===false && !full.has(i.id)));
+  const searching=scan && !history?.complete && !history?.failed;
+  const incomplete=scan && !searching && history && (history.failed || items.some(i=>i.isLoaded===false && !full.has(i.id)));
   const text=item=>{
     // Virtual turns and attachment-only messages can both have an empty label.
     const value=full.get(item.id)?.text || visible.get(item.id)?.text || item.getLabel?.();
@@ -278,16 +336,16 @@ function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealIte
     const value=text(item);
     if(!value){
       const number=index.get(item.id)+1;
-      if(item.isLoaded===false&&!full.has(item.id)&&item.previewState==="unavailable")
+      if(item.isLoaded===false&&!ready(item)&&!full.has(item.id)&&item.previewState==="unavailable")
         return tr("提问暂未载入，点按重试","Message unavailable. Tap to retry");
-      return item.isLoaded===false && !full.has(item.id)
+      return item.isLoaded===false && !ready(item) && !full.has(item.id)
         ? tr("正在加载第 "+number+" 条提问…","Loading question "+number+"…")
         : tr("第 "+number+" 条提问","Question "+number);
     }
     const at=term?value.toLocaleLowerCase().indexOf(term):-1;
     return at>22 ? "…"+value.slice(at-18,at+100) : value.slice(0,160);
   };
-  const preview=view?.id!=null?items[index.get(view.id)]:null;
+  const preview=view?.id!=null?items[index.get(aliases.resolve(view))]:null;
   const ready=item=>item.bookmarkId!=null || (!("bookmarkId" in item) && item.isLoaded!==false && !!item.id);
   const idFor=item=>item.bookmarkId??item.id;
   const marked=item=>queued?.id===item.id?queued.value:saving?.id===idFor(item)?saving.value:localMarks[idFor(item)]??!!item.isBookmarked;
@@ -382,40 +440,36 @@ function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealIte
         bindVisible(prev=>prev.size===found.size&&[...found].every(([id,v])=>
           prev.get(id)?.key===v.key&&prev.get(id)?.text===v.text)?prev:found);
       }
-      const top=root.getBoundingClientRect().top+64;
-      let last,first;
-      for (const el of root.querySelectorAll("[data-content-search-unit-key]")) {
-        const id=keyed.get(el.dataset.contentSearchUnitKey);
-        if (!index.has(id)) continue;
-        first??=id;
-        if (el.getBoundingClientRect().top<=top) last=id;
-      }
-      const next=last||first;
-      if(next&&!finger.current&&reading.current!==next){
-        const prev=index.get(reading.current);
-        reading.current=next;
-        if(prev!=null){
+      const next=ceReadingAt(root,items,aliases,keyed,reading.current);
+      if(next&&!finger.current){
+        const item=items[index.get(next)];
+        if(reading.current?.id===next&&reading.current.bookmarkId===item.bookmarkId)return;
+        const prev=index.get(aliases.resolve(reading.current));
+        reading.current={id:next,turnKey:item.turnKey,bookmarkId:item.bookmarkId};
+        if(prev!=null&&prev!==index.get(next)){
           const delta=prev-index.get(next);
           const offset=Math.max(-3,Math.min(3,delta));
           setFraction(offset);settle(offset);
         }
-        highlight(next);
+        highlight(reading.current);
       }
     };
     const schedule=()=>{if (!frame) frame=requestAnimationFrame(update);};
     const observer=new MutationObserver(()=>{changed=true;schedule();});
+    const size=typeof ResizeObserver!=="undefined"?new ResizeObserver(schedule):null;
     const attach=()=>{
       if (disposed) return;
       root=scroll();
       if (!root) {frame=requestAnimationFrame(attach);return;}
       root.addEventListener("scroll",scrolled,{passive:true});
-      observer.observe(root,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["data-content-search-unit-key"]});
+      size?.observe(root);
+      observer.observe(root,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["data-content-search-unit-key","data-turn-key","data-content-search-turn-key","data-virtualized-turns-below"]});
       update();
     };
     attach();
     return ()=>{
       disposed=true;
-      observer.disconnect();
+      observer.disconnect();size?.disconnect();
       cancelAnimationFrame(frame);
       root?.removeEventListener("scroll",scrolled);
     };
@@ -431,30 +485,67 @@ function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealIte
     const timer=setTimeout(()=>setNotice(""),3200);
     return ()=>clearTimeout(timer);
   },[notice]);
+  // Center only inside the popover. Never scroll the transcript, or steal
+  // the list back from a reader while background previews change its height.
+  const browsing=c.useRef(false),centered=c.useRef(null);
+  c.useLayoutEffect(()=>{browsing.current=false;centered.current=null;},[view,term]);
   c.useLayoutEffect(()=>{
-    if (list) panel.current?.querySelector('[aria-current="true"]')?.scrollIntoView({block:"center"});
-  },[view]);
+    if(!list||term||!current||browsing.current)return;
+    const box=panel.current?.querySelector(".ce-outline-rows");
+    if(!box)return;
+    const anchor=centered.current;
+    if(anchor?.box===box&&Math.abs(box.scrollTop-anchor.top)>1){
+      browsing.current=true;
+      return;
+    }
+    let node=box.querySelector('[aria-current="true"]');
+    if(!node&&view==="saved"){
+      const distance=el=>Math.abs(index.get(el.dataset.preview)-index.get(current));
+      for(const row of box.querySelectorAll("[data-preview]"))
+        if(!node||distance(row)<distance(node))node=row;
+    }
+    if(node){
+      box.scrollTop+=node.getBoundingClientRect().top-box.getBoundingClientRect().top+
+        (node.offsetHeight-box.clientHeight)/2;
+      centered.current={box,top:box.scrollTop};
+    }
+  },[view,term,current,items,history,localMarks]);
   const attempted=c.useRef(new Set());
-  c.useEffect(()=>{attempted.current.clear();},[view,thread,retry]);
+  const work=c.useRef({waiting:new Map(),running:new Set()});
+  c.useEffect(()=>{attempted.current.clear();},[list,thread,retry]);
   c.useEffect(()=>{
     if(!view||!onPreviewItem||typeof IntersectionObserver==="undefined")return;
-    const observer=new IntersectionObserver(entries=>{
-      for(const {target,isIntersecting} of entries)if(isIntersecting){
-        const item=items[index.get(target.dataset.preview)];
-        observer.unobserve(target);
-        if(!item||ready(item)||item.isLoaded!==false)continue;
-        if(item.previewState==="unavailable"){
-          if(attempted.current.has(item.turnKey))continue;
-          attempted.current.add(item.turnKey);
-        }
+    const {waiting,running}=work.current;
+    let live=true;
+    const pump=()=>{
+      while(live&&running.size<3&&waiting.size){
+        const [id,item]=waiting.entries().next().value;
+        waiting.delete(id);
+        if(running.has(id)||attempted.current.has(id))continue;
+        attempted.current.add(id);
+        running.add(id);
         Promise.resolve().then(()=>onPreviewItem(item)).catch(()=>{
           // The controller publishes the failed state on this row.
+        }).finally(()=>{
+          running.delete(id);
+          work.current.pump?.();
         });
       }
-    });
+    };
+    work.current.pump=pump;
+    const observer=new IntersectionObserver(entries=>{
+      if(!live)return;
+      for(const {target,isIntersecting} of entries){
+        const item=items[index.get(target.dataset.preview)];
+        if(!item||ready(item)||item.isLoaded!==false)continue;
+        if(isIntersecting)waiting.set(item.turnKey,item);
+        else waiting.delete(item.turnKey);
+      }
+      pump();
+    },{root:list?panel.current?.querySelector(".ce-outline-rows"):null,rootMargin:"140px 0px"});
     for(const el of panel.current?.querySelectorAll("[data-preview]")||[])observer.observe(el);
-    return ()=>observer.disconnect();
-  },[view,onPreviewItem,index,retry,term,localMarks]);
+    return ()=>{live=false;observer.disconnect();waiting.clear();work.current.pump=null;};
+  },[view,onPreviewItem,index,retry,term,localMarks,history]);
   // The overlay never takes the touch target. Yield to selectable glyphs under the ticks.
   const gesture=c.useRef(null);
   gesture.current={beginWheel,move,stopWheel};
@@ -568,8 +659,8 @@ function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealIte
   const height=Math.min(screen/3,Math.max(54,(items.length*2-1)*pitch));
   const radius=height/2;
   const extent=Math.ceil(radius*Math.PI/(2*pitch));
-  const selected=index.get(preview?.id??current)??0;
-  const center=selected+fraction;
+  const selected=index.get(preview?.id??current)??(items.length===1?0:-1);
+  const center=Math.max(0,selected)+fraction;
   const ticks=[];
   for(let i=Math.max(0,selected-extent);i<=Math.min(items.length-1,selected+extent);i++){
     const angle=(i-center)*pitch/radius;
@@ -594,7 +685,7 @@ function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealIte
       }
     }
     d.i=next;d.previewing=true;
-    setView({id:items[next].id});
+    setView({id:items[next].id,turnKey:items[next].turnKey,bookmarkId:items[next].bookmarkId});
   }
   function repeat(d){
     clearTimeout(d.timer);
@@ -642,7 +733,7 @@ function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealIte
   return portal(h("div",{className:"ce-outline"},
     items.length>0 && h("button",{ref:rail,type:"button",className:"ce-rail","aria-label":tr("对话目录","Conversation outline"),
       style:{height:height+"px",pointerEvents:"none"},
-      "data-selected":selected,tabIndex:list?-1:0,
+      "data-selected":selected<0?undefined:selected,tabIndex:list?-1:0,
       onClick:e=>{if (!e.detail) setView("all");}
     },ticks,h("b",{className:"ce-rail-pointer","aria-hidden":true,"data-saved":!!items[selected]&&marked(items[selected])})),
     (list || preview) && h("section",{ref:panel,className:"ce-outline-pop",style:preview?{top:"50%",left:34,transform:"translateY(-50%)",maxHeight:"36dvh",overflow:"auto"}:undefined},
@@ -654,9 +745,9 @@ function CeOutline({thread,items:source,scroll,hold,onBookmarkChange,onRevealIte
         "aria-label":tr("搜索我的提问","Search my messages"),onChange:e=>search(e.target.value)}),
       list && !canSave && (unavailable?btn(tr("书签载入失败，点此重试","Retry bookmarks"),()=>setUnavailable(false)):h("p",{role:"status"},notice||tr("正在载入书签…","Loading bookmarks…"))),
       list && searching && h("p",{role:"status"},tr("正在搜索历史提问…","Searching history…")),
-      list && incomplete && btn(tr("部分历史未加载，点此重试","Some history unavailable. Retry"),()=>{receive(null);reload(i=>i+1);}),
+      list && incomplete && btn(tr("部分历史未加载，点此重试","Some history unavailable. Retry"),()=>{receive(v=>({turns:v?.turns}));reload(i=>i+1);}),
       preview?btn([h("small",{key:"position"},(selected+1)+" / "+items.length),h("span",{key:"label"},excerpt(preview))],
-        ()=>jump(preview),{className:"ce-wheel-preview ce-jump","data-preview":preview.id,disabled:pending}):h("div",{className:"ce-outline-rows"},rows.length?rows.map(row):
+        ()=>jump(preview),{className:"ce-wheel-preview ce-jump","data-preview":preview.id,disabled:pending}):h("div",{className:"ce-outline-rows",onPointerDown:()=>{browsing.current=true;},onWheel:()=>{browsing.current=true;}},rows.length?rows.map(row):
         searching || incomplete || !canSave ? null : h("p",null,term?tr("没有匹配的提问","No matches"):view==="saved"?tr("暂无书签","No bookmarks"):tr("暂无提问","No messages")))),
     pending?btn(tr("正在定位 · 取消","Locating · Cancel"),close,{className:"ce-return"}):
       notice&&canSave?h("div",{className:"ce-return",role:"status"},notice):

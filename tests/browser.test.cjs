@@ -489,6 +489,13 @@ test("native placement recovers lost updates, cancels picking, and respects user
   fresh(target);
   await wait(()=>!sheet.hidden);
   assert.match(sheet.querySelector("textarea").value,/Second/);
+  let copied;
+  Object.defineProperty(w.navigator,"clipboard",{value:{writeText:async text=>{copied=text;}}});
+  press("复制");
+  await wait(()=>copied==="Second");
+  sheet.querySelector("textarea").setSelectionRange(0,2);
+  press("复制");
+  await wait(()=>copied==="B1");
   assert.ok(view.back());await wait(manual);
   press("选取");const abandoned=await tapPick();
   view.visible(false);view.visible(true);await wait(manual);

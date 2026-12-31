@@ -94,8 +94,8 @@ button {
 button:focus-visible { outline: 2px solid #6691d2; outline-offset: 1px; }
 button:disabled { opacity: .45; }
 button[aria-pressed="true"] { background: var(--selected); }
-#screen { position: relative; padding: 7px 10px; min-width: 0; min-height: 0; }
-#terminal { position: relative; height: 100%; overflow: hidden; }
+#screen { position: relative; overflow:clip; padding: 7px 10px; min-width: 0; min-height: 0; }
+#terminal { position: relative; transform-origin:0 0; height: 100%; overflow: hidden; }
 #status {
   grid-row: 3;
   margin: 0;

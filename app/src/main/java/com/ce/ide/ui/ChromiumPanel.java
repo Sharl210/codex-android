@@ -23,6 +23,10 @@ public final class ChromiumPanel extends FrameLayout {
     private Object window, tracker;
     private boolean ready, disposed, switching, blocked=true, pick;
     private boolean forwardingTouch, pickingTouch, parked;
+    private final ReadOnlyZoom zoom=new ReadOnlyZoom();
+    private final int slop;
+    private boolean inspecting;
+    private float downX,downY;
     private String wanted="";
 
     private static Class<?> type(String name) throws Exception {
@@ -45,6 +49,7 @@ public final class ChromiumPanel extends FrameLayout {
     public ChromiumPanel(Activity a,Consumer<String> callback){
         super(a);
         activity=a;signal=callback;
+        slop=ViewConfiguration.get(a).getScaledTouchSlop();
         setVisibility(INVISIBLE);
         setFocusableInTouchMode(true);
         setMotionEventSplittingEnabled(false);
@@ -212,6 +217,8 @@ public final class ChromiumPanel extends FrameLayout {
         if(sameInput&&sameSize&&getDescendantFocusability()==focus&&
                 (hidden?parked||getVisibility()==INVISIBLE:!parked&&getVisibility()==VISIBLE))return;
         if(!sameInput){
+            if(!surface.equals(wanted)||!nextBlocked)resetZoom();
+            inspecting=false;
             // Never leave a press in Chromium or deliver the tail of it to a new tab.
             if(forwardingTouch){
                 long now=android.os.SystemClock.uptimeMillis();
@@ -232,6 +239,60 @@ public final class ChromiumPanel extends FrameLayout {
         if(!sameSize)setLayoutParams(bounds);
         select();
     }
+    // Transform only the compositor's parent. The panel still receives touch
+    // events in its original coordinates, even when the surface is magnified.
+    private void applyZoom(){
+        if(manager==null)return;
+        manager.setPivotX(0);
+        manager.setPivotY(0);
+        manager.setScaleX(zoom.scale);
+        manager.setScaleY(zoom.scale);
+        manager.setTranslationX(zoom.x);
+        manager.setTranslationY(zoom.y);
+    }
+    private void resetZoom(){
+        inspecting=false;
+        pickingTouch=false;
+        if(zoom.scale==1)return;
+        zoom.reset();
+        applyZoom();
+    }
+    @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
+        super.onSizeChanged(w,h,oldW,oldH);
+        resetZoom();
+    }
+    private void inspect(MotionEvent event,int action){
+        if(action==MotionEvent.ACTION_DOWN){
+            inspecting=true;
+            downX=event.getX();
+            downY=event.getY();
+        }
+        if(!inspecting)return;
+        if(action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_UP){
+            inspecting=false;
+            return;
+        }
+        int skip=action==MotionEvent.ACTION_POINTER_UP?event.getActionIndex():-1;
+        int first=skip==0?1:0,second=skip<=1&&skip>=0?2:1;
+        float cx=event.getX(first),cy=event.getY(first),span=0;
+        if(event.getPointerCount()>second){
+            float dx=event.getX(second)-cx,dy=event.getY(second)-cy;
+            cx+=dx/2;
+            cy+=dy/2;
+            span=(float)Math.hypot(dx,dy);
+        }
+        if(action!=MotionEvent.ACTION_MOVE){
+            zoom.begin(cx,cy,span);
+            if(action==MotionEvent.ACTION_POINTER_DOWN||zoom.scale>1)
+                requestDisallowInterceptTouchEvent(true);
+            return;
+        }
+        if(pickingTouch&&Math.hypot(cx-downX,cy-downY)>slop)pickingTouch=false;
+        if(span>0||zoom.scale>1){
+            zoom.move(cx,cy,span,getWidth(),getHeight());
+            applyZoom();
+        }
+    }
     @Override public boolean dispatchTouchEvent(MotionEvent e){
         int action=e.getActionMasked();
         if(action==MotionEvent.ACTION_POINTER_DOWN)pickingTouch=false;
@@ -239,13 +300,14 @@ public final class ChromiumPanel extends FrameLayout {
             forwardingTouch=!blocked;
             pickingTouch=pick;
         }
+        if(blocked&&!parked&&!wanted.isEmpty())inspect(e,action);
         boolean forward=forwardingTouch&&!blocked;
         boolean report=action==MotionEvent.ACTION_UP&&pickingTouch&&pick;
         if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
             pickingTouch=forwardingTouch=false;
         }
         if(report&&getWidth()>0&&getHeight()>0)
-            signal.accept("pick:"+wanted+":"+e.getX()/getWidth()+":"+e.getY()/getHeight());
+            signal.accept("pick:"+wanted+":"+zoom.pageX(e.getX())/getWidth()+":"+zoom.pageY(e.getY())/getHeight());
         if(forward&&action==MotionEvent.ACTION_POINTER_DOWN)requestDisallowInterceptTouchEvent(true);
         return !forward||super.dispatchTouchEvent(e);
     }

@@ -436,13 +436,21 @@ def patch_asset(name, original):
                  b'showDefaultRail:nk||window.__CE_WORKBENCH_ENABLED__,supportsSparseThreadNavigation:tp||window.__CE_WORKBENCH_ENABLED__&&!eK&&"paginated"===tc,threadHistoryMode:tc'),
                 (b'aJ({...t,isConversationHistoryComplete:eF})})(e8)',
                  b'aJ({...t,isConversationHistoryComplete:eF||window.__CE_WORKBENCH_ENABLED__})})(e8)'),
+                # Keep cursor-less input previews usable, even if a later jump fails.
+                (b'r6=eV.K(async e=>{if(null==rI)return null;let{previewsByTurnId:t}=rI,n=t.get(e);if(null!=n&&!("failed"in n))return"pending"in n?n.pending:n;',
+                 b'r6=eV.K(async(e,cePreview=false)=>{if(null==rI)return null;let{previewsByTurnId:t}=rI,n=t.get(e);'
+                 b'if(n?.pending){let v=await n.pending;if(cePreview||v?.turnCursor!=null)return v;n=t.get(e)}'
+                 b'if(n?.previews&&(cePreview||n.turnCursor!=null))return n;'),
+                (b'await r6(t)!=null),st=eV.K',b'await r6(t,true)!=null),st=eV.K'),
+                (b't.set(e,n??{failed:!0}),rb(e=>e+1)',b't.set(e,n??ceKeep??{failed:!0}),rb(e=>e+1)'),
+                (b'let r=rI.historyItems.find(t=>t.turnId===e);',b'let ceKeep=n?.previews?n:null,r=rI.historyItems.find(t=>t.turnId===e);'),
                 (b'let r=e.pageBackwardsCursor;if(e.descendingOffset>0){let{response:n}=await t({cursor:r,limit:e.descendingOffset,itemsView:"notLoaded",sortDirection:"desc"});if(null==(r=n.nextCursor))return null}let{response:{data:s,backwardsCursor:a},itemsPaginationByTurnId:i}=await t({cursor:r,limit:1,itemsView:"full",sortDirection:"desc"}),l=s[0],o=a??r;if(l?.id!==e.turnId||null==o)return null;',
-                 b'let ce=await ceSeekTurn(e,t,ceArgs=>m.V(ec,I).sendRequest("thread/items/list",{threadId:p,...ceArgs}),'
-                 b'ceArgs=>m.V(ec,I).sendRequest("thread/turns/list",{threadId:p,...ceArgs}));if(!ce)return null;let{result:{response:{data:s,backwardsCursor:a},itemsPaginationByTurnId:i},cursor:r}=ce,l=s[0],o=a??r;if(null==o)return null;'),
+                 b'let ce=await ceReadPromptPage(e,t,ceArgs=>m.V(ec,I).sendRequest("thread/items/list",{threadId:p,...ceArgs}),'
+                 b'ceArgs=>m.V(ec,I).sendRequest("thread/turns/list",{threadId:p,...ceArgs}),cePreview);if(!ce)return null;let{result:{response:{data:s,backwardsCursor:a},itemsPaginationByTurnId:i},cursor:r}=ce,l=s[0],o=a??r;if(null==o&&!cePreview)return null;'),
                 # A cached cursor can expire while the model is still streaming.
                 (b'st=eV.K(async({id:e,isLoaded:t,turnKey:n},r)=>{let s=e;if(!1===t||null==rk.current.get(n)){let t=await r6(n),a=t?.previews.find(({itemId:t})=>nw.j(n,t)===e)??t?.previews[0];',
                  b'st=eV.K(async({id:e,isLoaded:t,turnKey:n,bookmarkId:ceMark},r,ceRefresh)=>{let s=e;'
-                 b'if(ceRefresh&&rI&&!rI.previewsByTurnId.get(n)?.pending)rI.previewsByTurnId.delete(n);'
+                 b'if(ceRefresh&&rI&&rI.previewsByTurnId.get(n)?.turnCursor!=null)rI.previewsByTurnId.delete(n);'
                  b'if(!1===t||null==rk.current.get(n)||ceRefresh&&rI){let t=await r6(n),a=ceChoosePrompt(t?.previews,n,e,ceMark);'),
                 (b'function rS(e){let t,n,a,i,l,o,u,d,h=(0,s.c)(20)',
                  (Path(__file__).resolve().parents[2] / "web/__ce_outline.js").read_bytes() +

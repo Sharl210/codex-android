@@ -726,6 +726,10 @@
       if(locked&&!ime.readOnly){
         focusTicket++;canvas.onpointercancel();ime.blur();address.blur();draft=false;awaiting=null;
       }
+      if(!locked&&address.readOnly){
+        canvas.onpointercancel();
+        if(!positionBrowser)scaleAt(1);
+      }
       ime.readOnly=address.readOnly=locked;
       for(const b of controls.querySelectorAll("button"))b.disabled=locked;
       backward.disabled=locked||!p?.canBack||!!navigation||!!p?.loading;
@@ -1302,6 +1306,7 @@
       const text=el("textarea");
       const id=thread();
       text.value=[p.tab,p.title,e.role||e.tag,e.type,e.name,e.text].filter(Boolean).join(" · ");
+      const initial=text.value;
       if(positionBrowser&&crop){
         const source=new Image();
         source.onload=()=>{
@@ -1338,7 +1343,24 @@
         }catch{notify(t("暂时无法加入草稿","Composer unavailable"));}
         finally{add.disabled=false;}
       });
-      sheet(t("引用网页元素","Quote element"),image,text,screenshot.label,add);
+      const copy=btn(t("复制","Copy"),async()=>{
+        const chosen=text.value.slice(text.selectionStart,text.selectionEnd);
+        const content=chosen||(text.value===initial?e.text||e.name||initial:text.value);
+        try{
+          await navigator.clipboard.writeText(content);
+          copy.textContent=t("已复制","Copied");
+        }catch{
+          const field=el("textarea");
+          field.value=content;popup.append(field);
+          field.select();
+          try{
+            if(!document.execCommand?.("copy"))throw Error();
+            copy.textContent=t("已复制","Copied");
+          }catch{notify(t("复制失败，请长按文字复制","Long press the text to copy"));}
+          finally{field.remove();}
+        }
+      });
+      sheet(t("引用网页元素","Quote element"),image,text,screenshot.label,line(copy,add));
     }
     function transform(){
       panX=Math.max((1-zoom)*screen.clientWidth,Math.min(0,panX));
@@ -1428,11 +1450,20 @@
     }
     canvas.onpointerdown=e=>{
       const p=current();
-      if((watching(p)&&!picking)||!validated||!p||showing!==p.version||shownLayout!==p.layout||!popup.hidden)return;
+      if(!validated||!p||showing!==p.version||shownLayout!==p.layout||!popup.hidden)return;
       measureRate();
       canvas.setPointerCapture(e.pointerId);
       points.set(e.pointerId,{x:e.clientX,y:e.clientY});
-      if(points.size>1){if(gesture){if(gesture.sent)scrollByPoint(gesture,0,0,true);gesture.pinch=gap();gesture.zoom=zoom;}return;}
+      if(points.size>1){
+        if(gesture){
+          if(gesture.sent&&!watching(p))scrollByPoint(gesture,0,0,true);
+          const [a,b]=[...points.values()],rect=screen.getBoundingClientRect();
+          gesture.focusX=(a.x+b.x)/2-rect.left;
+          gesture.focusY=(a.y+b.y)/2-rect.top;
+          gesture.pinch=gap();gesture.zoom=zoom;
+        }
+        return;
+      }
       const r=canvas.getBoundingClientRect();
       const stopped=!!animation;
       if(stopped){endStream();revision++;dropFrame();}
@@ -1447,15 +1478,23 @@
       const g=gesture;
       if(!points.has(e.pointerId)||!g||current()?.version!==g.p.version)return;
       points.set(e.pointerId,{x:e.clientX,y:e.clientY});
-      if(watching()){
-        if(points.size>1||Math.hypot(g.x-e.clientX,g.y-e.clientY)>6)g.drag=true;
-        return;
-      }
       if(g.pinch){
         if(points.size===2){
           const [a,b]=[...points.values()],rect=screen.getBoundingClientRect();
-          scaleAt(g.zoom*gap()/g.pinch,(a.x+b.x)/2-rect.left,(a.y+b.y)/2-rect.top);
+          const x=(a.x+b.x)/2-rect.left,y=(a.y+b.y)/2-rect.top;
+          panX+=x-g.focusX;panY+=y-g.focusY;
+          scaleAt(g.zoom*gap()/g.pinch,x,y);
+          g.focusX=x;g.focusY=y;
         }
+        return;
+      }
+      if(watching()){
+        if(!g.drag&&Math.hypot(g.x-e.clientX,g.y-e.clientY)<6)return;
+        g.drag=true;
+        if(zoom>1){
+          panX+=e.clientX-g.x;panY+=e.clientY-g.y;transform();
+        }
+        g.x=e.clientX;g.y=e.clientY;
         return;
       }
       let dx=g.x-e.clientX,dy=g.y-e.clientY;

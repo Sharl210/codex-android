@@ -1049,3 +1049,55 @@ test("the wheel ignores clipped selections and recovers on the next touch after 
   await gesture();
   assert.ok(preview());
 });
+
+test("the transcript reading line tracks replies, recycled turns, aliases and the true end", t=>{
+  const {ceReadingMap,ceReadingAt}=Function(read("web/__ce_outline.js")+";return {ceReadingMap,ceReadingAt}")();
+  const w=page("<main></main>"),main=w.document.querySelector("main");
+  t.after(()=>w.close());
+  Object.defineProperties(main,{scrollHeight:{value:2700},clientHeight:{value:600}});
+  main.scrollTop=975;
+  const items=["a:first","b:one","b:two","c:last"].map(id=>({id,turnKey:id.split(":")[0]}));
+  const map=ceReadingMap(items);
+  const readAt=previous=>ceReadingAt(main,items,map,map.byKey,previous);
+  function block(data,top,bottom,parent=main){
+    const el=w.document.createElement("div");
+    Object.assign(el.dataset,data);
+    el.getBoundingClientRect=()=>({top,bottom});
+    parent.append(el);
+    return el;
+  }
+  const sparse={turnKey:"b",id:"b:0:user",bookmarkId:"b:two"};
+  assert.equal(map.resolve(sparse),"b:two");
+  block({contentSearchUnitKey:"c:last"},500,590);
+  const row=block({turnKey:"history-content:turn:b"},-850,470);
+  block({contentSearchUnitKey:"b:reply"},-200,460,row);
+  block({contentSearchUnitKey:"a:first"},-1200,-1100);
+  assert.equal(readAt(sparse),"b:two");
+  block({contentSearchUnitKey:"b:two"},-460,-390,row);
+  block({contentSearchUnitKey:"b:one"},-810,-690,row);
+  assert.equal(readAt(),"b:two");
+  main.scrollTop=2100;
+  main.dataset.virtualizedTurnsBelow="true";
+  row.dataset.virtualizedTurnsBelow="true";
+  assert.equal(readAt(),"b:two");
+  delete row.dataset.virtualizedTurnsBelow;
+  delete main.dataset.virtualizedTurnsBelow;
+  assert.equal(readAt(),"c:last");
+  main.replaceChildren();
+  assert.equal(readAt(sparse),undefined);
+  block({turnKey:"history-content:turn:b"},-250,1300);
+  assert.equal(readAt(sparse),"b:two");
+});
+
+test("reading a sparse prompt does not depend on its navigation page",async()=>{
+  const readPage=Function(read("web/__ce_outline.js")+";return ceReadPromptPage")();
+  const item={turnId:"turn",descendingOffset:33};
+  const msg={type:"userMessage",id:"p",content:[{type:"text",text:"question"}]};
+  const direct=await readPage(item,()=>assert.fail("unexpected page seek"),
+    async({turnId})=>({data:[{turnId,item:msg}]}),null,true);
+  assert.deepEqual(direct.result.response.data[0].items,[msg]);
+  const fallback=await readPage({...item,descendingOffset:0},async()=>({
+    response:{data:[{id:"turn",items:[msg]}],backwardsCursor:"source"}
+  }),async()=>{throw Error("resuming")},null,true);
+  assert.equal(fallback.result.response.backwardsCursor,"source");
+});

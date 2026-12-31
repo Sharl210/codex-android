@@ -159,6 +159,7 @@
   let fitTimer;
   function geometry(){
     clearTimeout(fitTimer);
+    resetZoom();
     if(!lastGeometry)return fitNow();
     cancelAnimationFrame(frame);
     fitTimer=setTimeout(fitNow,105);
@@ -220,7 +221,7 @@
         configure(packet.data);
         break;
       case "reset":
-        connectingSince(null);stripKey=null;generation++;replaying=false;retain();
+        resetZoom();connectingSince(null);stripKey=null;generation++;replaying=false;retain();
         if(reader){positions.set(tabId,reader);}
         clearWait();endedTab=false;remoteTab=false;metrics=null;
         reader=positions.get(packet.data)||null;
@@ -257,6 +258,7 @@
         const current=packet.data.find(row=>row[0]===tabId);
         const locked=current?.[13]==="ai"&&!current[5];
         if(locked!==watching||handoff!==(current?.[14]||0)){
+          if(!locked)resetZoom();
           watching=locked;handoff=current?.[14]||0;
           resetInput();setActive(active);
         }
@@ -447,7 +449,7 @@
   function measure(){
     if(!metrics){
       const rect=box();
-      metrics={h:Math.max(1,rect.height/term.rows),unit:rect.width/term.cols};
+      metrics={h:Math.max(1,rect.height/zoom/term.rows),unit:rect.width/zoom/term.cols};
     }
     return metrics;
   }
@@ -561,7 +563,7 @@
   });
   function locateSelection(){
     if(!reader||!range){for(const h of handles)h.hidden=true;return;}
-    const boxRect=box(),h=height(),cols=reader.cols;
+    const boxRect=box(),h=height()*zoom,cols=reader.cols;
     const pos=(n,after)=>({
       x:boxRect.left+(n%cols+after)*boxRect.width/cols,
       y:boxRect.top+(Math.floor(n/cols)-reader.top+after)*h
@@ -634,7 +636,7 @@
   };
   function cell(x,y){
     const r=box(),cols=reader?.cols||term.cols;
-    const row=Math.min((reader?.lines.length||term.rows)-1,Math.max(0,Math.floor((y-r.top)/height()+(reader?.top||0))));
+    const row=Math.min((reader?.lines.length||term.rows)-1,Math.max(0,Math.floor((y-r.top)/(height()*zoom)+(reader?.top||0))));
     const col=Math.min(cols-1,Math.max(0,Math.floor((x-r.left)*term.cols/r.width)));
     if(!reader)return row*cols+col;
     const line=readLine(row);
@@ -869,6 +871,41 @@
     reader.top=Math.max(0,top);paint();
     if(reader.top<term.rows*3)warmHistory();
   }
+  // Scale the local paper, never the PTY grid. Pinch also pans the
+  // magnified view, leaving single-finger history and selection available.
+  let zoom=1,panX=0,panY=0,pinch=null;
+  function resetZoom(){
+    pinch=null;
+    if(zoom===1)return;
+    zoom=1;panX=panY=0;
+    viewport.style.transform="";
+    locateSelection();
+  }
+  function inspect(e){
+    if(!pinch&&(!watching||e.touches.length<2))return;
+    e.stopImmediatePropagation();
+    if(e.cancelable)e.preventDefault();
+    if(!pinch){
+      stopScroll();clearPick();
+      const r=viewport.getBoundingClientRect();
+      pinch={left:r.left-panX,top:r.top-panY,w:viewport.clientWidth,h:viewport.clientHeight};
+    }
+    if(e.type==="touchcancel"||!e.touches.length){pinch=null;return;}
+    if(e.touches.length!==2){pinch.span=0;return;}
+    const [a,b]=e.touches;
+    const x=(a.clientX+b.clientX)/2-pinch.left,y=(a.clientY+b.clientY)/2-pinch.top;
+    const span=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);
+    if(pinch.span&&span&&e.type==="touchmove"){
+      const next=Math.max(1,Math.min(4,zoom*span/pinch.span));
+      panX=Math.min(0,Math.max(pinch.w*(1-next),x-(pinch.x-panX)*next/zoom));
+      panY=Math.min(0,Math.max(pinch.h*(1-next),y-(pinch.y-panY)*next/zoom));
+      zoom=next;
+      viewport.style.transform=zoom===1?"":"translate("+panX+"px,"+panY+"px) scale("+zoom+")";
+    }
+    Object.assign(pinch,{x,y,span});
+  }
+  for(const type of ["touchstart","touchmove","touchend","touchcancel"])
+    viewport.addEventListener(type,inspect,{capture:true,passive:false});
   viewport.addEventListener("touchstart",e=>{
     const stopped=!!inertia||!!range||term.hasSelection()||performance.now()-lastMotion<70;
     stopScroll();
@@ -919,7 +956,7 @@
       f.last=y;
       return;
     }
-    const now=performance.now(),dy=f.last-y;
+    const now=performance.now(),dy=(f.last-y)/zoom;
     f.velocity=.35*f.velocity+.65*dy/Math.max(8,now-f.time);
     f.last=y;f.time=now;queueScroll(dy);
   },{capture:true,passive:false});

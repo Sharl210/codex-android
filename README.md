@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.64.md">本次更新</a>
+    <a href="docs/releases/v26.51215.65.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -35,7 +35,7 @@
 | 🌐 浏览器 | 在内置 Chromium 里打开多个网页，切换手机或桌面模式，选取元素发给 AI。支持历史、书签和长按标签休眠。 |
 | 💬 侧聊 | 沿用当前对话的上下文追问细节，主对话留给原任务。 |
 
-**与 AI 轮流操作**　共享终端或网页后，可以点「接手」自己操作。此时 AI 仍可观察和回复，不能改动这个标签。点「交还 AI」即可继续协作，无需重新共享。
+**与 AI 轮流操作**　AI 操作时可以双指放大查看，选取网页元素、回看终端和复制文字都不用接手。需要修改网页或输入命令时，点「接手」自己操作。此时 AI 仍可观察和回复，不能改动这个标签。点「交还 AI」即可继续协作，无需重新共享。
 
 ## 🐧 三种工作环境
 
@@ -60,7 +60,13 @@
 
 </details>
 
-## ✨ v26.51215.64
+## ✨ v26.51215.65
+
+- **长对话定位**　时间轮、全部提问与书签跟随当前阅读位置。历史提问按轮次加载，搜索和跳转不再共用同一条加载路径。
+- **只读查看**　AI 操作时也能放大浏览器和终端，平移查看细节，选取和复制文字。
+- **设置**　去掉顶部多余的侧栏开关和空白。
+
+## v26.51215.64
 
 - **对话手势**　修复文字选区滚出屏幕后左右侧滑和时间轮可能同时失灵的问题。手势被打断后，再次触摸即可继续操作。
 
