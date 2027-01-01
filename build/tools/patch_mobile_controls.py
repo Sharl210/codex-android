@@ -298,7 +298,7 @@ CHANGES = {
     # queue along the same path as the extension's initial image attachments.
     TURNS: [
         # Resolve before activity grouping and before the transcript footer.
-        (b'iy=[],iv=tU?', b'iy=[],ceSlots=window.__ceReceiptSlots?.(e.ceReceiptRows,rl),iv=tU?'),
+        (b'iy=[],iv=tU?', b'iy=[],ceSlots=window.__ceReceiptSlots?.(e.ceReceiptRows,rl,tU?.items),iv=tU?'),
         (b'iI.set(s,iy.length)),iy.push(a)},i_=',
          b'iI.set(s,iy.length)),ceSlots?.before(s,iy),iy.push(a),ceSlots?.after(s,iy)},i_='),
         (b'function iO(e,t,n,r){let o,i=null!=r,',

@@ -169,6 +169,24 @@ async function main(deferStart,readOnly=false) {
       const notices=JSON.parse(contexts.at(-1)).filter(m=>m.role==="developer").flatMap(m=>m.content.map(c=>c.text));
       for(const job of ["fixture-2","fixture-4"])assert.equal(notices.filter(s=>s?.includes("终端后台任务 "+job+" 已结束")).length,1);
       assert.equal(notices.filter(s=>s?.includes(logText)).length,2);
+      // A pre-upgrade host only saved receipt metadata. Read the real rollout with a fresh host.
+      const storage=path.join(home,"legacy-host");
+      const {scope}=require("../core/host/terminal-history.cjs");
+      const sessions=require("../core/host/workbench-sessions.cjs").createWorkbenchSessions({codexDir:home,storageDir:storage});
+      const receipts=path.join(storage,"terminal-events");
+      fs.mkdirSync(receipts,{recursive:true});
+      fs.writeFileSync(path.join(receipts,scope("test",thread.id)+".jsonl"),rows.map(row=>JSON.stringify(row)).join("\n"));
+      const priorHost=require("../core/host/terminal.cjs")({accountId:()=>"test",storage,
+        readSession:sessions.sessionRows,send:()=>assert.fail("replayed a command"),requestCore:()=>assert.fail("duplicate notification")});
+      const priorJobs=await priorHost.listBackground(thread.id);
+      assert.equal(priorJobs.length,2);
+      for(const [id,command] of [["fixture-2","cat /etc/debian_version"],["fixture-4","pwd"]]){
+        const detail=await priorHost.backgroundOutput(id,null,thread.id);
+        assert.equal(detail.command,command);
+        assert.equal(detail.stdout,logText);
+        assert(detail.notified&&detail.archived);
+      }
+      console.log("Recovered both 81920-byte outputs from a live app-server rollout without replay");
       console.log("app-server delivered both 81920-byte completion notices to the originating model context");
     }
     if(!deferStart&&!readOnly){

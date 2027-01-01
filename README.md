@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.69.md">本次更新</a>
+    <a href="docs/releases/v26.51215.70.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -60,7 +60,12 @@
 
 </details>
 
-## ✨ v26.51215.69
+## ✨ v26.51215.70
+
+- **后台任务**　重新打开应用后，从原对话的「子代理 → 后台任务」找回记录。在聊天回执上点「查看输出」即可查看命令和结果。
+- **长对话**　回执跟随原消息分段加载，切换对话时不再先堆在末尾。旧版任务可从原对话保留的注入记录中恢复输出。
+
+## v26.51215.69
 
 - **技能管理**　安装包、启动补装和插件同步均排除 `credentials`。升级后，确认来自旧版 Science 插件且未经修改的副本会移出技能目录并保留备份。个人修改和来源不明的同名文件留在原处。
 

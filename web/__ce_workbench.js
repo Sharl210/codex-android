@@ -128,7 +128,7 @@
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)refreshAll();});
 
   function useReceipts(react,thread,turn){
-    const [rows,setRows]=react.useState();
+    const [rows,setRows]=react.useState(()=>feeds.get(thread)?.rows.get(turn));
     react.useEffect(()=>{
       let feed=feeds.get(thread);
       if(!feed){
@@ -148,7 +148,7 @@
     },[thread,turn]);
     return rows;
   }
-  function TerminalReceipts({react,rows}){
+  function TerminalReceipts({react,rows,thread}){
     const h=react.createElement,zh=/^zh/i.test(document.documentElement.lang);
     return h("div",{className:"ce-receipts","data-markdown-copy":"exclude"},rows.map(row=>{
       const {id,environment,state,exitCode,notified}=row;
@@ -159,9 +159,9 @@
       const delivery=notified===true?(zh?"已注入 AI":"Sent to AI"):
         notified===false?(zh?"待补送":"Pending"):(zh?"注入中":"Sending");
       const time=new Date(row.deliveredAt??row.finishedAt);
-      return h("details",{key:id,className:"ce-receipt"},
+      return h("div",{key:id,className:"ce-receipt-row"},
+        h("details",{className:"ce-receipt"},
         h("summary",null,
-          h("svg",{viewBox:"0 0 24 24","aria-hidden":true},h("path",{d:ICONS.terminal})),
           h("span",null,env+" · "+id.slice(0,6)),
           h("span",{className:failed?"ce-task-error":""},result+(Number.isInteger(exitCode)?" · "+exitCode:"")),
           h("span",{className:"ce-delivery","data-pending":!notified},delivery),
@@ -169,40 +169,55 @@
         h("div",{className:"ce-receipt-meta"},
           h("div",null,(zh?"后台任务":"Background job")+(row.tab?" · #"+row.tab+" · "+(zh?"第 "+row.commandSequence+" 条":"Run "+row.commandSequence):"")),
           h("code",null,id),
-          h("div",null,time.toLocaleString(zh?"zh-CN":undefined)+(Number.isInteger(exitCode)?(zh?" · 退出码 ":" · Exit code ")+exitCode:"")),
-          row.available&&h("button",{type:"button",onClick:()=>window.__ceReceiptOutput?.(id)},zh?"查看输出":"View output")));
+          h("div",null,time.toLocaleString(zh?"zh-CN":undefined)+(Number.isInteger(exitCode)?(zh?" · 退出码 ":" · Exit code ")+exitCode:"")))),
+        h("button",{type:"button",className:"ce-receipt-output","aria-haspopup":"dialog",
+          onClick:()=>window.__ceReceiptOutput?.(id,thread,row)},zh?"查看输出":"View output"));
     }));
   }
   function ReceiptTurn({react,thread,turn,content}){
     const rows=useReceipts(react,thread,turn);
     if(!rows?.length)return content;
-    const slots=rows.map(row=>({row,node:react.createElement(TerminalReceipts,{key:row.id,rows:[row],react})}));
+    const slots=rows.map(row=>({row,node:react.createElement(TerminalReceipts,{key:row.id,rows:[row],react,thread})}));
     if(react.isValidElement(content)&&content.props.turn)
       return react.cloneElement(content,{ceReceiptRows:slots});
+    if(slots.some(s=>s.row.afterItemId||s.row.afterIndex!=null))return content;
     return react.createElement(react.Fragment,null,content,slots.map(s=>s.node));
   }
 
   // Resolve anchors on the ungrouped timeline. Groups can change as later calls arrive.
-  window.__ceReceiptSlots=(slots,items)=>{
+  window.__ceReceiptSlots=(slots,items,raw)=>{
     if(!slots?.length)return;
     const ids=new Map(),numbered=[],positions=new Map();
-    const keys=item=>[item?.callId,item?.searchItemId,item?.id,item?.commandExecutionItemId,item?.steeringItemId];
+    const keys=item=>[item?.callId,item?.searchItemId,item?.id,item?.itemId,item?.messageId,item?.commandExecutionItemId,item?.steeringItemId,item?.clientUserMessageId];
     items.forEach((item,i)=>{
       positions.set(item,i);
       for(const key of keys(item))if(key)ids.set(key,i);
       if(item.type==="user-message"||item.type==="assistant-message"||item.callId||item.type==="image-view")numbered.push(i);
     });
     const index=item=>positions.get(item)??keys(item).reduce((v,key)=>v??ids.get(key),undefined);
-    const pending=slots.map(({row,node})=>{
+    // A turn may contain several independently mounted transcript segments.
+    const source=new Map();
+    raw?.forEach((item,i)=>{if(item?.id)source.set(item.id,i);});
+    const pending=[];
+    for(const {row,node} of slots){
       let at=ids.get(row.afterItemId);
-      if(at==null&&row.afterIndex!=null)at=numbered[row.afterIndex]??numbered.at(-1);
-      if(at==null){
+      if(at==null&&row.afterItemId){
+        const origin=source.get(row.afterItemId);
+        if(origin==null)continue;
+        // Some activity items are collapsed into their neighbours in the projection.
+        for(let i=origin-1;i>=0&&at==null;i--)at=ids.get(raw[i].id);
+        for(let i=origin+1;i<raw.length&&at==null;i++)if(ids.has(raw[i].id))at=ids.get(raw[i].id)-1;
+        if(at==null&&items.length&&raw.length===items.length)at=origin;
+      }
+      if(at==null&&!row.afterItemId&&row.afterIndex!=null)at=numbered[row.afterIndex];
+      if(at==null&&!row.afterItemId&&row.afterIndex==null){
         const time=row.deliveredAt??row.finishedAt;
         const next=items.findIndex(item=>(item.startedAtMs??item.sentAtMs??item.completedAtMs)>time);
-        at=next<0?items.length-1:next-1;
+        if(next>0)at=next-1;
       }
-      return {at,key:"ce-terminal-"+row.id,kind:"keep",node,canFollow:false};
-    }).sort((a,b)=>a.at-b.at);
+      if(at!=null)pending.push({at,key:"ce-terminal-"+row.id,kind:"keep",node,canFollow:false});
+    }
+    pending.sort((a,b)=>a.at-b.at);
     const drain=(at,rows)=>{
       while(pending.length&&pending[0].at<=at){
         const {at:_,...row}=pending.shift();
@@ -231,7 +246,8 @@
   };
   window.__ceTaskTurn=(react,props,content)=>{
     const {conversationId:thread,hostId,turnId:turn}=props;
-    if((hostId&&hostId!=="local")||!turn||props.includeTranscriptTurnExtras===false||!UUID.test(thread))return content;
+    if((hostId&&hostId!=="local")||!turn||!UUID.test(thread)||
+        (props.includeTranscriptTurnExtras===false&&!props.mcpTurn?.items?.length))return content;
     return react.createElement(ReceiptTurn,{key:thread+":"+turn,thread,turn,react,content});
   };
 
@@ -972,6 +988,10 @@
       if (threadId !== id) terminalRequest = "";
       const from=threadId;
       threadId = id;
+      backgroundRequest=null;
+      taskDialog?.close();
+      taskRows.clear();
+      backgroundBody.replaceChildren();
       pendingThread=null;
       rememberAncestry(id);
       updatePath();
@@ -1740,7 +1760,7 @@
       const pending=backgroundRequest={};
       if(!backgroundBody.childElementCount)note(backgroundBody,loading);
       try{
-        const {tasks}=await api("background-tasks");
+        const {tasks}=await api("background-tasks"+(threadId?"?threadId="+encodeURIComponent(threadId):""));
         if(backgroundRequest!==pending)return;
         const ids=new Set(tasks.map(t=>t.id));
         for(const [id,record] of taskRows)if(!ids.has(id)){
@@ -1756,8 +1776,8 @@
             const title=element("strong","",taskTitle(t)),state=element("span","ce-task-state");
             title.title=title.textContent;
             head.append(title,state);
-            const command=element("code","ce-wb-background-command",t.command);
-            const meta=element("span","ce-task-meta",(t.environment==="ssh"?(t.target||t.host)+" · ":"")+t.id.slice(0,8));
+            const command=element("code","ce-wb-background-command");
+            const meta=element("span","ce-task-meta",(t.environment==="ssh"&&(t.target||t.host)?(t.target||t.host)+" · ":"")+t.id.slice(0,8));
             meta.title=t.id;
             const actions=element("div","ce-wb-background-actions");
             const detail=button(zhTasks?"查看输出":"View output",()=>showBackgroundDetail(item.task),"terminal","icon");
@@ -1770,6 +1790,8 @@
             row.append(head,actions,command);
             item={row,apply(task){
               this.task=task;
+              command.textContent=task.command||"";
+              command.hidden=!task.command;
               state.textContent=taskStatus(task);
               state.dataset.state=task.unavailable?"unknown":task.exitCode&&task.state==="exited"?"failed":task.state;
               stop.hidden=endedTask(task);
@@ -1819,7 +1841,7 @@
         item.cancelling=true;
         item.apply(item.task);
         try{
-          const result=await api("background-tasks",{id,action:"cancel"});
+          const result=await api("background-tasks",{id,threadId,action:"cancel"});
           if(!endedTask(item.task))item.apply(result);
         }catch{
           notify(zhTasks?"未能停止，请核对任务状态":"Could not stop task");
@@ -1832,16 +1854,11 @@
       dialog.append(heading,context,preview,actions);
       presentTaskDialog(dialog);
     }
-    window.__ceReceiptOutput=async id=>{
-      try{
-        const {tasks}=await api("background-tasks");
-        const task=tasks.find(item=>item.id===id);
-        if(task)return showBackgroundDetail(task);
-        refreshAll();
-        notify(zhTasks?"任务输出已过期":"Task output expired");
-      }catch{showError();}
+    window.__ceReceiptOutput=(id,thread,row)=>{
+      if(thread&&threadId&&thread!==threadId)return;
+      showBackgroundDetail(row||{id},thread);
     };
-    function showBackgroundDetail(task){
+    function showBackgroundDetail(task,origin=threadId){
       if(taskDialog?.open)return;
       const dialog=element("dialog","ce-wb ce-wb-background-detail");
       const head=element("div","ce-wb-background-detail-head");
@@ -1852,7 +1869,8 @@
       head.append(title,close);
       const transcript=element("div","ce-task-transcript");
       transcript.tabIndex=0;
-      const command=element("code","ce-wb-background-command","$ "+task.command);
+      const command=element("code","ce-wb-background-command",task.command?"$ "+task.command:"");
+      command.hidden=!task.command;
       const label=element("div","ce-task-output-label",zhTasks?"输出":"Output");
       const output=element("pre","ce-wb-background-output");
       const stdout=document.createTextNode(""),stderr=element("span","ce-task-error");
@@ -1873,8 +1891,12 @@
         let wait=320;
         try{
           if(document.hidden){timer=setTimeout(read,800);return;}
-          const data=await api("background-tasks",{action:"output",id:task.id,cursor},controller.signal);
+          const data=await api("background-tasks",{action:"output",id:task.id,threadId:origin,cursor},controller.signal);
           if(!dialog.open)return;
+          if(data.command&&command.textContent!=="$ "+data.command){
+            command.textContent="$ "+data.command;
+            command.hidden=false;
+          }
           if(!data.unchanged){
             const following=cursor!=null&&transcript.scrollHeight-transcript.clientHeight-transcript.scrollTop<24;
             const out=data.stdout||"",err=data.stderr||"";
@@ -1889,12 +1911,18 @@
             if(following)transcript.scrollTop=transcript.scrollHeight;
           }
           hint.hidden=!!(stdout.length||stderr.textContent);
-          if(!hint.hidden)hint.textContent=endedTask(data)?(zhTasks?"命令未产生输出":"No output"):(zhTasks?"等待输出…":"Waiting for output…");
-          status.textContent=taskStatus(data)+" · "+(task.environment==="ssh"?(task.target||task.host)+" · ":"")+task.id.slice(0,8);
+          if(data.outputUnavailable)hint.textContent=zhTasks?"这条任务没有留下可恢复的输出":"No saved output for this task";
+          else if(!hint.hidden)hint.textContent=endedTask(data)?(zhTasks?"命令未产生输出":"No output"):(zhTasks?"等待输出…":"Waiting for output…");
+          status.textContent=taskStatus(data)+" · "+(task.environment==="ssh"&&(task.target||task.host)?(task.target||task.host)+" · ":"")+task.id.slice(0,8);
           cursor=data.cursor;
           if(endedTask(data))return;
         }catch{
           if(!dialog.open)return;
+          if(endedTask(task)){
+            hint.hidden=false;
+            hint.textContent=zhTasks?"暂时无法读取，请重新打开":"Could not load output. Reopen to retry.";
+            return;
+          }
           hint.hidden=true;
           status.textContent=zhTasks?"输出暂不可用，正在重连":"Reconnecting";wait=1500;
         }

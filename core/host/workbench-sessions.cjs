@@ -267,15 +267,33 @@ function createWorkbenchSessions({ codexDir, storageDir, normalizeWorkspace, isA
     return { sessions };
   }
 
-  async function get(id) {
+  async function locate(id) {
     const normalized = sessionId(id);
     if (!normalized) return null;
     const state = await refresh();
-    if (state.rows.has(normalized)) return readSession(state.rows.get(normalized), state);
+    if (state.rows.has(normalized)) return {row:state.rows.get(normalized),state};
     for await (const row of rollouts(sessionsRoot)) {
-      if (row.id === normalized) return readSession(row, state);
+      if (row.id === normalized) return {row,state};
     }
     return null;
+  }
+
+  async function get(id) {
+    const found=await locate(id);
+    return found?readSession(found.row,found.state):null;
+  }
+
+  async function* sessionRows(id) {
+    const found=await locate(id);
+    if (!found) return;
+    let confirmed=false;
+    for await (const event of streamRows(found.row.filename)) {
+      if (event.type==="session_meta") {
+        if (sessionId(event.payload?.id)!==found.row.id) return;
+        confirmed=true;
+      }
+      if (confirmed) yield event;
+    }
   }
 
   // Index only the displayed family. Resume on a complete JSONL boundary after appends.
@@ -409,7 +427,7 @@ function createWorkbenchSessions({ codexDir, storageDir, normalizeWorkspace, isA
     return update;
   }
 
-  return { list, get, listChildren, invalidate, setPinned: (id,pinned) => changePins(id,pinned) };
+  return { list, get, sessionRows, listChildren, invalidate, setPinned: (id,pinned) => changePins(id,pinned) };
 }
 
 module.exports = { createWorkbenchSessions };

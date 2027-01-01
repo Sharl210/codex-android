@@ -50,7 +50,7 @@ workbench_sources = {
     "core/host/app-data-worker.js": "assets/runtime/host/app-data-worker.js",
     **{
         f"core/host/{name}": runtime_prefix + "host/" + name
-        for name in ("codex-serve.cjs", "workbench-agents.cjs", "workbench-sessions.cjs", "workbench-tools.cjs", "workbench-automations.cjs", "automation-mcp.cjs", "terminal.cjs", "sandbox.cjs", "browser-host.cjs", "chromium.cjs", "chromium-transport.cjs", "vendor/ws/lib/websocket.js", "process-monitor.cjs", "tool-host.cjs")
+        for name in ("codex-serve.cjs", "workbench-agents.cjs", "workbench-sessions.cjs", "workbench-tools.cjs", "workbench-automations.cjs", "automation-mcp.cjs", "terminal.cjs", "terminal-history.cjs", "sandbox.cjs", "browser-host.cjs", "chromium.cjs", "chromium-transport.cjs", "vendor/ws/lib/websocket.js", "process-monitor.cjs", "tool-host.cjs")
     },
 }
 required = [

@@ -776,6 +776,34 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
     const shot=await call("Page.captureScreenshot",{format:"png"});
     fs.writeFileSync(path.join(process.env.CE_LAYOUT_SHOTS,"root-title.png"),Buffer.from(shot.data,"base64"));
   }
+  await run(`
+    const routeFetch=window.fetch;
+    let releaseList, outputThread;
+    const archived={id:"fb74f9-1234",environment:"linux-sandbox",state:"exited",exitCode:0,
+      archived:true,notified:true,command:"echo ok",finishedAt:100};
+    window.fetch=async (url,req={})=>{
+      if(url.includes("/background-tasks?threadId=")){
+        if(url.endsWith(mainId))await new Promise(done=>{releaseList=done;});
+        return Response.json({tasks:url.endsWith(workerId)?[archived]:[tasks[0]]});
+      }
+      if(url.endsWith("/background-tasks")){
+        outputThread=JSON.parse(req.body).threadId;
+        return Response.json({...archived,stdout:"ok"});
+      }
+      return routeFetch(url,req);
+    };
+    findTask('[aria-label="子代理"]').click();
+    findTask("#ce-tab-jobs").click();
+  `);
+  await waitFor("!!releaseList");
+  await run("enterThread(workerId);releaseList()");
+  await waitFor('taskList().textContent.includes("fb74f9")');
+  assert.equal(await run('!taskList().textContent.includes("ac29581c") && findTask(".ce-wb-task-stop").hidden'),true);
+  await run('showOutput()');
+  await waitFor('jobDetail()?.querySelector("pre").textContent==="ok"');
+  assert.equal(await run('outputThread===workerId && jobDetail().querySelector("code").textContent==="$ echo ok"'),true);
+  await run('workbench.systemBack();findTask("#ce-tab-agents").click();workbench.systemBack();window.fetch=routeFetch;enterThread(mainId)');
+  await waitFor('!drawerChanged()');
   await run('workbench.systemBack()');
   await waitFor('routed.at(-1)==="/"');
   await run(`

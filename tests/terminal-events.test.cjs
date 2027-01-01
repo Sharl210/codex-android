@@ -52,7 +52,7 @@ test("terminal receipts use a single per-thread feed, never a user bubble or a d
   assert(box.open);
   let output;
   w.__ceReceiptOutput=id=>{output=id;};
-  box.querySelector("button").click();
+  box.parentElement.querySelector(".ce-receipt-output").click();
   assert.equal(output,row.id);
   rows=[{...row,notified:true},{...row,id:randomUUID(),state:"cancelled",notified:false,available:false}];
   event();event();
@@ -60,7 +60,7 @@ test("terminal receipts use a single per-thread feed, never a user bubble or a d
   assert.match(box.textContent,/已注入 AI/);
   assert(box.open);
   assert.match(all("details")[1].textContent,/待补送/);
-  assert.equal(all("details button").length,1);
+  assert.equal(all(".ce-receipt-output").length,2);
   assert.equal(all("[data-user-message-bubble]").length,1);
   let release;
   hold=new Promise(resolve=>{release=resolve;});
@@ -118,6 +118,36 @@ test("receipts stay between grouped calls, later text and reloaded history",t=>{
   const source=read("build/tools/patch_mobile_controls.py");
   assert.match(source,/ceSlots\?\.split\(e\)/);
   assert.match(source,/ceSlots\?\.finish\(iy\)/);
+});
+
+test("a late segment must not borrow another segment's receipts while a thread reloads",t=>{
+  const {window:w}=new JSDOM("<body></body>",{runScripts:"outside-only",url:"https://localhost"});
+  t.after(()=>w.close());
+  w.eval(read("web/__ce_workbench.js"));
+  const react=require("react");
+  const thread=randomUUID();
+  const slot={row:{id:"fb74f9",afterItemId:"tool-1",afterIndex:1},node:"receipt"};
+  const later={type:"assistant-message",searchItemId:"answer"};
+  const earlier={type:"mcp-tool-call",callId:"tool-1"};
+  function render(items,raw){
+    const rows=[];
+    const plan=w.__ceReceiptSlots([slot],items,raw);
+    for(const item of items){
+      plan.before(item,rows);
+      rows.push({node:item.callId||item.searchItemId});
+      plan.after(item,rows);
+    }
+    plan.finish(rows);
+    return rows.map(x=>x.node);
+  }
+  const props={conversationId:thread,turnId:"turn",includeTranscriptTurnExtras:false,mcpTurn:{items:[{id:"tool-1"}]}};
+  assert.notEqual(w.__ceTaskTurn(react,props,"work"),"work");
+  assert.deepEqual(render([],[]),[]);
+  assert.deepEqual(render([later],[{id:"answer"}]),["answer"]);
+  assert.deepEqual(render([earlier],[{id:"tool-1"}]),["tool-1","receipt"]);
+  assert.deepEqual(render([earlier,later],[{id:"tool-1"},{id:"answer"}]),["tool-1","receipt","answer"]);
+  slot.row={id:"fb74f9",afterIndex:55};
+  assert.deepEqual(render([later],[]),["answer"]);
 });
 
 test("one pencil owns one draft, including identical prompts and split history rows",()=>{

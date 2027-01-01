@@ -559,7 +559,7 @@ test("job ordering follows execution start, including a delayed background promo
   assert.deepEqual(host.backgroundTasks().map(t=>t.id),["later","early"]);
 });
 
-test("receipts survive reopening, preserve the origin and never persist commands or output",async t=>{
+test("receipt metadata stays separate from saved job output across restarts",async t=>{
   const storage=fs.mkdtempSync(path.join(require("node:os").tmpdir(),"ce-receipt-"));
   t.after(()=>fs.rmSync(storage,{recursive:true,force:true}));
   let owner="A",release;
@@ -594,7 +594,7 @@ test("receipts survive reopening, preserve the origin and never persist commands
   const reopened=require("../core/host/terminal.cjs")(options);
   const rows=reopened.terminalEvents("original");
   assert.equal(rows.length,2);
-  assert(rows.every(r=>r.turnId==="old"&&!r.available));
+  assert(rows.every(r=>r.turnId==="old"&&r.available));
   assert.equal(rows.find(r=>r.id==="job-2").notified,false);
   assert.equal(rows.find(r=>r.id==="job-1").displayTurnId,"new");
   assert.equal(rows.find(r=>r.id==="job-1").afterItemId,"tool-a");
