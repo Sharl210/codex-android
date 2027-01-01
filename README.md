@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Sharl210/codex-android/releases/latest"><strong>⬇ 下载最新版 APK</strong></a>　
     <a href="https://github.com/Sharl210/codex-android/releases">版本记录</a>　
-    <a href="docs/releases/v26.51215.70.md">本次更新</a>
+    <a href="docs/releases/v26.51215.71.md">本次更新</a>
   </p>
   <p><a href="LICENSE"><strong>MITNC-1.0 · MIT + NO CLAUDE</strong></a></p>
   <p>原作 <a href="https://github.com/Yhoanes/codex-android"><strong>Yhoanes / codex-android</strong></a>　·　此分支由 <a href="https://github.com/Sharl210/codex-android">Sharl210</a> 维护</p>
@@ -60,7 +60,11 @@
 
 </details>
 
-## ✨ v26.51215.70
+## ✨ v26.51215.71
+
+- **返回首页**　从侧栏打开主对话后，按返回直接回到应用首页。即使读不到 IDE 教程的完成记录，也不会再次跳到引导页。子代理仍逐级返回上级对话。
+
+## v26.51215.70
 
 - **后台任务**　重新打开应用后，从原对话的「子代理 → 后台任务」找回记录。在聊天回执上点「查看输出」即可查看命令和结果。
 - **长对话**　回执跟随原消息分段加载，切换对话时不再先堆在末尾。旧版任务可从原对话保留的注入记录中恢复输出。

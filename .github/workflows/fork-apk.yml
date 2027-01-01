@@ -91,12 +91,14 @@ jobs:
           index = json.loads((root / 'host/webview-index.json').read_text())
           with (root / 'webview-bundle.pak').open('rb') as pak:
               for name, (start, size, compressed, *_) in index.items():
-                  if name.startswith('assets/async/414724.'):
+                  target = {'414724': 'composer.mjs', '386956': 'router.mjs'}.get(Path(name).name.split('.')[0])
+                  if target and name.startswith('assets/async/') and name.endswith('.js'):
                       pak.seek(start)
                       data = pak.read(size)
-                      (root.parent / 'composer.mjs').write_bytes(gzip.decompress(data) if compressed else data)
+                      (root.parent / target).write_bytes(gzip.decompress(data) if compressed else data)
           PY
           node tests/composer-actions.cjs "$staging/composer.mjs"
+          node tests/home-route.cjs "$staging/router.mjs"
           node tests/side-chat-host.cjs "$staging/staged/host/extension.js"
           printf 'CE_RUNTIME_CANDIDATE=%s\n' "$staging/staged" >> "$GITHUB_ENV"
         env:

@@ -806,6 +806,7 @@ test("phone header, reversing swipes and tool tabs stay usable across relayouts"
   await waitFor('!drawerChanged()');
   await run('workbench.systemBack()');
   await waitFor('routed.at(-1)==="/"');
+  assert.equal(await run('workbench.systemBack()'),"home");
   await run(`
     window.__ceCodexMenu=originalBridge;
     enterThread("");

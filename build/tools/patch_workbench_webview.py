@@ -161,6 +161,10 @@ function CeAndroidSide() {
 }
 """
 SIDE_MOUNT = b'children:[n,o,s,l,d]}),u[23]'
+# The IDE wraps home in a first-run redirect. Login opens /first-run directly.
+HOME_GATE = b's=n("bW0f");n.d(t,{},{R:function(e){let t,n=(0,i.c)(4),{children:l}=e,d=s.z();'
+ANDROID_HOME_GATE = HOME_GATE + b'if(window.__CE_PANEL_ID__==="sidebar"&&!window.__CE_IS_SUBPANEL__)return l;'
+
 # F2d0 mounts the active route. Biv6.n is its live request client, Dgwo.V the manager RPC.
 ROUTER_ANCHOR = b"let eG=k;eE[11]!==S"
 ROUTER_REPLACEMENT = b"""let eG=k;
@@ -485,6 +489,7 @@ def patch_asset(name, original):
         (task_picker.SCOPE, task_picker.SCOPE + task_picker.ROUTER_BRIDGE + MENU_PORTAL),
         (task_picker.ROUTE, task_picker.ROUTE_PATCH.replace(
             b'(0,r.jsx)(CeTaskPortal,{})', b'(0,r.jsx)(CeTaskPortal,{}),(0,r.jsx)(CeMenuPortal,{})')),
+        (HOME_GATE, ANDROID_HOME_GATE),
         (ROUTER_ANCHOR, ROUTER_REPLACEMENT),
         (THREAD_MENU_ANCHOR, THREAD_MENU_REPLACEMENT),
     ):
